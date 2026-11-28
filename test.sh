@@ -2261,6 +2261,45 @@ PY
 		echo "  FAIL  the decks asked for do not set the length"
 		grep -E 'decks' "$WORK/plan/decks.txt"
 	fi
+	# Fitted to the grid (experimental): the test box becomes a drawn plan
+	# with an angular hull and no model hull, which with a few rooms builds
+	# with no errors and few faces; the ellipsoid, 300 ft long, gets straight
+	# lines on its decks and a closed hull under the face budget without
+	# simplifying.
+	"$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/plan/gridfit.json" --length 120 --grid-fit > "$WORK/plan/gridfit.txt" 2>&1
+	while IFS='|' read -r tool json; do
+		"$SHIPGEN" plan-tool "$WORK/plan/gridfit.json" "$tool" "$json" >> "$WORK/plan/gridfit.txt" 2>&1
+	done <<'CALLS'
+add_room|{"type":"Hall","deck":2,"x":3,"sizeX":20,"sizeY":2,"centred":true}
+add_room|{"type":"Engineering","deck":2,"x":3,"y":2,"sizeX":8,"sizeY":2}
+add_room|{"type":"Crew Cabin","deck":2,"x":12,"y":6,"sizeX":8,"sizeY":2}
+add_room|{"type":"Bridge","deck":2,"x":17,"y":2,"sizeX":6,"sizeY":2}
+add_door|{"from":"Hall 1","to":"Engine Room 1"}
+add_door|{"from":"Hall 1","to":"Crew Cabin 1"}
+add_door|{"from":"Hall 1","to":"Bridge 1"}
+add_station|{"type":"helm","room":"Bridge"}
+CALLS
+	"$SHIPGEN" build-plan "$WORK/plan/gridfit.json" --out "$WORK/plan/gridfit.SoH" > "$WORK/plan/gridfit-build.txt" 2>&1
+	gffaces=$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/gridfit-build.txt")
+	"$SHIPGEN" plan-from-model "$HERE/testdata/ellipsoid.obj" "$WORK/plan/gridfit-ell.json" --length 300 --grid-fit > "$WORK/plan/gridfit-ell.txt" 2>&1
+	gflines=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1])).get('lines', [])))" "$WORK/plan/gridfit-ell.json" 2>/dev/null)
+	"$SHIPGEN" build-plan "$WORK/plan/gridfit-ell.json" --out "$WORK/plan/gridfit-ell.SoH" --no-furnish > "$WORK/plan/gridfit-ell-build.txt" 2>&1
+	gfell=$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/gridfit-ell-build.txt")
+	if grep -q 'Fitted to the grid (experimental)' "$WORK/plan/gridfit.txt" && grep -q '"hullStyle": "angular"' "$WORK/plan/gridfit.json" &&
+			grep -q '"asHull": false' "$WORK/plan/gridfit.json" && grep -q 'Errors (0)' "$WORK/plan/gridfit-build.txt" &&
+			[ -n "$gffaces" ] && [ "$gffaces" -le 200 ] &&
+			"$SHIPGEN" inspect "$WORK/plan/gridfit.SoH" 2>&1 | qgrep 'closed solid' &&
+			[ "${gflines:-0}" -gt 0 ] && [ -n "$gfell" ] && [ "$gfell" -le 5000 ] &&
+			! grep -q 'simplified to' "$WORK/plan/gridfit-ell-build.txt" &&
+			"$SHIPGEN" inspect "$WORK/plan/gridfit-ell.SoH" 2>&1 | qgrep 'closed solid'; then
+		pass=$((pass+1))
+		echo "  ok    a model fitted to the grid: $gffaces faces for the box, $gflines lines and $gfell faces for the ellipsoid"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a model fitted to the grid"
+		grep -hE 'Fitted|^Hull |Errors|simplified' "$WORK/plan/gridfit.txt" "$WORK/plan/gridfit-build.txt" \
+				"$WORK/plan/gridfit-ell.txt" "$WORK/plan/gridfit-ell-build.txt" | head -10
+	fi
 	# The hull simplifier: an ellipsoid 300 ft long, rebuilt on the grid of
 	# cubes, has more faces than the budget after the flat areas are merged
 	# (9,144); it comes down to the budget of 5,000, closed, and rooms filling two decks right up to

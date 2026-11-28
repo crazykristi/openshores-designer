@@ -5353,16 +5353,77 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	for(int d = 0; d < decks; ++d)
 		for(int i = 0; i < W * D * 4 && !hasHull[d]; ++i)
 			hasHull[d] = hullTris[d * W * D * 4 + i];
-	// Whether a point of the plan is in the hull of decks d0..d1.
-	auto inDecks = [&](int d0, int d1, const QPointF& q) {
+	// Whether a point of the plan is on a drawn triangle of deck d.
+	auto onTriangle = [&](int d, const QPointF& q) {
 		const int cx = int(floor((q.x() - c0.x()) / cell)), cy = int(floor((q.y() - c0.y()) / cell));
 		if(cx < 0 || cy < 0 || cx >= W || cy >= D)
 			return false;
 		const QPointF c = plan.CellCentre(cx, cy);
 		const double dx = q.x() - c.x(), dy = q.y() - c.y();
 		const int k = fabs(dx) >= fabs(dy) ? (dx > 0 ? TRI_E : TRI_W) : (dy > 0 ? TRI_N : TRI_S);
+		return isHull(TriRef(d, cx, cy, k));
+	};
+	// The plan's straight lines on one deck (PlanLine, #8) are part of that
+	// deck's outline. Near a line (within a cell of it, which takes in the
+	// staircase of cells drawn along a line of two cells along to one across,
+	// and along its length) the deck's hull is the drawn side of the line, not
+	// the drawn triangles, and the triangles' edges there give way to the
+	// line: the side is then one flat face straight from the field, and the
+	// slopes to the decks above and below run from the line too. (Pressing
+	// the finished surface onto the line instead, as for the other styles,
+	// left the small faces of the staircase crumpled, and pressed those
+	// slopes upright.) A line with the drawn hull on both sides of it, or on
+	// neither, has no side to follow and is left to PlanLineSnap.
+	struct DeckLine { QPointF a, b, dir, out; double run; };
+	QVector<QVector<DeckLine> > deckLines(decks);
+	const double strip = cell;
+	for(const PlanLine& line : plan.lines)
+	{
+		if(line.Slope() || line.deck0 < 0 || line.deck0 >= decks)
+			continue;
+		DeckLine l;
+		l.a = plan.Corner(line.x0, line.y0);
+		l.b = plan.Corner(line.x1, line.y1);
+		const QPointF ab = l.b - l.a;
+		l.run = sqrt(QPointF::dotProduct(ab, ab));
+		if(l.run < 1e-9)
+			continue;
+		l.dir = ab / l.run;
+		const QPointF right(l.dir.y(), -l.dir.x()), mid = (l.a + l.b) / 2;
+		const bool hullRight = onTriangle(line.deck0, mid + right * (cell * 0.5));
+		if(hullRight == onTriangle(line.deck0, mid - right * (cell * 0.5)))
+			continue;
+		l.out = hullRight ? -right : right;
+		deckLines[line.deck0] << l;
+	}
+	// The line of deck d whose strip a point is in (the nearest), or none.
+	auto lineAt = [&](int d, const QPointF& q) -> const DeckLine* {
+		const DeckLine* nearest = 0;
+		double best = strip;
+		for(const DeckLine& l : deckLines[d])
+		{
+			const QPointF aq = q - l.a;
+			const double along = QPointF::dotProduct(aq, l.dir);
+			if(along < 0 || along > l.run)
+				continue;
+			const double side = fabs(QPointF::dotProduct(aq, l.out));
+			if(side <= best)
+			{
+				best = side;
+				nearest = &l;
+			}
+		}
+		return nearest;
+	};
+	auto inDeck = [&](int d, const QPointF& q) {
+		if(const DeckLine* l = lineAt(d, q))
+			return QPointF::dotProduct(q - l->a, l->out) < 0;
+		return onTriangle(d, q);
+	};
+	// Whether a point of the plan is in the hull of decks d0..d1.
+	auto inDecks = [&](int d0, int d1, const QPointF& q) {
 		for(int d = d0; d <= d1; ++d)
-			if(isHull(TriRef(d, cx, cy, k)))
+			if(inDeck(d, q))
 				return true;
 		return false;
 	};
@@ -5386,6 +5447,28 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 			return false;
 		};
 		Outline o;
+		// The lines on the outline of these decks (not inside another of
+		// them), each the hull on its left, and the triangle edges near
+		// them left out.
+		QVector<const DeckLine*> lines;
+		for(int d = d0; d <= d1; ++d)
+			for(const DeckLine& l : deckLines[d])
+				if(!inDecks(d0, d1, (l.a + l.b) / 2 + l.out * (cell * 0.25)))
+				{
+					lines << &l;
+					const bool leftIn = QPointF::dotProduct(QPointF(-l.dir.y(), l.dir.x()), l.out) < 0;
+					o.edges << (leftIn ? QLineF(l.a, l.b) : QLineF(l.b, l.a));
+				}
+		auto nearLine = [&](const QPointF& q) {
+			for(const DeckLine* l : lines)
+			{
+				const QPointF aq = q - l->a;
+				const double along = QPointF::dotProduct(aq, l->dir);
+				if(along > -1e-6 && along < l->run + 1e-6 && fabs(QPointF::dotProduct(aq, l->out)) <= strip)
+					return true;
+			}
+			return false;
+		};
 		for(int cy = 0; cy < D; ++cy)
 			for(int cx = 0; cx < W; ++cx)
 				for(int k = 0; k < 4; ++k)
@@ -5396,7 +5479,7 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 					QPointF c[3];
 					plan.TriCorners(t, c);
 					for(int e = 0; e < 3; ++e)
-						if(!inRegion(plan.Across(t, e)))
+						if(!inRegion(plan.Across(t, e)) && !(nearLine(c[e]) && nearLine(c[(e + 1) % 3])))
 							o.edges << QLineF(c[e], c[(e + 1) % 3]);
 				}
 		o.bnx = bnx;
@@ -5542,8 +5625,14 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 		key.reserve((d1 - d0 + 1) * deckTris + 1);
 		key.append(char(away < 0 ? 0 : away - d0 + 1));
 		for(int d = d0; d <= d1; ++d)
+		{
 			for(int i = 0; i < deckTris; ++i)
 				key.append(hullTris[d * deckTris + i] ? '1' : '0');
+			for(const DeckLine& l : deckLines[d])
+				key.append(QString(";%1,%2,%3,%4,%5").arg(l.a.x()).arg(l.a.y()).arg(l.b.x()).arg(l.b.y())
+						.arg(l.out.x()).toLatin1());
+			key.append('|');
+		}
 		const int at = jobOf.value(key, -1);
 		if(at >= 0)
 		{
@@ -5818,8 +5907,11 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 //    the line keeps its place while the edge along it and the steps under it
 //    go onto the plane.
 // Points only move, so the hull stays closed; a staircase comes out as a
-// flat face. Returns how many lines changed the hull.
-static int PlanLineSnap(IndexedMesh& mesh, const TriPlan& plan)
+// flat face. Returns how many lines changed the hull. With 'deckLinesDone'
+// (the angular hull, whose field follows them already: AngularHullMesh) a
+// line on one deck with the drawn hull on one side of it is left as it is,
+// and counted.
+static int PlanLineSnap(IndexedMesh& mesh, const TriPlan& plan, bool deckLinesDone)
 {
 	if(plan.lines.isEmpty() || mesh.Faces() == 0)
 		return 0;
@@ -5890,6 +5982,11 @@ static int PlanLineSnap(IndexedMesh& mesh, const TriPlan& plan)
 		if(!slope)
 			mid.z = (lo + 0.5) * deckH;
 		const bool plus = drawnAt(mid + n * (cell * 0.5)), minus = drawnAt(mid - n * (cell * 0.5));
+		if(deckLinesDone && !slope && plus != minus)
+		{
+			++changed;
+			continue;
+		}
 		if(plus && !minus)
 			n = n * -1.0;
 		const double offset = n.Dot(a) + skin;
@@ -6143,7 +6240,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	if(!plan.lines.isEmpty())
 	{
 		tell("Laying the hull along the straight lines");
-		const int followed = PlanLineSnap(mesh, plan);
+		const int followed = PlanLineSnap(mesh, plan, angularField);
 		if(followed < plan.lines.size())
 			out.notes << QString("%1 of the %2 straight lines found no hull near them to lay along them.")
 					.arg(plan.lines.size() - followed).arg(plan.lines.size());
@@ -10740,6 +10837,683 @@ int RecommendedSlicesPerDeck(double deckFeet)
 	return qBound(3, n % 2 ? n : n + 1, 9);
 }
 
+// A model fitted to the grid (PlanFromModelOptions::gridFit, experimental).
+//
+// Each deck's section of the model is drawn on a fine raster (an eighth of a
+// cell), shrunk by the skin (the hull stands that far out from the drawn
+// cells, so the hull's surface comes back to the model's), and its outline
+// traced. Each outline is then straightened into a polygon whose corners are
+// grid corners, the fewest that keep it within the tolerance of the outline
+// (or as close as the grid allows where no corner is that close). The deck's
+// cells become those whose middle is inside the polygons, and each side that
+// the cells cannot draw exactly (not along the grid nor at 45 degrees)
+// becomes a straight line (PlanLine) the hull is laid along.
+
+// An outline, closed, in the plan's feet.
+typedef QVector<QPointF> GridFitLoop;
+
+namespace
+{
+
+// A grid corner the polygon of an outline may turn at: its distance to the
+// outline and where along the outline that is closest.
+struct GridFitCorner
+{
+	int		ix = 0, iy = 0;
+	int		arc = 0;
+	double	dist = 0;
+};
+
+// What fitting a deck gives.
+struct GridFitDeck
+{
+	QVector<QVector<QPoint> >	polygons;		// Grid corners, the inside on the left (holes the other way).
+	int							vanished = 0;	// Outlines too small to keep.
+	double						worstGap = 0;	// Feet between a polygon and its outline at most.
+};
+
+}
+
+// Squared distances along one row (Felzenszwalb and Huttenlocher's exact
+// distance transform): 'f' is 0 where the distance is measured from and very
+// big elsewhere.
+static void SquaredDistanceRow(const double* f, int n, double* d, int* v, double* z)
+{
+	int k = 0;
+	v[0] = 0;
+	z[0] = -1e30;
+	z[1] = 1e30;
+	for(int q = 1; q < n; ++q)
+	{
+		double s = ((f[q] + double(q) * q) - (f[v[k]] + double(v[k]) * v[k])) / (2.0 * q - 2.0 * v[k]);
+		while(s <= z[k])
+		{
+			--k;
+			s = ((f[q] + double(q) * q) - (f[v[k]] + double(v[k]) * v[k])) / (2.0 * q - 2.0 * v[k]);
+		}
+		++k;
+		v[k] = q;
+		z[k] = s;
+		z[k + 1] = 1e30;
+	}
+	k = 0;
+	for(int q = 0; q < n; ++q)
+	{
+		while(z[k + 1] < q)
+			++k;
+		d[q] = double(q - v[k]) * (q - v[k]) + f[v[k]];
+	}
+}
+
+// Shrinks a raster ('nx' by 'ny', true inside) by 'r' squares: a square
+// stays inside when no outside square's middle is within r and a half of
+// its own (the half: to the edge between them). The raster's own edge is
+// outside.
+static QVector<double> SquaredDistances(const QVector<char>& in, int nx, int ny, bool edgeCounts);
+
+static void ErodeRaster(QVector<char>& in, int nx, int ny, double r)
+{
+	if(r <= 0)
+		return;
+	QVector<char> out(nx * ny);
+	for(int i = 0; i < nx * ny; ++i)
+		out[i] = !in[i];
+	const QVector<double> dist = SquaredDistances(out, nx, ny, true);
+	const double keep = (r + 0.5) * (r + 0.5);
+	for(int i = 0; i < nx * ny; ++i)
+		if(in[i] && dist[i] < keep)
+			in[i] = 0;
+}
+
+// The squared distance (in squares) from each square's middle to the nearest
+// square that is set; with 'edgeCounts' the raster's edge counts as set just
+// beyond it.
+static QVector<double> SquaredDistances(const QVector<char>& set, int nx, int ny, bool edgeCounts)
+{
+	const double big = 1e20;
+	const int n = qMax(nx, ny) + 2;
+	QVector<double> f(n), d(n), z(n + 1), dist(nx * ny);
+	QVector<int> v(n);
+	// Down the columns, then along the rows; the raster's edge counts as an
+	// outside square just beyond it.
+	for(int i = 0; i < nx; ++i)
+	{
+		f[0] = edgeCounts ? 0 : big;
+		for(int j = 0; j < ny; ++j)
+			f[j + 1] = set[j * nx + i] ? 0 : big;
+		f[ny + 1] = f[0];
+		SquaredDistanceRow(f.constData(), ny + 2, d.data(), v.data(), z.data());
+		for(int j = 0; j < ny; ++j)
+			dist[j * nx + i] = d[j + 1];
+	}
+	for(int j = 0; j < ny; ++j)
+	{
+		f[0] = edgeCounts ? 0 : big;
+		for(int i = 0; i < nx; ++i)
+			f[i + 1] = dist[j * nx + i];
+		f[nx + 1] = f[0];
+		SquaredDistanceRow(f.constData(), nx + 2, d.data(), v.data(), z.data());
+		for(int i = 0; i < nx; ++i)
+			dist[j * nx + i] = d[i + 1];
+	}
+	return dist;
+}
+
+// The outlines of the inside of a raster ('nx' by 'ny' squares of 'step'
+// from 'origin'), each closed, the inside on the left: outer outlines turn
+// anticlockwise, holes clockwise. Squares touching only at a corner are one
+// piece. The squares' staircase is smoothed (the middles of its steps,
+// averaged over a few), so that the outline is the shape the raster was
+// taken from, within a fraction of a square.
+static QVector<GridFitLoop> TraceRaster(const QVector<char>& in, int nx, int ny, const QPointF& origin, double step)
+{
+	auto inside = [&](int i, int j) { return i >= 0 && j >= 0 && i < nx && j < ny && in[j * nx + i]; };
+	// Every edge between a square inside and one outside, from a corner
+	// (vertex index) in one of four ways (0 +x, 1 +y, 2 -x, 3 -y).
+	const int vx = nx + 1;
+	struct Edge { int from; int way; };
+	QVector<Edge> edges;
+	QHash<int, QVector<int> > leaving;
+	auto add = [&](int i, int j, int way) {
+		leaving[j * vx + i] << edges.size();
+		edges << Edge{ j * vx + i, way };
+	};
+	for(int j = 0; j < ny; ++j)
+		for(int i = 0; i < nx; ++i)
+		{
+			if(!in[j * nx + i])
+				continue;
+			if(!inside(i, j - 1))
+				add(i, j, 0);
+			if(!inside(i + 1, j))
+				add(i + 1, j, 1);
+			if(!inside(i, j + 1))
+				add(i + 1, j + 1, 2);
+			if(!inside(i - 1, j))
+				add(i, j + 1, 3);
+		}
+	static const int dx[4] = { 1, 0, -1, 0 }, dy[4] = { 0, 1, 0, -1 };
+	QVector<char> used(edges.size(), 0);
+	QVector<GridFitLoop> loops;
+	for(int first = 0; first < edges.size(); ++first)
+	{
+		if(used[first])
+			continue;
+		QVector<QPoint> corners;
+		int e = first;
+		while(e >= 0 && !used[e])
+		{
+			used[e] = 1;
+			const int i = edges[e].from % vx, j = edges[e].from / vx, way = edges[e].way;
+			corners << QPoint(i, j);
+			const int to = (j + dy[way]) * vx + i + dx[way];
+			// Where two squares meet only at this corner, the right turn
+			// keeps them one piece.
+			int next = -1;
+			for(int turn : { 3, 0, 1 })
+			{
+				for(int c : leaving.value(to))
+					if(!used[c] && edges[c].way == (way + turn) % 4)
+					{
+						next = c;
+						break;
+					}
+				if(next >= 0)
+					break;
+			}
+			e = next;
+		}
+		if(corners.size() < 4)
+			continue;
+		// The middles of the steps, then each averaged with two either side.
+		const int n = corners.size();
+		QVector<QPointF> mid(n);
+		for(int k = 0; k < n; ++k)
+		{
+			const QPoint& a = corners[k];
+			const QPoint& b = corners[(k + 1) % n];
+			mid[k] = QPointF(origin.x() + (a.x() + b.x()) * 0.5 * step, origin.y() + (a.y() + b.y()) * 0.5 * step);
+		}
+		GridFitLoop loop(n);
+		const int w = n >= 12 ? 2 : 0;
+		for(int k = 0; k < n; ++k)
+		{
+			QPointF sum(0, 0);
+			for(int o = -w; o <= w; ++o)
+				sum += mid[(k + o + n) % n];
+			loop[k] = sum / (2 * w + 1);
+		}
+		loops << loop;
+	}
+	return loops;
+}
+
+static double SignedArea(const GridFitLoop& loop)
+{
+	double a = 0;
+	for(int k = 0; k < loop.size(); ++k)
+	{
+		const QPointF& p = loop[k];
+		const QPointF& q = loop[(k + 1) % loop.size()];
+		a += p.x() * q.y() - q.x() * p.y();
+	}
+	return a / 2;
+}
+
+static double PointSegmentDistance(const QPointF& p, const QPointF& a, const QPointF& b)
+{
+	const QPointF ab = b - a, ap = p - a;
+	const double len2 = QPointF::dotProduct(ab, ab);
+	const double t = len2 > 1e-12 ? qBound(0.0, QPointF::dotProduct(ap, ab) / len2, 1.0) : 0.0;
+	const QPointF off = ap - ab * t;
+	return sqrt(QPointF::dotProduct(off, off));
+}
+
+// Straightens one outline into a polygon of grid corners ('corner' gives a
+// corner's place in feet; 'cell' is its spacing). The corners it may turn at
+// are those within 'reach' of the outline, in order along it; of the ways
+// round through them, the one with the fewest sides is taken (and of those
+// the closest), each side keeping within 'tolerance' of the outline between
+// its ends, or as close as the nearest grid corner where the grid has
+// nothing closer. 'gap' gets the furthest the polygon strays.
+static QVector<QPoint> FitOutline(const GridFitLoop& loop, const std::function<QPointF(int, int)>& corner,
+		const QPointF& origin, double cell, double tolerance, double reach, double& gap)
+{
+	gap = 0;
+	const int n = loop.size();
+	// The corners near the outline.
+	QHash<qint64, int> index;
+	QVector<GridFitCorner> cands;
+	for(int k = 0; k < n; ++k)
+	{
+		const QPointF& p = loop[k];
+		const int i0 = int(floor((p.x() - reach - origin.x()) / cell)), i1 = int(ceil((p.x() + reach - origin.x()) / cell));
+		const int j0 = int(floor((p.y() - reach - origin.y()) / cell)), j1 = int(ceil((p.y() + reach - origin.y()) / cell));
+		for(int j = j0; j <= j1; ++j)
+			for(int i = i0; i <= i1; ++i)
+			{
+				const QPointF c = corner(i, j) - p;
+				const double d = sqrt(QPointF::dotProduct(c, c));
+				if(d > reach)
+					continue;
+				const qint64 key = (qint64(j) << 32) ^ quint32(i);
+				auto it = index.find(key);
+				if(it == index.end())
+				{
+					index.insert(key, cands.size());
+					GridFitCorner gc;
+					gc.ix = i;
+					gc.iy = j;
+					gc.arc = k;
+					gc.dist = d;
+					cands << gc;
+				}
+				else if(d < cands[it.value()].dist)
+				{
+					cands[it.value()].dist = d;
+					cands[it.value()].arc = k;
+				}
+			}
+	}
+	// How far a side may stray at each point of the outline: the tolerance,
+	// or where no grid corner is that close within a cell along the outline,
+	// as close as the nearest there. (Letting a side stray as far as its
+	// ends did turned a box's sides, which lie between grid lines, into long
+	// slants from a corner on one side of them to one on the other.)
+	QVector<double> nearest(n), allowed(n);
+	for(int k = 0; k < n; ++k)
+	{
+		const QPointF& p = loop[k];
+		const QPointF c = corner(int(floor((p.x() - origin.x()) / cell + 0.5)), int(floor((p.y() - origin.y()) / cell + 0.5))) - p;
+		nearest[k] = sqrt(QPointF::dotProduct(c, c));
+	}
+	double length = 0;
+	for(int k = 1; k < n; ++k)
+	{
+		const QPointF d = loop[k] - loop[k - 1];
+		length += sqrt(QPointF::dotProduct(d, d));
+	}
+	const int window = qMax(1, int(ceil(cell / qMax(1e-6, length / n))));
+	for(int k = 0; k < n; ++k)
+	{
+		double best = nearest[k];
+		for(int o = -window; o <= window; ++o)
+			best = qMin(best, nearest[((k + o) % n + n) % n]);
+		allowed[k] = qMax(tolerance, best) + cell * 0.02;
+	}
+	// Only corners as close as a side may be there can be its ends.
+	{
+		QVector<GridFitCorner> close;
+		for(const GridFitCorner& c : cands)
+			if(c.dist <= allowed[c.arc])
+				close << c;
+		cands = close;
+	}
+	const int m = cands.size();
+	if(m < 3)
+		return QVector<QPoint>();
+	std::sort(cands.begin(), cands.end(), [](const GridFitCorner& a, const GridFitCorner& b) {
+		return a.arc != b.arc ? a.arc < b.arc : a.dist < b.dist;
+	});
+	QVector<QPointF> at(m);
+	for(int c = 0; c < m; ++c)
+		at[c] = corner(cands[c].ix, cands[c].iy);
+
+	const double mostAllowed = *std::max_element(allowed.constBegin(), allowed.constEnd());
+	// From a start, the cheapest way round: dp over the corners in order.
+	struct Way { double cost = 1e300; int from = -1; double gap = 0; };
+	auto round = [&](int s, QVector<QPoint>& polygon, double& wayGap) {
+		// The corners in order from s, and how far along the outline each is
+		// (the start again at the end, a whole round on).
+		QVector<int> node(m + 1);
+		QVector<int> along(m + 1);
+		for(int t = 0; t < m; ++t)
+		{
+			node[t] = (s + t) % m;
+			along[t] = (cands[node[t]].arc - cands[s].arc + n) % n;
+			if(t > 0 && along[t] < along[t - 1])
+				along[t] = n;
+		}
+		node[m] = s;
+		along[m] = n;
+		QVector<Way> best(m + 1);
+		best[0].cost = 0;
+		for(int t = 0; t < m; ++t)
+		{
+			if(best[t].cost >= 1e299)
+				continue;
+			const QPointF a = at[node[t]];
+			// Every point of the outline a side from here passes has to be
+			// within the most a side may stray of the ray along it: a narrowing
+			// range of directions. When none is left, no corner further on
+			// can be reached.
+			const double most = mostAllowed + 0.05;
+			double lo = -1e9, hi = 1e9;
+			bool any = false;
+			int k = along[t];
+			bool open = true;
+			for(int u = t + 1; u <= m; ++u)
+			{
+				for(; k <= along[u] && open; ++k)
+				{
+					const QPointF d = loop[(cands[s].arc + k) % n] - a;
+					const double len = sqrt(QPointF::dotProduct(d, d));
+					if(len <= most)
+						continue;
+					double phi = atan2(d.y(), d.x());
+					const double w = asin(most / len);
+					if(any)
+					{
+						const double centre = (lo + hi) / 2;
+						while(phi - centre > M_PI)
+							phi -= 2 * M_PI;
+						while(phi - centre < -M_PI)
+							phi += 2 * M_PI;
+						lo = qMax(lo, phi - w);
+						hi = qMin(hi, phi + w);
+					}
+					else
+					{
+						lo = phi - w;
+						hi = phi + w;
+						any = true;
+					}
+					open = lo <= hi;
+				}
+				if(!open && u != t + 1)		// The next corner is always a way on (below).
+					break;
+				k = along[u];		// The next side's points start where this one's end.
+				const QPointF b = at[node[u]];
+				double worst = 0, squares = 0;
+				bool fits = !(cands[node[u]].ix == cands[node[t]].ix && cands[node[u]].iy == cands[node[t]].iy) || u == m;
+				for(int q = along[t]; q <= along[u] && fits; ++q)
+				{
+					const int k = (cands[s].arc + q) % n;
+					const double dev = PointSegmentDistance(loop[k], a, b);
+					worst = qMax(worst, dev);
+					squares += dev * dev;
+					fits = dev <= allowed[k] + 0.05;
+				}
+				// The next corner along is always a way on, however far the
+				// outline strays from it, so that there is a way round.
+				if(!fits && u != t + 1)
+					continue;
+				// A side costs one, and a little for how far it strays (an
+				// eighth of a cell's worth of points at the tolerance costs
+				// a twentieth).
+				const double cost = best[t].cost + (fits ? 1.0 : 100.0) + 0.05 * squares / (tolerance * tolerance) / 8.0;
+				if(cost < best[u].cost)
+				{
+					best[u].cost = cost;
+					best[u].from = t;
+					best[u].gap = qMax(best[t].gap, worst);
+				}
+			}
+		}
+		polygon.clear();
+		for(int t = best[m].from; t > 0; t = best[t].from)
+			polygon.prepend(QPoint(cands[node[t]].ix, cands[node[t]].iy));
+		polygon.prepend(QPoint(cands[s].ix, cands[s].iy));
+		wayGap = best[m].gap;
+		return best[m].cost;
+	};
+	// A few starts round the outline, each at the corner closest to it there.
+	QVector<int> starts;
+	for(int q = 0; q < 4; ++q)
+	{
+		int pick = -1;
+		for(int c = 0; c < m; ++c)
+		{
+			const int from = q * n / 4, to = (q + 1) * n / 4;
+			if(cands[c].arc >= from && cands[c].arc < to && (pick < 0 || cands[c].dist < cands[pick].dist))
+				pick = c;
+		}
+		if(pick >= 0)
+			starts << pick;
+	}
+	QVector<QPoint> best;
+	double bestCost = 1e300;
+	for(int s : starts)
+	{
+		QVector<QPoint> polygon;
+		double wayGap = 0;
+		const double cost = round(s, polygon, wayGap);
+		if(cost < bestCost)
+		{
+			bestCost = cost;
+			best = polygon;
+			gap = wayGap;
+		}
+	}
+	// No corner twice in a row, and none in the middle of a straight side.
+	for(bool changed = true; changed && best.size() >= 3; )
+	{
+		changed = false;
+		for(int c = 0; c < best.size() && best.size() >= 3; ++c)
+		{
+			const QPoint p = best[(c + best.size() - 1) % best.size()], q = best[c], r = best[(c + 1) % best.size()];
+			const qint64 cross = qint64(q.x() - p.x()) * (r.y() - q.y()) - qint64(q.y() - p.y()) * (r.x() - q.x());
+			if(q == p || cross == 0)
+			{
+				best.remove(c);
+				changed = true;
+				--c;
+			}
+		}
+	}
+	if(best.size() < 3)
+		best.clear();
+	return best;
+}
+
+// Whether a point (in cells from the grid's corner 0, 0) is inside the
+// polygons, counting crossings: holes are inside an even number.
+static bool InsidePolygons(const QVector<QVector<QPoint> >& polygons, double x, double y)
+{
+	bool in = false;
+	for(const QVector<QPoint>& poly : polygons)
+		for(int c = 0, n = poly.size(); c < n; ++c)
+		{
+			const QPoint& a = poly[c];
+			const QPoint& b = poly[(c + 1) % n];
+			if((a.y() > y) != (b.y() > y) && x < a.x() + (b.x() - a.x()) * (y - a.y()) / double(b.y() - a.y()))
+				in = !in;
+		}
+	return in;
+}
+
+// Fits the plan's hull to the model on the grid (see above): the cells of
+// every deck are drawn again from the fitted polygons, and the plan's lines
+// set. 'heights' are the heights in a deck (0 to 1) the model is looked at,
+// and a point of a deck is in the section when the model is there at
+// 'threshold' of them, as the importer judges a triangle. Returns false
+// when stopped.
+static bool GridFitPlan(TriPlan& plan, const std::function<bool(const AuPoint&)>& inModel,
+		const QVector<double>& heights, double threshold, double tolerance,
+		const std::function<bool(const QString&, int, int)>& step, QStringList& notes)
+{
+	const int W = plan.Width(), D = plan.Depth(), decks = plan.Decks();
+	const double cell = plan.cellFeet;
+	// The raster: an eighth of a cell, or a quarter on a big grid.
+	const int per = qint64(W) * D * 64 > 4000000 ? 4 : 8;
+	const double res = cell / per;
+	const int nx = W * per, ny = D * per;
+	const QPointF origin = plan.Corner(0, 0);
+	// The section is shrunk by half the skin: the hull then stands out from
+	// the model by about half the skin. Shrunk by the whole skin, parts a
+	// little thicker than a cell were lost (the space elevator's struts: a
+	// fifth of the surface more than a cell off), for a hull a foot closer
+	// elsewhere.
+	const double erode = qMax(0.0, plan.skinFeet) * 0.5;
+	auto corner = [&plan](int i, int j) { return plan.Corner(i, j); };
+	QVector<GridFitDeck> fitted(decks);
+	for(int d = 0; d < decks; ++d)
+	{
+		if(!step(QString("Fitting deck %1 of %2 to the grid").arg(d + 1).arg(decks), d, decks))
+			return false;
+		// The section: where the model is at every height of the deck. The
+		// angular hull slopes from a deck's outline to the next one's over the
+		// narrower deck's height, so the outline belongs where the deck is
+		// narrowest (its top where the model narrows upward, its bottom where
+		// it widens); judged by the importer's vote instead, the hull stood
+		// out at every deck's top and bottom (the ellipsoid: a third of a
+		// cell further from the model on average). What the vote has beyond
+		// that is kept where it is a part of the model of its own (below).
+		QVector<char> in(nx * ny, 0), vote(nx * ny, 0);
+		for(int j = 0; j < ny; ++j)
+			for(int i = 0; i < nx; ++i)
+			{
+				const double x = origin.x() + (i + 0.5) * res, y = origin.y() + (j + 0.5) * res;
+				int votes = 0;
+				for(double h : heights)
+					if(inModel(AuPoint(x, y, plan.DeckFloor(d) + plan.deckFeet * h)))
+						++votes;
+				vote[j * nx + i] = votes > 0 && votes >= threshold * heights.size();
+				in[j * nx + i] = votes == heights.size();
+			}
+		{
+			// The rest of the vote, piece by piece. A piece that lies along
+			// the section, as wide as it is all round, is where the model
+			// slopes within the deck, which the slopes between the decks
+			// make up: it goes. A piece deeper than two cells for the length
+			// it touches the section by (a spire, a strut, a plate, or one
+			// that does not touch it at all) is part of the model the section
+			// misses, and is kept whole. (Keeping every piece that reached
+			// further than a slope does kept the rings round an ellipsoid's
+			// top decks, and its hull stood out there as with the vote.)
+			const double deep = cell * 2 / res;
+			QVector<char> seen(nx * ny, 0);
+			QVector<int> queue;
+			// First, a piece of the vote less than half of which is in the
+			// section at every height (a strut slanting through the deck,
+			// whose own section moves across it) is taken as the vote has it.
+			for(int start = 0; start < nx * ny; ++start)
+			{
+				if(!vote[start] || seen[start])
+					continue;
+				queue.clear();
+				queue << start;
+				seen[start] = 1;
+				int held = 0;
+				for(int q = 0; q < queue.size(); ++q)
+				{
+					const int at = queue[q], i = at % nx, j = at / nx;
+					if(in[at])
+						++held;
+					const int next[4] = { i > 0 ? at - 1 : -1, i + 1 < nx ? at + 1 : -1, j > 0 ? at - nx : -1, j + 1 < ny ? at + nx : -1 };
+					for(int n : next)
+						if(n >= 0 && vote[n] && !seen[n])
+						{
+							seen[n] = 1;
+							queue << n;
+						}
+				}
+				if(held * 2 < queue.size())
+					for(int at : queue)
+						in[at] = 1;
+			}
+			seen.fill(0);
+			for(int start = 0; start < nx * ny; ++start)
+			{
+				if(!vote[start] || in[start] || seen[start])
+					continue;
+				queue.clear();
+				queue << start;
+				seen[start] = 1;
+				int touching = 0;
+				for(int q = 0; q < queue.size(); ++q)
+				{
+					const int at = queue[q], i = at % nx, j = at / nx;
+					const int next[4] = { i > 0 ? at - 1 : -1, i + 1 < nx ? at + 1 : -1, j > 0 ? at - nx : -1, j + 1 < ny ? at + nx : -1 };
+					bool touches = false;
+					for(int n : next)
+					{
+						if(n < 0)
+							continue;
+						touches = touches || in[n];
+						if(vote[n] && !in[n] && !seen[n])
+						{
+							seen[n] = 1;
+							queue << n;
+						}
+					}
+					if(touches)
+						++touching;
+				}
+				if(queue.size() > deep * touching)
+					for(int at : queue)
+						in[at] = 1;
+			}
+		}
+		ErodeRaster(in, nx, ny, erode / res);
+		GridFitDeck& deck = fitted[d];
+		for(const GridFitLoop& loop : TraceRaster(in, nx, ny, origin, res))
+		{
+			// Smaller than a cell: a fin or an antenna, which the cells cannot hold.
+			if(fabs(SignedArea(loop)) < cell * cell)
+			{
+				++deck.vanished;
+				continue;
+			}
+			double gap = 0;
+			const QVector<QPoint> polygon = FitOutline(loop, corner, origin, cell, tolerance * cell, cell * 0.75, gap);
+			if(polygon.isEmpty())
+			{
+				++deck.vanished;
+				continue;
+			}
+			deck.polygons << polygon;
+			deck.worstGap = qMax(deck.worstGap, gap);
+		}
+	}
+
+	// The cells: those whose middle is inside the polygons.
+	int vertices = 0, inDeck = 0, vanished = 0;
+	double worstGap = 0;
+	for(int d = 0; d < decks; ++d)
+	{
+		const GridFitDeck& deck = fitted[d];
+		vanished += deck.vanished;
+		worstGap = qMax(worstGap, deck.worstGap);
+		for(const QVector<QPoint>& poly : deck.polygons)
+			vertices += poly.size();
+		for(int cy = 0; cy < D; ++cy)
+			for(int cx = 0; cx < W; ++cx)
+				for(int k = 0; k < 4; ++k)
+				{
+					const TriRef t(d, cx, cy, k);
+					const QPointF c = (plan.TriCentre(t) - origin) / cell;
+					plan.SetHull(t, InsidePolygons(deck.polygons, c.x(), c.y()));
+				}
+		// The sides the cells cannot draw as they are become lines.
+		for(const QVector<QPoint>& poly : deck.polygons)
+			for(int c = 0, n = poly.size(); c < n; ++c)
+			{
+				const QPoint& a = poly[c];
+				const QPoint& b = poly[(c + 1) % n];
+				const int dx = b.x() - a.x(), dy = b.y() - a.y();
+				if(dx == 0 || dy == 0 || abs(dx) == abs(dy))
+					continue;
+				PlanLine line;
+				line.deck0 = line.deck1 = d;
+				line.x0 = a.x();
+				line.y0 = a.y();
+				line.x1 = b.x();
+				line.y1 = b.y();
+				plan.lines << line;
+				++inDeck;
+			}
+	}
+	notes << QString("Fitted to the grid (experimental): %1 straight lines on the decks, %2 corners in the outlines; "
+					 "the outlines keep within %3 ft of the model's sections (less half the skin) at most. The hull "
+					 "is angular, sloping from deck to deck where the outlines are close enough.")
+			.arg(inDeck).arg(vertices).arg(worstGap, 0, 'f', 1);
+	if(vanished)
+		notes << QString("Fitted to the grid: %1 part(s) of the model's sections smaller than a cell (fins, antennas "
+						 "and the like) were left out.").arg(vanished);
+	return true;
+}
+
 bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options, TriPlan& plan,
 		QStringList& notes, QString& error, PlanFromModelReport* report)
 {
@@ -11002,7 +11776,7 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 	plan.model.centre[2] = centre.z;
 	plan.model.scale = scale;
 	plan.model.sealFeet = options.sealFeet;
-	plan.model.asHull = slices && options.modelAsHull;
+	plan.model.asHull = slices && options.modelAsHull && !options.gridFit;
 	plan.model.sharp = true;		// New plans: the hull looks like the model (a choice on the hull page).
 	if(slices)
 	{
@@ -11138,6 +11912,22 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 					.arg(filled);
 	}
 
+	// Fitted to the grid: the cells drawn again from straightened outlines,
+	// with lines where they slant, and the hull shaped from them alone.
+	if(options.gridFit)
+	{
+		plan.hullStyle = "angular";
+		plan.slopedDecks = true;
+		if(!GridFitPlan(plan, inModel, heights, options.threshold, qBound(0.1, options.fitTolerance, 1.0), step, notes))
+			return false;
+		hull = 0;
+		for(int d = 0; d < plan.Decks(); ++d)
+			for(int cy = 0; cy < plan.Depth(); ++cy)
+				for(int cx = 0; cx < plan.Width(); ++cx)
+					for(int k = 0; k < 4; ++k)
+						if(plan.Hull(TriRef(d, cx, cy, k)))
+							++hull;
+	}
 	if(!hull)
 	{
 		error = QString("No part of %1 is thick enough for a %2 ft cell. Make it longer, or the cells smaller.")

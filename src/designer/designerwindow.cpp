@@ -3975,12 +3975,32 @@ void DesignerWindow::NewFromModel(bool fighter)
 	form->addRow(flip);
 	QCheckBox* yUp = new QCheckBox("The model was made with y up");
 	form->addRow(yUp);
-	QCheckBox* keepModel = new QCheckBox("Keep the model (its own surface can be the hull)");
-	keepModel->setChecked(true);
-	keepModel->setToolTip("Unticked: the model is only sliced into decks and then let go. The plan is drawn triangles "
-						  "alone, its hull shaped from them (smooth, angular or classic), with far fewer faces, and the "
-						  "plan no longer needs the model file.");
-	form->addRow(keepModel);
+	// What the hull is made of: the model's own surface (the plan keeps the
+	// model), the drawn cells fitted to the model with straight lines
+	// (experimental), or the drawn cells alone (the model let go).
+	QComboBox* hullFrom = new QComboBox;
+	hullFrom->addItem("The model's own surface");
+	hullFrom->addItem("Fitted to the grid (few faces, editable; experimental)");
+	hullFrom->addItem("Drawn cells only");
+	hullFrom->setToolTip("The model's own surface: the plan keeps the model, and its surface can be the hull.\n"
+						 "Fitted to the grid: the plan is drawn cells whose outline on each deck is straightened into "
+						 "lines between grid corners that follow the model (Hull page, \"Draw straight edges and "
+						 "slopes\"); the hull is angular, with few faces, and stays editable like any drawn plan.\n"
+						 "Drawn cells only: the model is only sliced into decks and then let go; the hull is shaped from "
+						 "the drawn triangles alone, and the plan no longer needs the model file.");
+	form->addRow("Hull", hullFrom);
+	QDoubleSpinBox* fitWithin = new QDoubleSpinBox;
+	fitWithin->setRange(.1, 1.0);
+	fitWithin->setSingleStep(.05);
+	fitWithin->setValue(options.fitTolerance);
+	fitWithin->setSuffix(" cells");
+	fitWithin->setToolTip("Fitted to the grid: how far the straightened outline of a deck may be from the model's "
+						  "section. Lower follows the model more closely with more lines; higher gives fewer.");
+	fitWithin->setEnabled(false);
+	form->addRow("Fit within", fitWithin);
+	connect(hullFrom, QOverload<int>::of(&QComboBox::currentIndexChanged), fitWithin, [fitWithin](int i) {
+		fitWithin->setEnabled(i == 1);
+	});
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -3995,7 +4015,9 @@ void DesignerWindow::NewFromModel(bool fighter)
 	options.threshold = threshold->value();
 	options.flip = flip->isChecked();
 	options.yUp = yUp->isChecked();
-	if(ImportModel(modelFile, options, true, fighter) && !keepModel->isChecked())
+	options.gridFit = hullFrom->currentIndex() == 1;
+	options.fitTolerance = fitWithin->value();
+	if(ImportModel(modelFile, options, true, fighter) && hullFrom->currentIndex() == 2)
 	{
 		LetGoOfModel();
 		m_status->setText("Sliced the model into decks; the plan's hull is now made from the drawn triangles alone.");
@@ -4115,7 +4137,8 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	if(m_importBuilding.isEmpty() ? false : true)
 	{
 		plan.MakeBuilding(m_importBuilding, false);
-		plan.hullStyle = "smooth";
+		if(!options.gridFit)		// Fitted to the grid, its lines need the angular hull.
+			plan.hullStyle = "smooth";
 		notes << "Building mode: deck 1 stands on the ground. Draw the rooms where the model is thick enough, a hull "
 				 "door on deck 1, and set what the building is for in the Building box (first page).";
 	}

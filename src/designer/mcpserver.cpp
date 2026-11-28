@@ -313,6 +313,12 @@ QJsonArray McpServer::ToolDefinitions() const
 		p["keepModel"] = Prop("boolean", "true (the default): the plan keeps the model, and its own surface can be the hull. "
 							  "false: the model only gives the decks' outlines and is let go; the hull is shaped from the "
 							  "drawn cells, with far fewer faces.");
+		p["gridFit"] = Prop("boolean", "Fitted to the grid (experimental): the plan is drawn cells whose outline on each deck "
+							"is straightened into lines between grid corners that follow the model; the hull is angular, "
+							"with few faces, and stays editable like any drawn plan (the model is kept as a reference "
+							"only). Overrides keepModel.");
+		p["fitTolerance"] = Prop("number", "gridFit: how far, in cells, each deck's straightened outline may be from the "
+								 "model's section, 0.1 to 1 (0.35 if left out).");
 		p["flip"] = Prop("boolean", "The model's other end is the fore (the ship faces the wrong way otherwise).");
 		p["yUp"] = Prop("boolean", "The model was made with y up (many .obj and .gltf files are), not z up.");
 		p["threshold"] = Prop("number", "How much of a cell has to be inside the model to be hull, 0.05 to 1 (0.5 if left "
@@ -453,13 +459,17 @@ QJsonObject McpServer::CallTool(const QString& name, const QJsonObject& args)
 		options.flip = args["flip"].toBool();
 		options.yUp = args["yUp"].toBool();
 		options.cellFeet = 0;		// The plan's own.
-		const bool keepModel = args.contains("keepModel") ? args["keepModel"].toBool() : true;
+		options.gridFit = args["gridFit"].toBool();
+		if(args.contains("fitTolerance"))
+			options.fitTolerance = qBound(.1, args["fitTolerance"].toDouble(), 1.0);
+		const bool keepModel = options.gridFit || (args.contains("keepModel") ? args["keepModel"].toBool() : true);
 		QString notes;
 		if(!m_window->AiImportModel(path, options, fighter, keepModel, notes, error, building))
 			return ToolResult(error.isEmpty() ? QString("The model could not be read.") : error, true);
 		TriPlan plan = m_window->Plan();
 		return ToolResult(QString("Made a new plan from %1%2.\n%3\n\n%4").arg(QFileInfo(path).fileName(),
-				keepModel ? QString() : QString(" (sliced only; the model was let go)"), notes,
+				options.gridFit ? QString(" (fitted to the grid)") : keepModel ? QString()
+				: QString(" (sliced only; the model was let go)"), notes,
 				RunPlanTool(plan, "get_plan", QJsonObject()).text));
 	}
 	if(name == "list_files")

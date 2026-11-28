@@ -1497,12 +1497,14 @@ int cmdPlanFromModel(const QStringList& args)
 				a == "--decks" ? !number(decks) :
 				a == "--slices" ? !number(slices) :
 				a == "--seal" ? !number(options.sealFeet) :
-				a == "--min-piece" ? !number(minPiece) : false)
+				a == "--min-piece" ? !number(minPiece) :
+				a == "--fit-tolerance" ? !number(options.fitTolerance) : false)
 		{
 			err() << a << " needs a number\n";
 			return 2;
 		}
-		else if(a == "--length" || a == "--threshold" || a == "--cell" || a == "--deck" || a == "--seal")
+		else if(a == "--length" || a == "--threshold" || a == "--cell" || a == "--deck" || a == "--seal" ||
+				a == "--fit-tolerance")
 		{
 			cellGiven = cellGiven || a == "--cell";
 			deckGiven = deckGiven || a == "--deck";
@@ -1518,6 +1520,8 @@ int cmdPlanFromModel(const QStringList& args)
 			options.fillPinholes = false;
 		else if(a == "--grid-hull")
 			options.modelAsHull = false;
+		else if(a == "--grid-fit")
+			options.gridFit = true;
 		else if(a == "--slices")
 			options.slicesPerDeck = int(slices);
 		else if(a == "--method" && i + 1 < args.size())
@@ -1555,7 +1559,7 @@ int cmdPlanFromModel(const QStringList& args)
 	{
 		err() << "usage: shipgen plan-from-model <model.stl|3ds|obj> <plan.json> [--length <ft>] [--threshold <0..1>]\n"
 				 "         [--decks <n>] [--slices <per deck>] [--method slices|solid] [--seal <ft>]\n"
-				 "         [--min-piece <triangles>] [--no-pinholes] [--grid-hull]\n"
+				 "         [--min-piece <triangles>] [--no-pinholes] [--grid-hull] [--grid-fit [--fit-tolerance <cells>]]\n"
 				 "         [--cell <ft>] [--deck <ft>] [--faces <n>] [--flip] [--y-up] [--fighter] [--slices-only]\n";
 		return 2;
 	}

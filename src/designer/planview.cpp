@@ -2779,6 +2779,8 @@ static QColor AreaColour(const QString& kind)
 	if(kind == "cobbles")	return QColor(160, 150, 140);
 	if(kind == "tarmac")	return QColor(70, 70, 80);
 	if(kind == "site")		return QColor(255, 220, 90);
+	if(kind == "walkway")	return QColor(230, 150, 220);
+	if(kind == "walkway_railed")	return QColor(200, 110, 230);
 	return QColor(190, 190, 190);	// Paving.
 }
 
@@ -2790,6 +2792,8 @@ static QString AreaLabel(const QString& kind)
 	if(kind == "cobbles")	return "cobbles";
 	if(kind == "tarmac")	return "tarmac";
 	if(kind == "site")		return "site";
+	if(kind == "walkway")	return "walkway";
+	if(kind == "walkway_railed")	return "walkway with railings";
 	return "paving";
 }
 

@@ -304,8 +304,11 @@ bool AddOutsideLadderClearance(AuDesign& design, const AuPoint& ladderFoot, cons
 // AddShaft), as for a ladder.
 // A flight of stairs, or with 'ramp' a smooth slope (a wedge from the floor
 // up) instead of the steps; either way an invisible slope is walked on.
+// 'outdoors': the steps (or the ramp's wedge) are a hull part in the "Frame"
+// group instead of a mesh, since the engine only looks for barriers inside
+// the extents of the hull parts.
 bool AddStairFlight(AuDesign& design, const AuPoint& foot, const AuPoint& dir, double width, double run, double rise,
-		const QString& groupName, bool ramp = false);
+		const QString& groupName, bool ramp = false, bool outdoors = false);
 
 // A rail on a floor from 'from' to 'to' (along X or Y, at the floor's
 // height): an invisible Barrier that nobody walks through, and a rail on

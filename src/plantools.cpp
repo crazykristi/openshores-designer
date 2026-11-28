@@ -194,6 +194,8 @@ QJsonArray PlanToolDefinitions()
 									"(rounds edges a little, works for open models).");
 		p["smoothing"] = Prop("integer", "How much the hull edges are rounded, 0 to 10.");
 		p["slopedDecks"] = Prop("boolean", "The hull slopes between decks of different sizes instead of stepping.");
+		p["roofsWalkable"] = Prop("boolean", "Every top of the hull with no deck over it is a walkway people can stand "
+								  "and walk on outdoors (true, the default); add_walkway adds more (experimental).");
 		p["autoStations"] = Prop("boolean", "The build puts in the template's stations that are not placed by hand.");
 		p["autoBerths"] = Prop("boolean", "The build puts in the template's berths. Off: only the berths placed by hand.");
 		p["autoPads"] = Prop("boolean", "Transporter pads for transporters whose room has none placed by hand.");
@@ -253,6 +255,18 @@ QJsonArray PlanToolDefinitions()
 					  "hull. The build shapes the real hull round it (skinned and smoothed), so draw the decks' outlines "
 					  "as the ship should look from above. add_room draws hull under a room by itself.", p,
 					  { "deck", "x", "sizeX", "sizeY" });
+	}
+	{
+		QJsonObject p;
+		p["deck"] = DeckProp("The deck it is on: on that deck's floor, outside its hull.");
+		AddRect(p);
+		p["railings"] = Prop("boolean", "Railings along its open edges (not along walls of the hull). Off by default.");
+		p["erase"] = Prop("boolean", "Take walkways away from these cells instead.");
+		tools << Tool("add_walkway", "Marks a rectangle of cells on a deck as an outdoor walkway (experimental), where people "
+					  "can stand and walk outside the hull: a terrace on the roof of the deck below, a path on the ground "
+					  "(a building's deck 1), or a balcony out in the air (it gets a floor of its own). Cells inside the "
+					  "hull of that deck are left out. Roofs are walkways by themselves unless roofsWalkable is turned "
+					  "off (set_settings). Ships and buildings.", p, { "deck", "x", "sizeX", "sizeY" });
 	}
 	{
 		QJsonObject p;
@@ -346,6 +360,22 @@ QJsonArray PlanToolDefinitions()
 		p["y"] = Prop("integer", "Ladders and hatches: the cell, if it matters.");
 		p["width"] = Prop("integer", "Stairs and ramps: cells across, 1 to 3.");
 		tools << Tool("connect_decks", "Joins a room to a room on the deck above, where they overlap.", p, { "lower", "upper" });
+	}
+	{
+		QJsonObject p;
+		p["deck"] = DeckProp("The deck it starts on (it climbs to the next deck up, or onto the top deck's roof).");
+		p["x"] = Prop("integer", "Its first cell, outside the hull of that deck.");
+		p["y"] = Prop("integer", "Its first cell, outside the hull of that deck.");
+		p["climbs"] = Choice({ "fore", "aft", "port", "starboard" }, "Which way it climbs.");
+		p["kind"] = Choice({ "stairs", "ramp" }, "Stairs (the default) or a ramp.");
+		p["width"] = Prop("integer", "Cells across, 1 to 3 (more go to the left of the way up).");
+		p["slope"] = Choice({ "steep", "normal", "gentle" }, "Steeper is shorter.");
+		tools << Tool("add_outdoor_stairs", "Outdoor stairs or a ramp (experimental), over cells with no hull on its deck "
+					  "nor the one above: from somewhere people can walk (a building's ground on deck 1, a roof, a "
+					  "walkway) or a room's hull door, up to a roof or walkway a deck up, or to a room's hull door "
+					  "there (it then is that door's way out, instead of a ramp or ladder). The cell before its first "
+					  "and the cell after its last are where it starts and lands; a hull door has to be on the edge "
+					  "of the room facing it.", p, { "deck", "x", "y", "climbs" });
 	}
 	{
 		QJsonObject p;
@@ -924,6 +954,11 @@ QString PlanSummary(const TriPlan& plan)
 	out << QString("Doors: %1 (to the outside: %2)   Windows: %3   Ladders: %4   Hatches: %5   Stairs: %6   Parking: %7   "
 				   "Weapon emitters: %8").arg(plan.doors.size()).arg(hullDoors).arg(plan.windows.size()).arg(plan.ladders.size())
 			.arg(plan.hatches.size()).arg(plan.stairs.size()).arg(plan.parking.size()).arg(weapons);
+	for(const PlanArea& a : plan.areas)
+		if(a.kind == "walkway" || a.kind == "walkway_railed")
+			out << QString("Walkway%1: deck %2, x %3-%4, y %5-%6").arg(a.kind == "walkway_railed" ? " with railings" : "")
+					.arg(a.deck + 1).arg(a.cx0).arg(a.cx1 - 1).arg(a.cy0).arg(a.cy1 - 1);
+	out << QString("Roofs are walkways: %1").arg(plan.roofsWalkable ? "yes" : "no");
 	for(const PlanLine& line : plan.lines)
 		out << (line.Slope() ? QString("Slope: corner %1,%2 on deck %3 to corner %4,%5 on deck %6").arg(line.x0).arg(line.y0)
 				.arg(line.deck0 + 1).arg(line.x1).arg(line.y1).arg(line.deck1 + 1)
@@ -1103,13 +1138,13 @@ QString DeckMap(const TriPlan& plan, int deck, bool full)
 	for(const PlanStair& s : plan.stairs)
 	{
 		if(s.deck == deck)
-			items << QString("%1 up to deck %2: from cell %3,%4 climbing %5, %6 cells long, %7 wide").arg(s.IsRamp() ? "ramp" : "stairs")
-					.arg(deck + 2).arg(s.cx).arg(s.cy).arg(SideName(s.side)).arg(plan.StairCells(s)).arg(s.width);
+			items << QString("%1 up to %2: from cell %3,%4 climbing %5, %6 cells long, %7 wide").arg(QString(plan.StairOutdoor(s) ? "outdoor " : "") + (s.IsRamp() ? "ramp" : "stairs"))
+					.arg(deck + 1 < plan.Decks() ? QString("deck %1").arg(deck + 2) : QString("the roof")).arg(s.cx).arg(s.cy).arg(SideName(s.side)).arg(plan.StairCells(s)).arg(s.width);
 		else if(s.deck + 1 == deck)
 		{
 			int x, y;
 			plan.StairCell(s, plan.StairCells(s), x, y);
-			items << QString("%1 down to deck %2: landing at cell %3,%4").arg(s.IsRamp() ? "ramp" : "stairs").arg(deck).arg(x).arg(y);
+			items << QString("%1 down to deck %2: landing at cell %3,%4").arg(QString(plan.StairOutdoor(s) ? "outdoor " : "") + (s.IsRamp() ? "ramp" : "stairs")).arg(deck).arg(x).arg(y);
 		}
 	}
 	for(const PlanStation& s : plan.stations)
@@ -2678,6 +2713,8 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.smoothing = qBound(0, IntArg(args, "smoothing", plan.smoothing), 10);
 			hull = true;
 		}
+		else if(key == "roofsWalkable")
+			plan.roofsWalkable = BoolArg(args, "roofsWalkable", plan.roofsWalkable);
 		else if(key == "slopedDecks")
 		{
 			plan.slopedDecks = BoolArg(args, "slopedDecks", plan.slopedDecks);
@@ -3062,6 +3099,52 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 		}
 		else if(name == "draw_hull")
 			res = DrawHull(plan, args);
+		else if(name == "add_walkway")
+		{
+			const int deck = DeckArg(plan, args);
+			const CellRect r = RectArg(plan, args);
+			// Walkways already there are cut round the rectangle (they are
+			// rectangles too): the parts outside it stay.
+			int removed = 0;
+			QList<PlanArea> kept;
+			for(const PlanArea& a : plan.areas)
+			{
+				const bool walkway = a.kind == "walkway" || a.kind == "walkway_railed";
+				if(!walkway || a.deck != deck || a.cx1 <= r.x0 || a.cx0 >= r.x1 || a.cy1 <= r.y0 || a.cy0 >= r.y1)
+				{
+					kept << a;
+					continue;
+				}
+				++removed;
+				auto piece = [&](int x0, int y0, int x1, int y1) {
+					if(x1 > x0 && y1 > y0)
+					{
+						PlanArea b = a;
+						b.cx0 = x0; b.cy0 = y0; b.cx1 = x1; b.cy1 = y1;
+						kept << b;
+					}
+				};
+				piece(a.cx0, a.cy0, a.cx1, r.y0);								// Starboard of it.
+				piece(a.cx0, r.y1, a.cx1, a.cy1);								// Port of it.
+				piece(a.cx0, qMax(a.cy0, r.y0), r.x0, qMin(a.cy1, r.y1));		// Aft.
+				piece(r.x1, qMax(a.cy0, r.y0), a.cx1, qMin(a.cy1, r.y1));		// Fore.
+			}
+			plan.areas = kept;
+			const bool erase = BoolArg(args, "erase", false);
+			if(!erase)
+			{
+				PlanArea a;
+				a.deck = deck;
+				a.cx0 = r.x0; a.cy0 = r.y0; a.cx1 = r.x1; a.cy1 = r.y1;
+				a.kind = BoolArg(args, "railings", false) ? "walkway_railed" : "walkway";
+				plan.areas << a;
+			}
+			res.changed = erase ? removed > 0 : true;
+			res.deck = deck;
+			res.text = erase ? QString("Took walkways away from deck %1, %2.").arg(deck + 1).arg(RectText(r))
+					: QString("A walkway%1 on deck %2, %3 (cells inside that deck's hull are left out).")
+							.arg(BoolArg(args, "railings", false) ? " with railings" : "").arg(deck + 1).arg(RectText(r));
+		}
 		else if(name == "add_line")
 		{
 			PlanLine line;
@@ -3099,6 +3182,36 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = AddWindow(plan, args);
 		else if(name == "connect_decks")
 			res = ConnectDecks(plan, args);
+		else if(name == "add_outdoor_stairs")
+		{
+			PlanStair st;
+			st.deck = DeckArg(plan, args);
+			st.cx = IntArg(args, "x", -1);
+			st.cy = IntArg(args, "y", -1);
+			st.side = SideFromName(StrArg(args, "climbs"));
+			if(st.side < 0)
+				throw Fail{ "climbs is fore, aft, port or starboard." };
+			const QString kind = StrArg(args, "kind", "stairs");
+			if(kind != "stairs" && kind != "ramp")
+				throw Fail{ "kind is stairs or ramp." };
+			st.kind = kind == "ramp" ? "ramp" : QString();
+			st.width = IntArg(args, "width", 1);
+			const QString slope = StrArg(args, "slope", "normal");
+			st.slope = slope == "steep" || slope == "gentle" ? slope : QString();
+			if(!plan.StairOutdoor(st))
+				throw Fail{ QString("Cell %1,%2 on deck %3 is not wholly outside the hull; stairs inside go between "
+									"rooms (connect_decks).").arg(st.cx).arg(st.cy).arg(st.deck + 1) };
+			QString why;
+			if(!plan.StairFits(st, &why))
+				throw Fail{ why };
+			plan.stairs << st;
+			res.changed = true;
+			res.deck = st.deck;
+			const int top = plan.StairDoor(st, true), foot = plan.StairDoor(st, false);
+			res.text = QString("Outdoor %1 on deck %2 from cell %3,%4 climbing %5 over %6 cells%7.")
+					.arg(kind).arg(st.deck + 1).arg(st.cx).arg(st.cy).arg(SideName(st.side)).arg(plan.StairCells(st))
+					.arg(top >= 0 ? ", up to a hull door" : foot >= 0 ? ", from a hull door" : "");
+		}
 		else if(name == "add_station")
 			res = AddStations(plan, args);
 		else if(name == "add_berths")

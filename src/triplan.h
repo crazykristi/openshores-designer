@@ -293,6 +293,13 @@ const PlanVehicle* FindPlanVehicle(const QString& key);
 //  * "site": the building's plot (at most one, on every deck): the game's
 //    build site. Everything drawn has to be inside it; without one, the build
 //    makes the closest rectangle round all of it.
+//  * "walkway", "walkway_railed" (ships too, #19): outdoors where people may
+//    walk, outside the hull of its deck: on the roof of the deck below, on the
+//    ground (a building's deck 1), or out in the air as a balcony with a floor
+//    of its own; "walkway_railed" has railings along its open edges. Built as
+//    the game needs it (AddWalkways): an invisible Barrier to stand on and a
+//    hull void over it, since outdoors only Barriers carry anyone and the hull
+//    keeps people a margin away from itself.
 struct PlanArea
 {
 	int		deck = 0;
@@ -573,6 +580,9 @@ public:
 	// Inward copies of the hull faces seen from inside through a window
 	// (windowleak.h), so the sky does not show through them.
 	bool	windowLining = true;
+	// Roofs are walkways by themselves (#19): every top of the hull with no
+	// deck over it, as an area of kind "walkway" there would make it.
+	bool	roofsWalkable = true;
 	// The way out of the hull doors: "auto" a ramp where the door is low
 	// enough, else a ladder down to the ground; "ladder" always a ladder;
 	// "none" no way down (a docking door, for a ship that stays in space).
@@ -791,7 +801,7 @@ public:
 	// How many cells a flight runs over, from its kind and slope (normal
 	// stairs: about 35 degrees, like the stairs in the user's aircraft factory).
 	int		StairCells(const PlanStair& stair) const;
-	int		StairCells(const QString& kind, const QString& slope) const;
+	int		StairCells(const QString& kind, const QString& slope, double rise = -1) const;	// 'rise' deckFeet if left out.
 	// Cell 'i' of a flight's lane 'lane' (0 to width - 1, to the left of the
 	// way up): 0 is where it starts, StairCells(stair) the landing.
 	void	StairCell(const PlanStair& stair, int i, int& cx, int& cy, int lane = 0) const;
@@ -799,6 +809,18 @@ public:
 	int		StairAt(int deck, int cx, int cy) const;
 	// Whether a flight can go there; if not, why not.
 	bool	StairFits(const PlanStair& stair, QString* why = 0) const;
+	// Outdoor stairs and ramps (#18): a flight whose first cell is outside the
+	// hull of its deck. It climbs from walk level 'deck' (the ground of a
+	// building's deck 1, a roof or a walkway) to walk level deck + 1 (the roof
+	// of deck 'deck', a walkway, or a room's hull door on deck + 1, whose own
+	// way down it then is); its foot may be at a room's hull door on 'deck'.
+	bool	StairOutdoor(const PlanStair& stair) const;
+	// Whether a whole cell is somewhere people can walk outdoors at walk level
+	// 'level' (0 to Decks()): a walkway drawn on that deck, a roof (with
+	// roofsWalkable) or a building's ground.
+	bool	WalkableAt(int level, int cx, int cy) const;
+	// The hull door an outdoor flight's top (or foot) comes to, -1 if none.
+	int		StairDoor(const PlanStair& stair, bool top) const;
 	// The size of a parking spot in feet (x, y), and whether it lies wholly
 	// on the cells of one room.
 	QPointF	ParkingSize(const PlanParking& p) const;

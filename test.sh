@@ -821,6 +821,68 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 		echo "  FAIL  the example plan lost doors or the ladder"
 		sed -n 1,12p "$WORK/plan/build.txt"
 	fi
+	# Walkways (#19): the example plan's roofs are walkways by themselves, a
+	# Barrier to stand on and a hull void over it for each; a balcony with
+	# railings drawn out in the air gets a floor of its own and railings, and
+	# nothing of it counts as sticking out of the hull; with roofsWalkable off
+	# there are none.
+	cp "$WORK/plan/example.json" "$WORK/plan/walk.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/walk.json" resize_grid '{"sizeX":36,"sizeY":20}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/walk.json" add_walkway '{"deck":2,"x":8,"y":18,"sizeX":6,"sizeY":2,"railings":true}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/walk.json" --out "$WORK/plan/walk.SoH" > "$WORK/plan/walk.txt" 2>&1
+	cp "$WORK/plan/example.json" "$WORK/plan/noroof.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/noroof.json" set_settings '{"roofsWalkable":false}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/noroof.json" --out "$WORK/plan/noroof.SoH" > "$WORK/plan/noroof.txt" 2>&1
+	walkBarriers=$("$SHIPGEN" parts "$WORK/plan/walk.SoH" 2>&1 | grep -c 'Barrier  \[Walkway\]')
+	walkVoids=$("$SHIPGEN" parts "$WORK/plan/walk.SoH" 2>&1 | grep -c 'Hull Void  \[Walkway\]')
+	if grep -q 'Walkways (experimental): 2,' "$WORK/plan/walk.txt" && grep -q 'with a floor of its own out in the air' "$WORK/plan/walk.txt" &&
+			grep -q 'railing(s)' "$WORK/plan/walk.txt" && [ "$walkVoids" -eq 2 ] && [ "$walkBarriers" -gt 2 ] &&
+			! grep -q "'Walkway' reaches" "$WORK/plan/walk.txt" && grep -q 'Errors (0)' "$WORK/plan/walk.txt" &&
+			! grep -q 'Walkways' "$WORK/plan/noroof.txt" && grep -q '"roofsWalkable": false' "$WORK/plan/noroof.json"; then
+		pass=$((pass+1))
+		echo "  ok    walkways on roofs and a railed balcony, each a barrier with a void over it; none with roofs off"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  walkways"
+		grep -hE 'Walkway|walkway|Errors' "$WORK/plan/walk.txt" "$WORK/plan/noroof.txt" | head -8
+		echo "barriers $walkBarriers voids $walkVoids"
+	fi
+	# Outdoor stairs (#18): on the example ship with more room round it, a
+	# balcony walkway out in the air with stairs from it up onto the roof of
+	# deck 1; people walk up and down them as the game moves them, and the
+	# balcony's railings leave the foot of the stairs open. In a small
+	# building, stairs from the ground up to an upper room's hull door are
+	# that door's way out (no ramp of its own).
+	cp "$WORK/plan/example.json" "$WORK/plan/stairs-out.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/stairs-out.json" resize_grid '{"sizeX":36,"sizeY":28}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/stairs-out.json" add_walkway '{"deck":1,"x":8,"y":0,"sizeX":6,"sizeY":3,"railings":true}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/stairs-out.json" add_outdoor_stairs '{"deck":1,"x":10,"y":3,"climbs":"port"}' > "$WORK/plan/stairs-out-add.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/stairs-out.json" --out "$WORK/plan/stairs-out.SoH" > "$WORK/plan/stairs-out.txt" 2>&1
+	walkUp=$("$SHIPGEN" walk "$WORK/plan/stairs-out.SoH" 64 -37.5 2.3 55.2 -37.5 2.3 2>&1; "$SHIPGEN" walk "$WORK/plan/stairs-out.SoH" 55.2 -37.5 2.3 39.6 -37.5 12.3 2>&1; "$SHIPGEN" walk "$WORK/plan/stairs-out.SoH" 39.6 -37.5 12.3 55.2 -37.5 2.3 2>&1)
+	P="$WORK/plan/door-stairs.json"
+	"$SHIPGEN" plan-tool "$P" new_plan '{"kind":"building","sizeX":20,"sizeY":20,"decks":2,"cellFeet":5,"deckFeet":10}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_room '{"type":"Hall","label":"Hall","deck":1,"x":4,"y":4,"sizeX":9,"sizeY":8}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_room '{"type":"Hall","label":"Loft","deck":2,"x":4,"y":4,"sizeX":9,"sizeY":11}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_door '{"from":"Hall","to":"outside","side":"starboard"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_door '{"from":"Loft","to":"outside","side":"fore"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" connect_decks '{"lower":"Hall","upper":"Loft"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_outdoor_stairs '{"deck":1,"x":16,"y":9,"climbs":"aft"}' > "$WORK/plan/door-stairs-add.txt" 2>&1
+	"$SHIPGEN" build-plan "$P" --out "$WORK/plan/door-stairs.SoH" > "$WORK/plan/door-stairs.txt" 2>&1
+	if grep -q 'Outdoor stairs on deck 1 from cell 10,3' "$WORK/plan/stairs-out-add.txt" &&
+			grep -q 'Outdoor stairs and ramps (experimental): 1' "$WORK/plan/stairs-out.txt" &&
+			[ "$(printf '%s\n' "$walkUp" | grep -c '^clear for')" -eq 3 ] && grep -q 'Errors (0)' "$WORK/plan/stairs-out.txt" &&
+			grep -q 'up to a hull door' "$WORK/plan/door-stairs-add.txt" &&
+			grep -q 'are the way out of a hull door' "$WORK/plan/door-stairs.txt" &&
+			grep -q '^Ramps        : 1$' "$WORK/plan/door-stairs.txt" && grep -q 'Errors (0)' "$WORK/plan/door-stairs.txt"; then
+		pass=$((pass+1))
+		echo "  ok    outdoor stairs from a balcony up onto a roof, walked both ways; up to a hull door as its way out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  outdoor stairs"
+		cat "$WORK/plan/stairs-out-add.txt" "$WORK/plan/door-stairs-add.txt"
+		printf '%s\n' "$walkUp"
+		grep -hE 'Outdoor|outdoor|Ramps|Errors' "$WORK/plan/stairs-out.txt" "$WORK/plan/door-stairs.txt" | head -8
+	fi
 	# Walking room round the hull: where the game's outlines of the hull
 	# (each 2 ft bigger than its view from the top, the side and the front)
 	# would stop people short of it, hull voids open the ground up, never

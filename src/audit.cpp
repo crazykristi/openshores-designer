@@ -833,6 +833,8 @@ bool ShouldBeInside(const AuScPart* part)
 {
 	if(!part || part->IsOmitted())
 		return false;
+	if(part->GroupName() == "Walkway")
+		return false;		// Outdoors on purpose (walkways and their railings, #19).
 	if(part->IsHullMesh())
 		return part->GroupName() == "Frame";
 	if(part->IsRoomVoid())
@@ -997,6 +999,16 @@ bool OutsideOnPurpose(const AuScParts& parts, const AuScPart* part)
 	for(const QPair<AuPoint, AuPoint>& door : HullDoorBoxes(parts, 0))
 		if(mx.z <= door.first.z + .1 && BoxesTouch(mn, mx, door.first - AuPoint(1, 1, 1), door.second + AuPoint(1, 1, 1)))
 			return true;
+	// The floor of a walkway out in the air (#19): under a walkway's Barrier.
+	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
+	{
+		const AuScPart* other = it.value();
+		AuPoint wmn, wmx;
+		if(other && other->IsBarrier() && other->GroupName() == "Walkway" && PartBounds(other, wmn, wmx)
+				&& mn.x >= wmn.x - .1 && mn.y >= wmn.y - .1 && mx.x <= wmx.x + .1 && mx.y <= wmx.y + .1
+				&& mn.z >= wmn.z - .1 && mx.z <= wmx.z + .1)
+			return true;
+	}
 	return false;
 }
 

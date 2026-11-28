@@ -1635,8 +1635,22 @@ bool AddOutsideLadderClearance(AuDesign& design, const AuPoint& ladderFoot, cons
 }
 
 bool AddStairFlight(AuDesign& design, const AuPoint& foot, const AuPoint& dir, double width, double run, double rise,
-		const QString& groupName, bool ramp)
+		const QString& groupName, bool ramp, bool outdoors)
 {
+	// What is seen: a mesh indoors, a hull part outdoors.
+	auto addSeen = [&](const AuScFaceList& faces) {
+		if(outdoors)
+		{
+			AuScHull hull;
+			hull.AddFaces(faces);
+			hull.SetGroupName("Frame");
+			return hull.IsValid() && design.Parts().AddPart(hull) != 0;
+		}
+		AuScMesh mesh;
+		mesh.AddFaces(faces);
+		mesh.SetGroupName(groupName);
+		return mesh.IsValid() && design.Parts().AddPart(mesh) != 0;
+	};
 	if(run < 1 || rise < .5 || width < 1)
 		return false;
 	const bool alongX = fabs(dir.x) > fabs(dir.y);
@@ -1666,12 +1680,9 @@ bool AddStairFlight(AuDesign& design, const AuPoint& foot, const AuPoint& dir, d
 		AuScFaceList faces;
 		faces.AddFaces(ProfilePrism(wedge, dir, foot, width / 2 - .1));
 		OrientAsHull(faces);
-		AuScMesh mesh;
-		mesh.AddFaces(faces);
-		mesh.SetGroupName(groupName);
-		if(!barrier.IsValid() || !mesh.IsValid())
+		if(!barrier.IsValid())
 			return false;
-		return design.Parts().AddPart(barrier) != 0 && design.Parts().AddPart(mesh) != 0;
+		return design.Parts().AddPart(barrier) != 0 && addSeen(faces);
 	}
 
 	// What is seen: the steps, each a block from the floor up, about 0.65 ft
@@ -1704,12 +1715,9 @@ bool AddStairFlight(AuDesign& design, const AuPoint& foot, const AuPoint& dir, d
 		faces.AddFaces(BoxFaces(a.Min(b), a.Max(b)));
 	}
 	OrientAsHull(faces);
-	AuScMesh mesh;
-	mesh.AddFaces(faces);
-	mesh.SetGroupName(groupName);
-	if(!barrier.IsValid() || !mesh.IsValid())
+	if(!barrier.IsValid())
 		return false;
-	return design.Parts().AddPart(barrier) != 0 && design.Parts().AddPart(mesh) != 0;
+	return design.Parts().AddPart(barrier) != 0 && addSeen(faces);
 }
 
 const double kDeskWidth = 4.0, kDeskReach = 3.4, kDeskBehind = 1.2;

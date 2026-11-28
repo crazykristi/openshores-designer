@@ -311,7 +311,7 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 		for(PlanStair& st : plan.stairs)
 			if(n++ == index)
 				return found(st.skip, st.deck, cell(st.deck, st.cx, st.cy) + QString(" up to deck %1").arg(st.deck + 2)
-						+ (st.IsRamp() ? ", ramp" : "") + (st.width > 1 ? QString(", %1 wide").arg(st.width) : QString())
+						+ (plan.StairOutdoor(st) ? ", outdoors" : "") + (st.IsRamp() ? ", ramp" : "") + (st.width > 1 ? QString(", %1 wide").arg(st.width) : QString())
 						+ (st.slope.isEmpty() ? QString() : ", " + st.slope));
 		return 0;
 	}
@@ -1076,6 +1076,13 @@ QWidget* DesignerWindow::MakeHullPage()
 							  "stepping in (and under a wider deck it slopes down). The drawn triangles stay the "
 							  "least the hull may be: sloping only adds hull. Sleeker, and usually fewer faces.");
 	form->addRow(m_slopedDecks);
+	m_roofsWalkable = new QCheckBox("Roofs are walkways (experimental)");
+	m_roofsWalkable->setToolTip("Every top of the hull with no deck over it is a walkway: people can stand and walk "
+								"on it outdoors. The game only carries people outdoors on invisible barriers, so each "
+								"walkway gets one, with the hull's clearance taken away over it. More walkways "
+								"(terraces, paths, balconies, with railings or without) are drawn as areas on the "
+								"Rooms page.");
+	form->addRow(m_roofsWalkable);
 	layout->addLayout(form);
 	QPushButton* shape = new QPushButton("Shape the hull now");
 	shape->setToolTip("The hull is shaped by itself a moment after each change; this does it at once.");
@@ -1092,6 +1099,7 @@ QWidget* DesignerWindow::MakeHullPage()
 	connect(m_panels, &QSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
 	connect(m_modelHull, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	connect(m_slopedDecks, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	connect(m_roofsWalkable, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	connect(m_hullStyle, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	connect(m_modelHullShape, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	connect(m_modelHullFrom, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
@@ -1267,15 +1275,20 @@ QWidget* DesignerWindow::MakeRoomPage()
 		QFormLayout* f = new QFormLayout(m_areaRow);
 		f->setContentsMargins(0, 0, 0, 0);
 		QComboBox* box = new QComboBox;
+		m_areaKind = box;
 		for(const auto& c : QList<QPair<QString, QString> >{ { "field", "Field (cracked earth)" }, { "grass", "Lawn" },
 				{ "paving", "Paving (concrete)" }, { "cobbles", "Cobbles" }, { "tarmac", "Tarmac" },
-				{ "buildzone", "Build zone (platforms)" }, { "site", "Site (the building's plot)" } })
+				{ "buildzone", "Build zone (platforms)" }, { "site", "Site (the building's plot)" },
+				{ "walkway", "Walkway (outdoors)" }, { "walkway_railed", "Walkway with railings" } })
 			box->addItem(c.second, c.first);
 		box->setToolTip("What the rectangles drawn from now on are.\n\nSite: the building's plot, the game's build site. "
 				"There is one, on every deck; drawing a new one moves it, a click on it takes it away. Everything "
 				"drawn has to be inside it (the hull with its skin, parking, areas, things on the ground): what is "
 				"outside shows in red and stops the build. Without a site, the build makes the closest rectangle "
-				"round all of it. Sea and aerial platforms have no site.");
+				"round all of it. Sea and aerial platforms have no site.\n\nWalkway (experimental, ships too): "
+				"outdoors where people can stand and walk, on its deck's floor outside the hull: a terrace on the "
+				"roof below, a path on the ground, or a balcony out in the air with a floor of its own. With "
+				"railings: along its open edges. Roofs are walkways by themselves (Hull page).");
 		f->addRow("Area", box);
 		connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, box](int) {
 			m_view->SetAreaKind(box->currentData().toString());
@@ -1488,7 +1501,10 @@ QWidget* DesignerWindow::MakeRoomPage()
 	{
 		const QString tip = "For the Stairs tool: what the stairs placed from now on are like. A right click on stairs "
 				"or a ramp gives it this, where it still fits. A flight climbs from the cell clicked towards the "
-				"side clicked; more cells wide go to the left of the way up.";
+				"side clicked; more cells wide go to the left of the way up.\n\nOutdoors (experimental): a flight "
+				"that starts outside the hull climbs from the ground, a roof or a walkway (or a room's hull door) up "
+				"to a roof or walkway a deck up, or to a room's hull door there, which then gets no ramp or ladder "
+				"of its own.";
 		QWidget* row = new QWidget;
 		QHBoxLayout* h = new QHBoxLayout(row);
 		h->setContentsMargins(0, 0, 0, 0);
@@ -3089,6 +3105,7 @@ void DesignerWindow::RefreshAll()
 	if(m_plan.model.IsSet())
 		m_modelHull->setText(QString("Use the 3D model as the hull (%1)").arg(QFileInfo(m_plan.model.file).fileName()));
 	m_slopedDecks->setChecked(m_plan.slopedDecks);
+	m_roofsWalkable->setChecked(m_plan.roofsWalkable);
 	m_hullStyle->setCurrentIndex(qMax(0, m_hullStyle->findData(m_plan.hullStyle)));
 	m_hullDoorExit->setCurrentIndex(qMax(0, m_hullDoorExit->findData(m_plan.hullDoorExit)));
 	m_windowSill->setValue(Shown(m_plan.windowSillFeet));
@@ -3674,7 +3691,8 @@ void DesignerWindow::RefreshBuilding()
 		for(int i = 0; i < m_roomTool->count(); ++i)
 		{
 			const QString key = m_roomTool->itemData(i).toString();
-			const bool buildingOnly = key == "rocketParking" || key == "waterParking" || key == "areas" || key == "props";
+			// Areas: ships get the walkway kinds only (below).
+			const bool buildingOnly = key == "rocketParking" || key == "waterParking" || key == "props";
 			// Weapon emitters: a military weapons base has weapon bays too.
 			const bool shipOnly = key == "contrails" || key == "markings";
 			if(QStandardItem* item = model->item(i))
@@ -3684,6 +3702,18 @@ void DesignerWindow::RefreshBuilding()
 						: item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
 			}
 		}
+	if(QStandardItemModel* model = qobject_cast<QStandardItemModel*>(m_areaKind->model()))
+	{
+		for(int i = 0; i < m_areaKind->count(); ++i)
+		{
+			const bool walkway = m_areaKind->itemData(i).toString().startsWith("walkway");
+			if(QStandardItem* item = model->item(i))
+				item->setFlags(building || walkway ? item->flags() | Qt::ItemIsEnabled | Qt::ItemIsSelectable
+						: item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
+		}
+		if(!building && !m_areaKind->currentData().toString().startsWith("walkway"))
+			m_areaKind->setCurrentIndex(m_areaKind->findData("walkway"));
+	}
 	if(!building)
 		return;
 	const bool was = m_updating;
@@ -4387,6 +4417,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.model.hullFrom = m_modelHullFrom->currentData().toString();
 	m_modelHullFrom->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
 	m_plan.slopedDecks = m_slopedDecks->isChecked();
+	m_plan.roofsWalkable = m_roofsWalkable->isChecked();
 	m_plan.hullStyle = m_hullStyle->currentData().toString();
 	m_plan.hullDoorExit = m_hullDoorExit->currentData().toString();
 	read(m_windowSill, m_plan.windowSillFeet);

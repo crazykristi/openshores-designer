@@ -1756,10 +1756,12 @@ double StairRunPerRise(const QString& kind, const QString& slope)
 	return slope == "steep" ? 1.1 : slope == "gentle" ? 2.0 : 1.4;
 }
 
-int TriPlan::StairCells(const QString& kind, const QString& slope) const
+int TriPlan::StairCells(const QString& kind, const QString& slope, double rise) const
 {
-	auto cells = [this, &kind](const QString& s) {
-		return qMax(2, int(ceil(deckFeet * StairRunPerRise(kind, s) / cellFeet - 1e-6)));
+	if(rise <= 0)
+		rise = deckFeet;
+	auto cells = [this, &kind, rise](const QString& s) {
+		return qMax(2, int(ceil(rise * StairRunPerRise(kind, s) / cellFeet - 1e-6)));
 	};
 	// Steep and gentle are at least a cell shorter and longer than normal
 	// (on a coarse grid they would round to the same length).
@@ -1773,7 +1775,10 @@ int TriPlan::StairCells(const QString& kind, const QString& slope) const
 
 int TriPlan::StairCells(const PlanStair& stair) const
 {
-	return StairCells(stair.kind, stair.slope);
+	// Outdoors from a building's ground: up through the skin under the floor
+	// and the roof's skin as well.
+	const double rise = StairOutdoor(stair) && IsBuilding() && stair.deck == 0 ? deckFeet + 2 * qMax(0.0, skinFeet) : deckFeet;
+	return StairCells(stair.kind, stair.slope, rise);
 }
 
 void TriPlan::StairCell(const PlanStair& stair, int i, int& cx, int& cy, int lane) const
@@ -1817,6 +1822,60 @@ bool TriPlan::StairFits(const PlanStair& stair, QString* why) const
 	const QString What = stair.IsRamp() ? "The ramp" : "The stairs";
 	if(stair.width < 1 || stair.width > 3)
 		return no(QString("%1 can be 1 to 3 cells wide.").arg(What));
+	if(StairOutdoor(stair))
+	{
+		// Outdoors (#18): over cells with no hull on its deck nor the one
+		// above, from somewhere to walk to somewhere to walk or a hull door.
+		if(stair.deck < 0 || stair.deck >= m_decks)
+			return no(QString("%1 is not on a deck.").arg(What));
+		int x, y;
+		auto inGrid = [this](int cx, int cy) { return cx >= 0 && cy >= 0 && cx < Width() && cy < Depth(); };
+		auto open = [this](int deck, int cx, int cy) {
+			if(deck >= m_decks)
+				return true;
+			for(int k = 0; k < 4; ++k)
+				if(Hull(TriRef(deck, cx, cy, k)))
+					return false;
+			return true;
+		};
+		const int up = stair.deck + 1;
+		const int topDoor = StairDoor(stair, true), footDoor = StairDoor(stair, false);
+		for(int lane = 0; lane < lanes; ++lane)
+		{
+			for(int i = 0; i < n; ++i)
+			{
+				StairCell(stair, i, x, y, lane);
+				if(!inGrid(x, y))
+					return no(QString("%1 climbs %2 cells; it runs off the grid.").arg(What).arg(n));
+				if(!open(stair.deck, x, y) || !open(up, x, y))
+					return no(QString("%1 starts outside the hull, so it is outdoors: it needs %2 by %3 cells with no hull "
+							"on its deck nor on the deck above.").arg(What).arg(n).arg(lanes));
+				for(int j = 0; j < stairs.size(); ++j)
+				{
+					const PlanStair& other = stairs.at(j);
+					if(other.deck == stair.deck && other.cx == stair.cx && other.cy == stair.cy && other.side == stair.side)
+						continue;
+					for(int d = -1; d <= 1; ++d)
+						if(StairAt(stair.deck + d, x, y) == j)
+							return no(QString("%1 would run into other stairs or a ramp.").arg(What));
+				}
+			}
+			StairCell(stair, n, x, y, lane);
+			if(!inGrid(x, y))
+				return no(QString("%1 climbs %2 cells and lands on the next cell; that is off the grid.").arg(What).arg(n));
+			if(topDoor < 0 && !WalkableAt(up, x, y))
+				return no(QString("%1 (outdoors) runs %2 cells and comes out on the next %3, a deck up; %4 to be "
+						"somewhere to walk (a roof, a walkway) or a room with a hull door facing it.")
+						.arg(What).arg(n).arg(lanes == 1 ? "cell" : QString("%1 cells").arg(lanes))
+						.arg(lanes == 1 ? "that cell has" : "they have"));
+			StairCell(stair, -1, x, y, lane);
+			if(footDoor < 0 && (!inGrid(x, y) || !WalkableAt(stair.deck, x, y)))
+				return no(QString("%1 (outdoors) starts from the cell before its first: that has to be somewhere to "
+						"walk (the ground of a building, a roof, a walkway) or a room with a hull door facing it.")
+						.arg(What));
+		}
+		return true;
+	}
 	if(stair.deck < 0 || stair.deck + 1 >= m_decks)
 		return no(QString("%1 goes up to the deck above; there is none.").arg(What));
 	int x, y;
@@ -1854,6 +1913,63 @@ bool TriPlan::StairFits(const PlanStair& stair, QString* why) const
 		}
 	}
 	return true;
+}
+
+bool TriPlan::StairOutdoor(const PlanStair& stair) const
+{
+	int x, y;
+	StairCell(stair, 0, x, y);
+	if(x < 0 || y < 0 || x >= Width() || y >= Depth() || stair.deck < 0 || stair.deck >= m_decks)
+		return false;
+	for(int k = 0; k < 4; ++k)
+		if(Hull(TriRef(stair.deck, x, y, k)))
+			return false;
+	return true;
+}
+
+bool TriPlan::WalkableAt(int level, int cx, int cy) const
+{
+	if(cx < 0 || cy < 0 || cx >= Width() || cy >= Depth() || level < 0 || level > m_decks)
+		return false;
+	auto hull = [&](int deck, int k) { return deck >= 0 && deck < m_decks && Hull(TriRef(deck, cx, cy, k)); };
+	for(int k = 0; k < 4; ++k)
+		if(hull(level, k))
+			return false;
+	if(IsBuilding() && level == 0)
+		return true;
+	for(const PlanArea& a : areas)
+		if(!a.skip && a.deck == level && a.kind.startsWith("walkway") && cx >= a.cx0 && cx < a.cx1 && cy >= a.cy0 && cy < a.cy1)
+			return true;
+	if(!roofsWalkable)
+		return false;
+	for(int k = 0; k < 4; ++k)
+		if(!hull(level - 1, k))
+			return false;
+	return true;
+}
+
+int TriPlan::StairDoor(const PlanStair& stair, bool top) const
+{
+	// The middle lane: the edge between the last cell of the run and the
+	// landing (top), or between the cell before the run and its first (foot).
+	const int lane = (qMax(1, stair.width) - 1) / 2;
+	const int i = top ? StairCells(stair) : 0;
+	const int deck = top ? stair.deck + 1 : stair.deck;
+	if(deck >= m_decks)
+		return -1;
+	int x, y;
+	StairCell(stair, i, x, y, lane);
+	const int back = stair.side == TRI_E ? TRI_W : stair.side == TRI_W ? TRI_E : stair.side == TRI_N ? TRI_S : TRI_N;
+	if(x < 0 || y < 0 || x >= Width() || y >= Depth())
+		return -1;
+	// The room is on the far side of that edge: the landing (top), the cell before (foot).
+	int rx = x, ry = y;
+	if(!top)
+		StairCell(stair, -1, rx, ry, lane);
+	if(rx < 0 || ry < 0 || rx >= Width() || ry >= Depth() || CellRoom(deck, rx, ry) < 0)
+		return -1;
+	const int door = DoorAt(deck, x, y, back);
+	return door >= 0 && doors.at(door).kind.isEmpty() ? door : -1;
 }
 
 int TriPlan::CellRoom(int deck, int cx, int cy) const
@@ -2059,6 +2175,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["hullWindowGlass"] = hullWindowGlass;
 	if(!windowLining)
 		root["windowLining"] = false;
+	if(!roofsWalkable)
+		root["roofsWalkable"] = false;
 	if(bridgeStyle != "hazeron")
 		root["bridgeStyle"] = bridgeStyle;
 	if(deskStanding)
@@ -2570,6 +2688,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	if(plan.hullWindowGlass != "faces" && plan.hullWindowGlass != "slope")
 		plan.hullWindowGlass = "pane";
 	plan.windowLining = root["windowLining"].toBool(true);
+	plan.roofsWalkable = root["roofsWalkable"].toBool(true);
 	plan.bridgeStyle = root["bridgeStyle"].toString("hazeron");
 	plan.deskStanding = root["deskStanding"].toBool(false);
 	plan.deskHeightFeet = root["deskHeight"].toDouble(0);

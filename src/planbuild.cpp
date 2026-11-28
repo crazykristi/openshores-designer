@@ -6518,6 +6518,428 @@ static double SurfaceBelow(const AuScTriList& hullTris, double x, double y, doub
 	return best >= 0 && fromZ - best > 0 ? fromZ - best : 0.0;
 }
 
+// Walkways (#19): outdoors where people may walk. The game carries nobody
+// outdoors but on a Barrier (AuScBarrier::BlockSegment is the only floor
+// there), and the hull keeps everyone a margin away from itself
+// (AuScParts::IsPathBlocked) unless they are in a void; so each walkway is a
+// closed Barrier slab, its top where people stand, with a hull void over it
+// (as the hull door ramps, AddDoorRamp). Walkways are the areas of kind
+// "walkway" and "walkway_railed" outside the hull of their deck, and, with
+// TriPlan::roofsWalkable, every top of the hull with no deck over it. They
+// stand on the shaped hull's own top where there is one under them, else on
+// the ground (a building's deck 1) or, out in the air, at the deck's floor
+// with a floor to see (a balcony). "walkway_railed" puts railings
+// (AddRail) along the open edges. 'hullTris' are the shaped hull, in plan
+// space like the rest.
+static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, PlanBuildReport& report)
+{
+	const int W = plan.Width(), D = plan.Depth(), decks = plan.Decks();
+	if(W <= 0 || D <= 0 || decks <= 0)
+		return;
+	// Level d is deck d's floor; level 'decks' is the roof of the top deck.
+	const int levels = decks + 1;
+	auto index = [W](int cx, int cy, int k) { return (cy * W + cx) * 4 + k; };
+	auto hullAt = [&](int d, int cx, int cy, int k) { return d >= 0 && d < decks && plan.Hull(TriRef(d, cx, cy, k)); };
+	QVector<QVector<char> > walk(levels, QVector<char>(W * D * 4, 0));
+	int inHull = 0, painted = 0, roofs = 0;
+	for(const PlanArea& a : plan.areas)
+	{
+		const char v = a.kind == "walkway_railed" ? 2 : a.kind == "walkway" ? 1 : 0;
+		if(!v || a.skip || a.deck < 0 || a.deck >= decks)
+			continue;
+		for(int cy = qMax(0, a.cy0); cy < qMin(D, a.cy1); ++cy)
+			for(int cx = qMax(0, a.cx0); cx < qMin(W, a.cx1); ++cx)
+				for(int k = 0; k < 4; ++k)
+				{
+					if(hullAt(a.deck, cx, cy, k))
+					{
+						++inHull;
+						continue;
+					}
+					char& w = walk[a.deck][index(cx, cy, k)];
+					if(!w)
+						++painted;
+					w = qMax(w, v);
+				}
+	}
+	if(plan.roofsWalkable)
+		for(int d = 1; d < levels; ++d)
+			for(int cy = 0; cy < D; ++cy)
+				for(int cx = 0; cx < W; ++cx)
+					for(int k = 0; k < 4; ++k)
+						if(hullAt(d - 1, cx, cy, k) && !hullAt(d, cx, cy, k) && !walk[d][index(cx, cy, k)])
+						{
+							walk[d][index(cx, cy, k)] = 1;
+							++roofs;
+						}
+	if(inHull)
+		report.warnings << QString("%1 triangle(s) of walkway areas are inside the hull of their deck and were left out: "
+								   "a walkway is outdoors (on a roof, the ground or a balcony).").arg(inHull);
+	int outdoorStairs = 0;
+	for(const PlanStair& stair : plan.stairs)
+		if(!stair.skip && plan.StairOutdoor(stair))
+			++outdoorStairs;
+	if(!painted && !roofs && !outdoorStairs)
+		return;
+
+	double hullBottom = 1e30;
+	for(const AuScTri& t : hullTris)
+		hullBottom = qMin(hullBottom, qMin(double(t.V0().z), qMin(double(t.V1().z), double(t.V2().z))));
+	if(hullBottom > 1e29)
+		hullBottom = 0;
+	// The nearest hull face straight down (or up) from a point.
+	auto hit = [&](const AuPoint& from, const AuPoint& dir, double& dist) {
+		dist = -1;
+		for(const AuScTri& t : hullTris)
+		{
+			const double d = RayHitsTriangle(from, dir, AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()));
+			if(d >= 0 && (dist < 0 || d < dist))
+				dist = d;
+		}
+		return dist >= 0;
+	};
+	const double skin = qMax(0.0, plan.skinFeet), headroom = 8.0;
+	// Where people stand at walk level d (deck d's floor; 'decks' is the roof
+	// of the top deck): the shaped hull's top under it (within half a deck of
+	// that level), else the ground, or level with a roof there would be.
+	auto standAt = [&](int d, double x, double y) {
+		const double fromZ = d < decks ? plan.DeckFloor(d) + plan.deckFeet * 0.6 : plan.DeckFloor(d) + skin + 3.0;
+		double dist;
+		if(hit(AuPoint(x, y, fromZ), AuPoint(0, 0, -1), dist) && fromZ - dist >= plan.DeckFloor(d) - plan.deckFeet * 0.5)
+			return fromZ - dist;
+		return (plan.IsBuilding() && d == 0) ? hullBottom : plan.DeckFloor(d) + skin;
+	};
+	// The cells outdoor flights run over, at the walk levels of their foot and
+	// top: no railing between a walkway and them.
+	QSet<qint64> flightCells;
+	for(const PlanStair& stair : plan.stairs)
+		if(!stair.skip && plan.StairOutdoor(stair))
+			for(int lane = 0; lane < qMax(1, stair.width); ++lane)
+				for(int i = 0; i < plan.StairCells(stair); ++i)
+				{
+					int x, y;
+					plan.StairCell(stair, i, x, y, lane);
+					for(int level : { stair.deck, stair.deck + 1 })
+						flightCells.insert((qint64(level) * D + y) * W + x);
+				}
+	int regions = 0, balconyRegions = 0, rails = 0, slantedEdges = 0;
+	double area = 0;
+	for(int d = 0; d < levels; ++d)
+	{
+		const int below = qMin(d, decks - 1);	// For finding neighbours on the grid.
+		QVector<int> region(W * D * 4, -1);
+		for(int start = 0; start < W * D * 4; ++start)
+		{
+			if(!walk[d][start] || region[start] >= 0)
+				continue;
+			// One walkway: the triangles joined edge to edge.
+			QVector<int> tris;
+			QQueue<int> todo;
+			todo.enqueue(start);
+			region[start] = regions;
+			while(!todo.isEmpty())
+			{
+				const int i = todo.dequeue();
+				tris << i;
+				const TriRef t(below, (i / 4) % W, i / (4 * W), i % 4);
+				for(int e = 0; e < 3; ++e)
+				{
+					const TriRef n = plan.Across(t, e);
+					if(!plan.Valid(n))
+						continue;
+					const int j = index(n.cx, n.cy, n.k);
+					if(walk[d][j] && region[j] < 0)
+					{
+						region[j] = regions;
+						todo.enqueue(j);
+					}
+				}
+			}
+			++regions;
+			// The height people stand at, at each corner: the shaped hull's
+			// top under it (within half a deck of this level), else the
+			// ground or the deck's floor.
+			QHash<QString, int> corner;
+			QVector<AuPoint> top;		// Where people stand.
+			QVector<double> ceiling;	// How high the void over it goes.
+			auto cornerOf = [&](const QPointF& q) {
+				const QString key = QString("%1 %2").arg(qRound64(q.x() * 1000)).arg(qRound64(q.y() * 1000));
+				auto it = corner.constFind(key);
+				if(it != corner.constEnd())
+					return it.value();
+				const double z = standAt(d, q.x(), q.y());
+				double dist, up = headroom;
+				if(hit(AuPoint(q.x(), q.y(), z + 0.1), AuPoint(0, 0, 1), dist) && dist < headroom + 0.6)
+					up = qMax(1.0, dist - 0.5);
+				const int n = top.size();
+				top << AuPoint(q.x(), q.y(), z);
+				ceiling << up;
+				corner.insert(key, n);
+				return n;
+			};
+			// A closed slab over some of the triangles: from 'lo' to 'hi' above
+			// each corner's standing height.
+			auto slab = [&](const QVector<int>& over, const std::function<double(int)>& lo, const std::function<double(int)>& hi) {
+				IndexedMesh m;
+				QSet<int> in;
+				for(int i : over)
+					in.insert(i);
+				QHash<int, int> upper, lower;
+				auto vertex = [&](int c, bool high) {
+					QHash<int, int>& map = high ? upper : lower;
+					auto it = map.constFind(c);
+					if(it != map.constEnd())
+						return it.value();
+					const int n = m.v.size();
+					m.v << AuPoint(top[c].x, top[c].y, top[c].z + (high ? hi(c) : lo(c)));
+					map.insert(c, n);
+					return n;
+				};
+				auto face = [&](int a, int b, int c) {
+					m.f << a << b << c;
+					m.paint << 0;
+				};
+				for(int i : over)
+				{
+					const TriRef t(below, (i / 4) % W, i / (4 * W), i % 4);
+					QPointF q[3];
+					plan.TriCorners(t, q);		// Counter-clockwise from above.
+					int c[3];
+					for(int j = 0; j < 3; ++j)
+						c[j] = cornerOf(q[j]);
+					face(vertex(c[0], true), vertex(c[1], true), vertex(c[2], true));
+					face(vertex(c[0], false), vertex(c[2], false), vertex(c[1], false));
+					for(int e = 0; e < 3; ++e)
+					{
+						const TriRef n = plan.Across(t, e);
+						if(plan.Valid(n) && in.contains(index(n.cx, n.cy, n.k)))
+							continue;
+						// The open edge from corner e to e+1, the walkway on its left.
+						const int a = c[e], b = c[(e + 1) % 3];
+						face(vertex(a, true), vertex(a, false), vertex(b, false));
+						face(vertex(a, true), vertex(b, false), vertex(b, true));
+					}
+				}
+				// Merged where nearly flat (a smooth hull's roof is a little
+				// curved), moving nothing more than a quarter of a foot.
+				CollapseFlat(m);
+				CollapseFlat(m, 8.0, 0.25);
+				AuScFaceList faces;
+				for(const AuScTri& t : ToTris(m))
+					faces.AddFace(AuScFaceTri(t.V0(), t.V1(), t.V2()));
+				OrientAsHull(faces);
+				return faces;
+			};
+			// Standing on: a Barrier a foot thick under the standing height;
+			// over it, the void, from just under that height up to the headroom
+			// (less under the hull above).
+			for(int i : tris)
+			{
+				const TriRef t(below, (i / 4) % W, i / (4 * W), i % 4);
+				QPointF q[3];
+				plan.TriCorners(t, q);
+				area += fabs((q[1].x() - q[0].x()) * (q[2].y() - q[0].y()) - (q[2].x() - q[0].x()) * (q[1].y() - q[0].y())) / 2;
+			}
+			// Nearly level (a smooth hull's roof bulges a little): exactly
+			// level, at the middle height, so it merges into few faces.
+			for(int i : tris)
+			{
+				const TriRef t(below, (i / 4) % W, i / (4 * W), i % 4);
+				QPointF q[3];
+				plan.TriCorners(t, q);
+				for(const QPointF& p : q)
+					cornerOf(p);
+			}
+			{
+				QVector<double> zs;
+				for(const AuPoint& p : top)
+					zs << p.z;
+				std::sort(zs.begin(), zs.end());
+				const double middle = zs.at(zs.size() / 2);
+				for(AuPoint& p : top)
+					if(fabs(p.z - middle) <= 0.5)
+						p.z = middle;
+			}
+			AuScBarrier barrier;
+			barrier.AddFaces(slab(tris, [](int) { return -1.0; }, [](int) { return 0.0; }));
+			barrier.SetGroupName("Walkway");
+			AuScHullVoid air;
+			air.AddFaces(slab(tris, [](int) { return -0.05; }, [&](int c) { return ceiling[c]; }));
+			air.SetGroupName("Walkway");
+			if(!barrier.IsValid() || !air.IsValid() || !design.Parts().AddPart(barrier) || !design.Parts().AddPart(air))
+			{
+				report.warnings << QString("A walkway on deck %1 could not be built.").arg(qMin(d + 1, decks));
+				continue;
+			}
+			// Out in the air (no hull under it, not on the ground): a floor to see.
+			QVector<int> air2;
+			for(int i : tris)
+				if(!hullAt(d - 1, (i / 4) % W, i / (4 * W), i % 4) && !(plan.IsBuilding() && d == 0))
+					air2 << i;
+			if(!air2.isEmpty())
+			{
+				AuScHull floor;
+				floor.AddFaces(slab(air2, [](int) { return -1.0; }, [](int) { return -0.02; }));
+				floor.SetGroupName("Frame");
+				if(floor.IsValid() && design.Parts().AddPart(floor))
+					++balconyRegions;
+			}
+			// Railings along the open edges of "walkway_railed" (not along a
+			// wall of the hull), joined into straight runs.
+			QMap<QString, QList<QPair<double, double> > > runs;
+			QMap<QString, AuPoint> runAt;
+			for(int i : tris)
+			{
+				if(walk[d][i] != 2)
+					continue;
+				const TriRef t(below, (i / 4) % W, i / (4 * W), i % 4);
+				QPointF q[3];
+				plan.TriCorners(t, q);
+				for(int e = 0; e < 3; ++e)
+				{
+					const TriRef n = plan.Across(t, e);
+					if(plan.Valid(n) && (walk[d][index(n.cx, n.cy, n.k)] || hullAt(d, n.cx, n.cy, n.k)
+							|| flightCells.contains((qint64(d) * D + n.cy) * W + n.cx)))
+						continue;
+					const QPointF a = q[e], b = q[(e + 1) % 3];
+					const bool alongX = fabs(a.y() - b.y()) < 1e-6, alongY = fabs(a.x() - b.x()) < 1e-6;
+					if(!alongX && !alongY)
+					{
+						++slantedEdges;
+						continue;
+					}
+					const double z = (top[cornerOf(a)].z + top[cornerOf(b)].z) / 2;
+					const QString key = QString("%1 %2 %3").arg(alongX ? "x" : "y")
+							.arg(qRound64((alongX ? a.y() : a.x()) * 1000)).arg(qRound64(z * 100));
+					const double s0 = alongX ? qMin(a.x(), b.x()) : qMin(a.y(), b.y());
+					const double s1 = alongX ? qMax(a.x(), b.x()) : qMax(a.y(), b.y());
+					runs[key] << qMakePair(s0, s1);
+					runAt[key] = AuPoint(alongX ? 1 : 0, alongX ? a.y() : a.x(), z);
+				}
+			}
+			for(auto it = runs.begin(); it != runs.end(); ++it)
+			{
+				QList<QPair<double, double> > spans = it.value();
+				std::sort(spans.begin(), spans.end());
+				const AuPoint at = runAt.value(it.key());
+				const bool alongX = at.x > 0.5;
+				for(int s = 0; s < spans.size(); )
+				{
+					double s0 = spans[s].first, s1 = spans[s].second;
+					int u = s + 1;
+					while(u < spans.size() && spans[u].first <= s1 + 1e-6)
+						s1 = qMax(s1, spans[u++].second);
+					const AuPoint from = alongX ? AuPoint(s0, at.y, at.z) : AuPoint(at.y, s0, at.z);
+					const AuPoint to = alongX ? AuPoint(s1, at.y, at.z) : AuPoint(at.y, s1, at.z);
+					if(AddRail(design, from, to, "Walkway"))
+						++rails;
+					s = u;
+				}
+			}
+		}
+	}
+	// Outdoor stairs and ramps (#18): from where people stand at the foot to
+	// where they stand at the top, a hull door's floor at either end (to the
+	// hull's surface, a skin out from the room's wall). A sloped Barrier, the
+	// steps to see as a hull part, a hull void over it all.
+	int flights = 0;
+	for(const PlanStair& stair : plan.stairs)
+	{
+		if(stair.skip || !plan.StairOutdoor(stair))
+			continue;
+		const QString what = stair.IsRamp() ? "ramp" : "stairs";
+		QString why;
+		if(!plan.StairFits(stair, &why))
+		{
+			report.warnings << QString("The outdoor %1 on deck %2 at cell %3, %4 was left out: %5")
+					.arg(what).arg(stair.deck + 1).arg(stair.cx).arg(stair.cy).arg(why);
+			continue;
+		}
+		const int n = plan.StairCells(stair), lanes = qMax(1, stair.width);
+		const double s = plan.cellFeet;
+		const QPointF dir(stair.side == TRI_E ? 1 : stair.side == TRI_W ? -1 : 0, stair.side == TRI_N ? 1 : stair.side == TRI_S ? -1 : 0);
+		int xa, ya, xb, yb;
+		plan.StairCell(stair, 0, xa, ya, 0);
+		plan.StairCell(stair, 0, xb, yb, lanes - 1);
+		QPointF back = (plan.CellCentre(xa, ya) + plan.CellCentre(xb, yb)) / 2 - dir * (s / 2);
+		QPointF front = back + dir * (n * s);
+		const int topDoor = plan.StairDoor(stair, true), footDoor = plan.StairDoor(stair, false);
+		double footZ, topZ, z1;
+		if(footDoor >= 0)
+		{
+			RoomHeights(plan, stair.deck, footZ, z1);
+			back += dir * skin;
+		}
+		else
+			footZ = standAt(stair.deck, back.x() - dir.x() * .5, back.y() - dir.y() * .5);
+		if(topDoor >= 0)
+		{
+			RoomHeights(plan, stair.deck + 1, topZ, z1);
+			front -= dir * skin;
+		}
+		else
+			topZ = standAt(stair.deck + 1, front.x() + dir.x() * .5, front.y() + dir.y() * .5);
+		const double run = (front.x() - back.x()) * dir.x() + (front.y() - back.y()) * dir.y(), rise = topZ - footZ;
+		const double inset = qMin(0.5, s / 4), width = lanes * s - 2 * inset;
+		if(rise < .5 || run < 1)
+		{
+			report.warnings << QString("The outdoor %1 on deck %2 at cell %3, %4 was left out: it climbs %5 ft; "
+					"where it goes is level with where it starts, so a walkway does there.")
+					.arg(what).arg(stair.deck + 1).arg(stair.cx).arg(stair.cy).arg(rise, 0, 'f', 1);
+			continue;
+		}
+		const AuPoint foot(back.x(), back.y(), footZ), d3(dir.x(), dir.y(), 0);
+		if(!AddStairFlight(design, foot, d3, width, run, rise, "Walkway", stair.IsRamp(), true))
+		{
+			report.warnings << QString("The engine did not accept the outdoor %1 on deck %2 at cell %3, %4.")
+					.arg(what).arg(stair.deck + 1).arg(stair.cx).arg(stair.cy);
+			continue;
+		}
+		if(run / rise < 1.0)
+			report.notes << QString("The outdoor %1 on deck %2 at cell %3, %4 %7 steeper than 45 degrees (%5 ft up over "
+					"%6 ft); a gentler slope or a lower roof makes it easier.").arg(what).arg(stair.deck + 1)
+					.arg(stair.cx).arg(stair.cy).arg(rise, 0, 'f', 1).arg(run, 0, 'f', 1).arg(stair.IsRamp() ? "is" : "are");
+		// The hull keeps nobody off it: a void from a little behind the foot
+		// to a little onto the landing, from under the foot to headroom over the top.
+		const AuPoint a = foot - d3 * .5, b = foot + d3 * (run + 1.0);
+		AuPoint mn = a.Min(b), mx = a.Max(b);
+		const double half = lanes * s / 2;
+		if(fabs(dir.x()) > .5)
+		{
+			mn.y -= half;
+			mx.y += half;
+		}
+		else
+		{
+			mn.x -= half;
+			mx.x += half;
+		}
+		mn.z = footZ - 1.0;
+		mx.z = topZ + headroom;
+		AuScHullVoid clear;
+		clear.AddFaces(BoxFaces(mn, mx));
+		clear.SetGroupName("Walkway");
+		if(clear.IsValid())
+			design.Parts().AddPart(clear);
+		++flights;
+		if(topDoor >= 0 || footDoor >= 0)
+			report.notes << QString("The outdoor %1 on deck %2 at cell %3, %4 %5 the way out of a hull door; that door "
+					"gets no ramp or ladder of its own.").arg(what).arg(stair.deck + 1).arg(stair.cx).arg(stair.cy)
+					.arg(stair.IsRamp() ? "is" : "are");
+	}
+	if(flights)
+		report.notes << QString("Outdoor stairs and ramps (experimental): %1.").arg(flights);
+	if(!regions)
+		return;
+	report.notes << QString("Walkways (experimental): %1, %2 m² (%3 triangle(s) of roof, %4 drawn)%5%6.")
+			.arg(regions).arg(qRound(area * 0.09290304)).arg(roofs).arg(painted)
+			.arg(balconyRegions ? QString(", %1 with a floor of its own out in the air").arg(balconyRegions) : QString())
+			.arg(rails ? QString(", %1 railing(s)").arg(rails) : QString());
+	if(slantedEdges)
+		report.notes << QString("%1 slanted edge(s) of walkways with railings got none: railings go along whole cells.")
+				.arg(slantedEdges);
+}
+
 // The ground things of a building drawn in the designer (building mode),
 // after it stands on the ground: the outdoor parking, the areas (fields,
 // paving, lawns, build zones) and the props (trees, shrubs, lamps, posts).
@@ -6604,6 +7026,8 @@ static void AddPlanGround(AuBdDesign& design, const TriPlan& plan, const Buildin
 		const double y0 = qMin(lo.y(), hi.y()) + shift.y, y1 = qMax(lo.y(), hi.y()) + shift.y;
 		if(a.kind == "site")
 			continue;		// The building's own site, made at the end (SetMainSite).
+		if(a.kind.startsWith("walkway"))
+			continue;		// Walkways are made with the hull (AddWalkways).
 		if(a.kind == "buildzone" && !platform)
 		{
 			report.warnings << "A build zone was left out: the game takes build zones only on platforms (Building box, "
@@ -7641,6 +8065,20 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			return (c[0] + c[1]) / 2.0;
 		};
 		QList<PlanDoor> left = plan.doors;
+		// A hull door an outdoor flight comes to (#18): the flight is its way
+		// down, so it gets no ramp or ladder of its own (nor do the rest of its row).
+		for(const PlanStair& stair : plan.stairs)
+			if(plan.StairOutdoor(stair) && plan.StairFits(stair))
+				for(bool top : { true, false })
+				{
+					const int i = plan.StairDoor(stair, top);
+					if(i < 0)
+						continue;
+					const PlanDoor target = left.at(i);
+					for(int j = 0; j < left.size(); ++j)
+						if(j == i || (target.row && left.at(j).deck == target.deck && left.at(j).row == target.row))
+							left[j].exit = "none";
+				}
 		while(!left.isEmpty())
 		{
 			QList<PlanDoor> run;
@@ -9423,6 +9861,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// round the opening on the deck above.
 	for(const PlanStair& stair : plan.stairs)
 	{
+		if(plan.StairOutdoor(stair))
+			continue;		// Built with the walkways (AddWalkways).
 		const int n = plan.StairCells(stair);
 		const int lanes = qMax(1, stair.width);
 		// The walk goes up the middle lane.
@@ -9950,6 +10390,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		else
 			report.warnings << QString("A contrail emitter on deck %1 has no hull aft of it.").arg(e.deck + 1);
 	}
+
+	// Walkways outdoors (#19), on the shaped hull.
+	AddWalkways(*design, plan, hull.tris, report);
 
 	// A building (building mode): it stands on the ground, centred on the
 	// origin, and the building generator furnishes it from the plan's brief

@@ -322,6 +322,7 @@ private:
 	QLabel*			m_stairInfo = 0;	// How long and steep that makes it.
 	void			UpdateStairStyle();
 	QCheckBox*		m_slopedDecks = 0;
+	QCheckBox*		m_roofsWalkable = 0;	// TriPlan::roofsWalkable (#19).
 	QComboBox*		m_hullStyle = 0;
 	QComboBox*		m_hullTool = 0;		// Hull page: draw the hull, or straight edges and slopes.
 	QComboBox*		m_hullDoorExit = 0;
@@ -411,6 +412,7 @@ private:
 	// first page, and the ship-only rows it hides.
 	QLabel*			m_buildingBanner = 0;
 	QWidget*		m_areaRow = 0;
+	QComboBox*		m_areaKind = 0;		// Ships only get the walkway kinds.
 	QComboBox*		m_planKind = 0;			// What the plan is: ship, station, fighter, building.
 	BuildingBrief	m_shelvedBrief;			// A building's brief while it is made something else.
 	bool			m_hasShelvedBrief = false;

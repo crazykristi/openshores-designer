@@ -19,6 +19,8 @@ bool Drawn(const AuScPart* part)
 		return false;
 	if(part->IsRoomVoid() || part->IsHullVoid() || part->IsEnvironmentVoid() || part->IsPath())
 		return false;
+	if(part->IsBarrier())
+		return false;		// Walked on, never seen (door ramps, walkways).
 	const int t = part->Type();
 	return t != AuScPart::Part_DoorJig && t != AuScPart::Part_WindowJig && t != AuScPart::Part_ContrailEmitter &&
 			t != AuScPart::Part_Sketch && t != AuScPart::Part_LaunchTubeJig && t != AuScPart::Part_CuttingJig &&

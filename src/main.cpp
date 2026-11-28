@@ -500,8 +500,8 @@ int cmdSight(const QStringList& args)
 	for(AuScParts::const_iterator it = ship->Parts().constBegin(); it != ship->Parts().constEnd(); ++it)
 	{
 		const AuScPart* part = it.value();
-		if(!part || part->IsRoomVoid() || part->IsHullVoid())
-			continue;
+		if(!part || part->IsRoomVoid() || part->IsHullVoid() || part->IsBarrier())
+			continue;		// (A Barrier is walked on, never seen.)
 		AuScFaceList faces;
 		part->Faces(faces);
 		for(const AuScFace* f : faces)

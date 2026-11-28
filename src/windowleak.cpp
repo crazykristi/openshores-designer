@@ -33,7 +33,8 @@ QVector<Tri> CollectTris(const AuDesign& design)
 	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
 	{
 		const AuScPart* part = it.value();
-		if(!part || part->IsOmitted() || part->IsRoomVoid() || part->IsHullVoid() || part->IsPath() || part->IsDecal())
+		if(!part || part->IsOmitted() || part->IsRoomVoid() || part->IsHullVoid() || part->IsPath() || part->IsDecal()
+				|| part->IsBarrier())
 			continue;
 		// A room is a kind of hull part to the engine; its walls are walls.
 		const Kind kind = part->IsWindow() ? Glass : part->IsRoomMesh() ? Other : part->IsHullMesh() ? HullFace : Other;

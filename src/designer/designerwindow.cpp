@@ -3303,7 +3303,8 @@ void DesignerWindow::OnPlanChanged(bool hullChanged)
 	RefreshTitle();
 	if(m_steps->currentIndex() == StepCrew)
 		RefreshCrew();
-	if(m_steps->currentIndex() == StepRooms)
+	// A click that did nothing has said why; the lift report does not hide that.
+	if(m_steps->currentIndex() == StepRooms && !m_view->HasNotice())
 	{
 		const QStringList lifts = m_plan.LiftProblems();
 		if(!lifts.isEmpty())

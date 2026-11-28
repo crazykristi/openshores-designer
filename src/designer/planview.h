@@ -100,6 +100,10 @@ public:
 	// The shaped hull, to show contrail emitters where they end up on it.
 	void	SetHullTris(const AuScTriList& tris);
 
+	// A click did nothing and the status bar says why (Notice); the text
+	// stays until the mouse leaves that triangle.
+	bool	HasNotice() const { return !m_notice.isEmpty(); }
+
 	void	FitToWindow();
 
 signals:

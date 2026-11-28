@@ -331,7 +331,7 @@ void PlanView::StopButtons()
 QColor PlanView::TriangleColour(const TriRef& t) const
 {
 	const bool hull = m_plan->Hull(t);
-	if(m_mode == HullMode)
+	if(m_mode == HullMode || m_mode == LineMode)		// Lines are drawn over the hull.
 	{
 		if(hull)
 			return kHull;
@@ -363,7 +363,7 @@ void PlanView::paintEvent(QPaintEvent*)
 	const int W = m_plan->Width(), D = m_plan->Depth();
 	const double s = m_plan->cellFeet;
 	const double cellPixels = s * m_scale;
-	const bool haveRoomable = m_mode != HullMode && m_mode != PaintMode && m_roomable.size() == m_plan->Decks();
+	const bool haveRoomable = m_mode != HullMode && m_mode != LineMode && m_mode != PaintMode && m_roomable.size() == m_plan->Decks();
 
 	// The grid area.
 	const QPointF g0 = ToScreen(m_plan->Corner(0, 0)), g1 = ToScreen(m_plan->Corner(W, D));
@@ -424,7 +424,7 @@ void PlanView::paintEvent(QPaintEvent*)
 	// The walls of the rooms: a bold line wherever a room meets another room
 	// or no room, on cell edges and diagonals, so that two rooms of the same
 	// colour stay apart. Each edge is drawn once, from the higher room number.
-	if(m_mode != HullMode && m_mode != PaintMode)
+	if(m_mode != HullMode && m_mode != LineMode && m_mode != PaintMode)
 	{
 		QVector<QLineF> walls;
 		for(int cy = 0; cy < D; ++cy)
@@ -468,7 +468,7 @@ void PlanView::paintEvent(QPaintEvent*)
 	// decks just above and below it, the shaft's cells (those of its lowest
 	// deck) are hatched in the room's colour where this deck lacks them, and
 	// lift cells off the shaft are hatched red.
-	if(m_mode != HullMode && m_mode != PaintMode)
+	if(m_mode != HullMode && m_mode != LineMode && m_mode != PaintMode)
 	{
 		for(int r = 0; r < m_plan->rooms.size(); ++r)
 		{
@@ -519,8 +519,10 @@ void PlanView::paintEvent(QPaintEvent*)
 		p.drawLine(ToScreen(QPointF(m_plan->Corner(0, 0).x(), 0)), ToScreen(QPointF(m_plan->Corner(W, 0).x(), 0)));
 	}
 
+	PaintLines(p, cellPixels);
+
 	// The doors and the ladders, whatever the mode, once there are rooms.
-	if(m_mode != HullMode)
+	if(m_mode != HullMode && m_mode != LineMode)
 	{
 		for(const PlanDoor& door : m_plan->doors)
 		{
@@ -1013,6 +1015,11 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 	if(!m_plan)
 		return;
 	const bool erase = event->button() == Qt::RightButton;
+	if(m_mode == LineMode)
+	{
+		LineClick(ToWorld(event->pos()), erase);
+		return;
+	}
 	if(m_mode == DoorMode && m_buttonDoor >= 0)
 	{
 		// Placing a door's buttons: a click on a wall near it puts one there;
@@ -2112,6 +2119,145 @@ void PlanView::resizeEvent(QResizeEvent*)
 	FitToWindow();
 }
 
+// The straight lines (PlanLine) that touch the deck shown: on it, a line
+// along the grid corners; a slope as a dashed line, its end on this deck
+// marked, with the deck number of its other end by the end that is not here.
+// The corner of a line begun, and in LineMode the corner the mouse is at.
+void PlanView::PaintLines(QPainter& p, double cellPixels)
+{
+	const QColor colour(80, 230, 255);
+	for(const PlanLine& line : m_plan->lines)
+	{
+		const int lo = qMin(line.deck0, line.deck1), hi = qMax(line.deck0, line.deck1);
+		if(m_deck < lo || m_deck > hi)
+			continue;
+		const QPointF a = ToScreen(m_plan->Corner(line.x0, line.y0)), b = ToScreen(m_plan->Corner(line.x1, line.y1));
+		QColor c = colour;
+		if(line.skip)
+			c.setAlpha(110);
+		p.setPen(QPen(c, qMax(2.0, cellPixels / 8), line.Slope() ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
+		p.drawLine(a, b);
+		p.setBrush(c);
+		const double r = qMax(3.0, cellPixels / 6);
+		if(line.deck0 == m_deck)
+			p.drawEllipse(a, r, r);
+		if(line.deck1 == m_deck)
+			p.drawEllipse(b, r, r);
+		p.setBrush(Qt::NoBrush);
+		if(line.Slope() && cellPixels > 10)
+		{
+			p.setPen(c);
+			if(line.deck0 != m_deck)
+				p.drawText(a + QPointF(r + 2, -r - 2), QString("deck %1").arg(line.deck0 + 1));
+			if(line.deck1 != m_deck)
+				p.drawText(b + QPointF(r + 2, -r - 2), QString("deck %1").arg(line.deck1 + 1));
+		}
+	}
+	if(m_lineStarted)
+	{
+		const QPointF a = ToScreen(m_plan->Corner(m_lineX, m_lineY));
+		const double r = qMax(4.0, cellPixels / 4);
+		p.setPen(QPen(colour, 2));
+		p.setBrush(Qt::NoBrush);
+		p.drawEllipse(a, r, r);
+		if(m_lineDeck != m_deck && cellPixels > 10)
+			p.drawText(a + QPointF(r + 2, -r - 2), QString("deck %1").arg(m_lineDeck + 1));
+	}
+}
+
+// A click in LineMode: the first corner of a line, or its other end (on this
+// deck an upright edge, on another a slope). The right button takes away the
+// line nearest the click that touches this deck (and its mirror image).
+void PlanView::LineClick(const QPointF& world, bool erase)
+{
+	if(erase)
+	{
+		m_lineStarted = false;
+		int best = -1;
+		double bestDist = m_plan->cellFeet;
+		for(int i = 0; i < m_plan->lines.size(); ++i)
+		{
+			const PlanLine& line = m_plan->lines.at(i);
+			if(m_deck < qMin(line.deck0, line.deck1) || m_deck > qMax(line.deck0, line.deck1))
+				continue;
+			const QPointF a = m_plan->Corner(line.x0, line.y0), ab = m_plan->Corner(line.x1, line.y1) - a;
+			const double len2 = QPointF::dotProduct(ab, ab);
+			const double u = len2 > 0 ? qBound(0.0, QPointF::dotProduct(world - a, ab) / len2, 1.0) : 0.0;
+			const QPointF d = world - (a + ab * u);
+			const double dist = sqrt(QPointF::dotProduct(d, d));
+			if(dist < bestDist)
+			{
+				bestDist = dist;
+				best = i;
+			}
+		}
+		if(best < 0)
+		{
+			update();
+			return;
+		}
+		emit AboutToChange();
+		const PlanLine gone = m_plan->lines.takeAt(best);
+		if(m_mirror)
+		{
+			const int D = m_plan->Depth();
+			for(int i = 0; i < m_plan->lines.size(); ++i)
+			{
+				const PlanLine& l = m_plan->lines.at(i);
+				if(l.deck0 == gone.deck0 && l.deck1 == gone.deck1 && l.x0 == gone.x0 && l.x1 == gone.x1
+						&& l.y0 == D - gone.y0 && l.y1 == D - gone.y1)
+				{
+					m_plan->lines.removeAt(i);
+					break;
+				}
+			}
+		}
+		emit PlanChanged(true);
+		update();
+		return;
+	}
+	int ix, iy;
+	NearestCorner(world, ix, iy);
+	if(!m_lineStarted)
+	{
+		m_lineStarted = true;
+		m_lineDeck = m_deck;
+		m_lineX = ix;
+		m_lineY = iy;
+		emit Hover(QString("A straight line from here: click its other end, on this deck for a straight edge, or on "
+						   "another deck for a slope from one to the other. Esc stops."));
+		update();
+		return;
+	}
+	m_lineStarted = false;
+	if(ix == m_lineX && iy == m_lineY)
+	{
+		emit Hover(m_lineDeck == m_deck ? QString() : QString("A slope needs its ends at different places seen from above."));
+		update();
+		return;
+	}
+	emit AboutToChange();
+	PlanLine line;
+	line.deck0 = m_lineDeck;
+	line.x0 = m_lineX;
+	line.y0 = m_lineY;
+	line.deck1 = m_deck;
+	line.x1 = ix;
+	line.y1 = iy;
+	m_plan->lines << line;
+	if(m_mirror)
+	{
+		PlanLine mirrored = line;
+		mirrored.y0 = m_plan->Depth() - line.y0;
+		mirrored.y1 = m_plan->Depth() - line.y1;
+		if(mirrored.y0 != line.y0 || mirrored.y1 != line.y1)
+			m_plan->lines << mirrored;
+	}
+	emit Hover(QString());
+	emit PlanChanged(true);
+	update();
+}
+
 void PlanView::NearestCorner(const QPointF& world, int& ix, int& iy, int beyond) const
 {
 	const QPointF origin = m_plan->Corner(0, 0);
@@ -2153,6 +2299,13 @@ void PlanView::keyPressEvent(QKeyEvent* event)
 	if(event->key() == Qt::Key_Escape && m_buttonDoor >= 0)
 	{
 		StopButtons();
+		return;
+	}
+	if(event->key() == Qt::Key_Escape && m_lineStarted)
+	{
+		m_lineStarted = false;
+		emit Hover(QString());
+		update();
 		return;
 	}
 	if(event->key() == Qt::Key_R && (m_mode == StationMode || m_mode == BerthMode))

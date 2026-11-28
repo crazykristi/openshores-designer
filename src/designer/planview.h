@@ -58,7 +58,11 @@ public:
 			// A generic vehicle spot for the vehicle SetParkingVehicle picked.
 			VehicleParkingMode,
 			// Doors in the ceiling or the floor (SetHatchFloor).
-			HatchMode };
+			HatchMode,
+			// Straight edges and slopes the hull follows (PlanLine): a click on a
+			// grid corner starts one, a click on another (this deck or another)
+			// ends it; the right button takes one away.
+			LineMode };
 	enum Brush { TriangleBrush, CellBrush, WideBrush };
 
 	explicit PlanView(QWidget* parent = 0);
@@ -237,6 +241,11 @@ private:
 	// A hatch (door in the floor or ceiling) being dragged into a rectangle of
 	// cells: one row, one door.
 	bool	m_hatchFloor = false;
+	// A straight line begun (LineMode): its first corner.
+	bool	m_lineStarted = false;
+	int		m_lineDeck = 0, m_lineX = 0, m_lineY = 0;
+	void	LineClick(const QPointF& world, bool erase);
+	void	PaintLines(QPainter& p, double cellPixels);
 	bool	m_hatchDrag = false;
 	bool	m_hatchMoved = false;
 	bool	m_hatchHadOne = false;

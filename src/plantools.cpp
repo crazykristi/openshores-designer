@@ -251,6 +251,21 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
+		p["deck"] = DeckProp("The deck of the first end.");
+		p["x"] = Prop("integer", "The first end: a grid corner, 0 to the grid's width (corner x is the aft edge of cell x).");
+		p["y"] = Prop("integer", "The first end: a grid corner, 0 to the grid's depth (corner y is the starboard edge of cell y).");
+		p["toDeck"] = DeckProp("The deck of the other end: the same deck for a straight edge, another for a slope.");
+		p["toX"] = Prop("integer", "The other end's grid corner x.");
+		p["toY"] = Prop("integer", "The other end's grid corner y.");
+		tools << Tool("add_line", "A straight line the hull follows, from grid corner to grid corner. On one deck: the hull's "
+					  "side along it is one flat face (a shallow diagonal such as 5 cells along per 1 across, which "
+					  "the triangles can only draw as a staircase). Between decks: the hull slopes along it from the "
+					  "lower deck's floor to the upper deck's ceiling (a raked bow, a sloped deck over several cells). "
+					  "Draw the hull roughly along it first (draw_hull): the drawn hull says which side is inside.", p,
+					  { "deck", "x", "y", "toX", "toY" });
+	}
+	{
+		QJsonObject p;
 		p["type"] = Prop("string", "The room type (list_choices room_types), such as Bridge, Engine Room, Crew Cabin, Officer Cabin, Hall, Hold.");
 		p["label"] = Prop("string", "Its name, unique; 'Type N' if left out.");
 		p["deck"] = DeckProp();
@@ -430,11 +445,11 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
-		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "stairs", "stations", "berths", "pads", "parking",
+		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "parking",
 						   "weapons" }, "What to take away.");
 		p["room"] = Prop("string", "Only those in or on the walls of this room.");
 		p["deck"] = DeckProp("Only those on this deck, from 1 at the bottom (every deck if left out).");
-		tools << Tool("remove_items", "Takes doors, windows, ladders, stairs, stations or berths away.", p, { "what" });
+		tools << Tool("remove_items", "Takes doors, windows, ladders, hatches, straight lines, stairs, stations or berths away.", p, { "what" });
 	}
 	{
 		tools << Tool("check_plan", "Looks for problems before building: rooms nobody can reach from a door to the outside, "
@@ -904,6 +919,11 @@ QString PlanSummary(const TriPlan& plan)
 	out << QString("Doors: %1 (to the outside: %2)   Windows: %3   Ladders: %4   Hatches: %5   Stairs: %6   Parking: %7   "
 				   "Weapon emitters: %8").arg(plan.doors.size()).arg(hullDoors).arg(plan.windows.size()).arg(plan.ladders.size())
 			.arg(plan.hatches.size()).arg(plan.stairs.size()).arg(plan.parking.size()).arg(weapons);
+	for(const PlanLine& line : plan.lines)
+		out << (line.Slope() ? QString("Slope: corner %1,%2 on deck %3 to corner %4,%5 on deck %6").arg(line.x0).arg(line.y0)
+				.arg(line.deck0 + 1).arg(line.x1).arg(line.y1).arg(line.deck1 + 1)
+				: QString("Straight edge: deck %1, corner %2,%3 to %4,%5").arg(line.deck0 + 1).arg(line.x0).arg(line.y0)
+				.arg(line.x1).arg(line.y1));
 	{
 		// The palette, and how much of the hull each paint has.
 		QVector<int> used(plan.palette.size(), 0);
@@ -2362,6 +2382,10 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 			return (deck < 0 || h.deck == deck || h.deck + 1 == deck) && (inRoom(plan.CellRoom(h.deck, h.cx, h.cy))
 					|| inRoom(plan.CellRoom(h.deck + 1, h.cx, h.cy)));
 		});
+	else if(what == "lines")
+		removed = Sweep<PlanLine>(plan.lines, [&](const PlanLine& l) {
+			return room == -2 && (deck < 0 || (deck >= qMin(l.deck0, l.deck1) && deck <= qMax(l.deck0, l.deck1)));
+		});
 	else if(what == "stairs")
 		removed = Sweep<PlanStair>(plan.stairs, [&](const PlanStair& s) {
 			int x, y;
@@ -2390,9 +2414,10 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 			return e.weapon && !e.marking && (deck < 0 || e.deck == deck) && room == -2;
 		});
 	else
-		throw Fail{ "what is doors, windows, ladders, hatches, stairs, stations, berths, pads, parking or weapons." };
+		throw Fail{ "what is doors, windows, ladders, hatches, lines, stairs, stations, berths, pads, parking or weapons." };
 	PlanToolResult res;
 	res.changed = removed > 0;
+	res.hullChanged = res.changed && what == "lines";		// The hull follows the lines.
 	res.deck = deck;
 	res.text = removed ? QString("Took away %1 %2.").arg(removed).arg(what) : QString("There were no %1 to take away there.").arg(what);
 	return res;
@@ -3024,6 +3049,29 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 		}
 		else if(name == "draw_hull")
 			res = DrawHull(plan, args);
+		else if(name == "add_line")
+		{
+			PlanLine line;
+			line.deck0 = DeckArg(plan, args);
+			line.deck1 = Has(args, "toDeck") ? DeckArg(plan, args, "toDeck") : line.deck0;
+			line.x0 = IntArg(args, "x", 0);
+			line.y0 = IntArg(args, "y", 0);
+			line.x1 = IntArg(args, "toX", 0);
+			line.y1 = IntArg(args, "toY", 0);
+			auto onGrid = [&plan](int x, int y) { return x >= 0 && y >= 0 && x <= plan.Width() && y <= plan.Depth(); };
+			if(!onGrid(line.x0, line.y0) || !onGrid(line.x1, line.y1))
+				throw Fail{ QString("The corners go from 0,0 to %1,%2.").arg(plan.Width()).arg(plan.Depth()) };
+			if(line.x0 == line.x1 && line.y0 == line.y1)
+				throw Fail{ QString("The two ends are the same corner seen from above: a line needs two.") };
+			plan.lines << line;
+			res.changed = res.hullChanged = true;
+			res.deck = line.deck0 + 1;
+			res.text = line.Slope()
+					? QString("A slope from corner %1,%2 on deck %3 to corner %4,%5 on deck %6.").arg(line.x0).arg(line.y0)
+							.arg(line.deck0 + 1).arg(line.x1).arg(line.y1).arg(line.deck1 + 1)
+					: QString("A straight edge on deck %1 from corner %2,%3 to %4,%5.").arg(line.deck0 + 1).arg(line.x0)
+							.arg(line.y0).arg(line.x1).arg(line.y1);
+		}
 		else if(name == "add_room")
 			res = AddRoom(plan, args, false);
 		else if(name == "extend_room")

@@ -321,6 +321,7 @@ private:
 	void			UpdateStairStyle();
 	QCheckBox*		m_slopedDecks = 0;
 	QComboBox*		m_hullStyle = 0;
+	QComboBox*		m_hullTool = 0;		// Hull page: draw the hull, or straight edges and slopes.
 	QComboBox*		m_hullDoorExit = 0;
 	QCheckBox*		m_noShields = 0;
 	QCheckBox*		m_station = 0;

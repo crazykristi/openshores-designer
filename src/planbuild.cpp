@@ -5545,6 +5545,122 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	return mesh;
 }
 
+// The hull follows the plan's straight lines (PlanLine, #8). Each line is a
+// plane: on one deck, upright along the line; between decks, through the
+// line from the lower deck's floor to the upper deck's ceiling and level
+// across it. The plane stands the skin out from the line, on the side the
+// drawn hull is not on. A surface point is pressed onto it (straight across
+// to it) when it is
+//  - within the line's length, as seen from above (and the skin past its ends),
+//  - within its decks (and their skin),
+//  - near the plane (on one deck 1.5 cells and the skin, between decks a
+//    deck's height as well: the steps the line replaces are that deep), and
+//  - on the surface facing the plane's way, so that a roof or a floor beside
+//    the line keeps its place while the edge along it and the steps under it
+//    go onto the plane.
+// Points only move, so the hull stays closed; a staircase comes out as a
+// flat face. Returns how many lines changed the hull.
+static int PlanLineSnap(IndexedMesh& mesh, const TriPlan& plan)
+{
+	if(plan.lines.isEmpty() || mesh.Faces() == 0)
+		return 0;
+	const double cell = plan.cellFeet, deckH = plan.deckFeet, skin = qMax(0.0, plan.skinFeet);
+	const QPointF c0 = plan.Corner(0, 0);
+	// Whether the drawn hull is at a point.
+	auto drawnAt = [&](const AuPoint& q) {
+		const int d = qBound(0, int(floor(q.z / deckH)), plan.Decks() - 1);
+		const int cx = int(floor((q.x - c0.x()) / cell)), cy = int(floor((q.y - c0.y()) / cell));
+		if(cx < 0 || cy < 0 || cx >= plan.Width() || cy >= plan.Depth())
+			return false;
+		const QPointF c = plan.CellCentre(cx, cy);
+		const double dx = q.x - c.x(), dy = q.y - c.y();
+		const int k = fabs(dx) >= fabs(dy) ? (dx > 0 ? TRI_E : TRI_W) : (dy > 0 ? TRI_N : TRI_S);
+		return plan.Hull(TriRef(d, cx, cy, k));
+	};
+	// The surface's way out at each point: each face weighted by its angle
+	// there, not its area (a corner of a box is then as much its top as its
+	// side, however big the merged side is).
+	QVector<AuPoint> normal(mesh.v.size(), AuPoint(0, 0, 0));
+	for(int fi = 0; fi < mesh.Faces(); ++fi)
+	{
+		const AuPoint& a = mesh.v[mesh.f[fi * 3]];
+		AuPoint n = (mesh.v[mesh.f[fi * 3 + 1]] - a).Cross(mesh.v[mesh.f[fi * 3 + 2]] - a);
+		const double len = n.Length();
+		if(len < 1e-12)
+			continue;
+		n = n / len;
+		for(int c = 0; c < 3; ++c)
+		{
+			const AuPoint& p = mesh.v[mesh.f[fi * 3 + c]];
+			AuPoint e1 = mesh.v[mesh.f[fi * 3 + (c + 1) % 3]] - p, e2 = mesh.v[mesh.f[fi * 3 + (c + 2) % 3]] - p;
+			const double l1 = e1.Length(), l2 = e2.Length();
+			if(l1 < 1e-12 || l2 < 1e-12)
+				continue;
+			const double angle = acos(qBound(-1.0, e1.Dot(e2) / (l1 * l2), 1.0));
+			normal[mesh.f[fi * 3 + c]] = normal[mesh.f[fi * 3 + c]] + n * angle;
+		}
+	}
+	for(AuPoint& n : normal)
+	{
+		const double len = n.Length();
+		n = len > 1e-12 ? n / len : AuPoint(0, 0, 0);
+	}
+	int changed = 0;
+	for(const PlanLine& line : plan.lines)
+	{
+		const bool slope = line.Slope();
+		const int lo = qMin(line.deck0, line.deck1), hi = qMax(line.deck0, line.deck1);
+		const QPointF pa = plan.Corner(line.x0, line.y0), pb = plan.Corner(line.x1, line.y1);
+		// The lower end at the lower deck's floor, the upper at the upper's ceiling.
+		const bool aLow = line.deck0 <= line.deck1;
+		AuPoint a(pa.x(), pa.y(), slope ? (aLow ? lo : hi + 1) * deckH : 0);
+		AuPoint b(pb.x(), pb.y(), slope ? (aLow ? hi + 1 : lo) * deckH : 0);
+		const AuPoint t = b - a;
+		const AuPoint flat(t.x, t.y, 0);
+		const double run = flat.Length();
+		if(run < 1e-9)
+			continue;
+		const AuPoint across = slope ? AuPoint(-t.y, t.x, 0) / run : AuPoint(0, 0, 1);
+		AuPoint n = t.Cross(across);
+		if(n.Length() < 1e-12)
+			continue;
+		n = n / n.Length();
+		// Out is where the drawn hull is not: tried half a cell either side of
+		// the middle (on one deck, at mid-deck).
+		AuPoint mid = (a + b) * 0.5;
+		if(!slope)
+			mid.z = (lo + 0.5) * deckH;
+		const bool plus = drawnAt(mid + n * (cell * 0.5)), minus = drawnAt(mid - n * (cell * 0.5));
+		if(plus && !minus)
+			n = n * -1.0;
+		const double offset = n.Dot(a) + skin;
+		const double reach = cell * 1.5 + skin + (slope ? deckH : 0);
+		const double z0 = lo * deckH - skin - 0.01, z1 = (hi + 1) * deckH + skin + 0.01;
+		const AuPoint dir = flat / run;
+		const double margin = cell * 0.25 + skin;		// The skin round the line's ends too.
+		bool any = false;
+		for(int vi = 0; vi < mesh.v.size(); ++vi)
+		{
+			const AuPoint& p = mesh.v[vi];
+			if(p.z < z0 || p.z > z1)
+				continue;
+			const double along = (p - a).Dot(dir);
+			if(along < -margin || along > run + margin)
+				continue;
+			const double s = n.Dot(p) - offset;
+			if(fabs(s) > reach || fabs(s) < 1e-6)
+				continue;
+			if(normal[vi].Dot(n) < 0.3)
+				continue;
+			mesh.v[vi] = p - n * s;
+			any = true;
+		}
+		if(any)
+			++changed;
+	}
+	return changed;
+}
+
 PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 {
 	PlanHull out;
@@ -5719,6 +5835,15 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 			InflateAndSmooth(mesh, plan.skinFeet, plan.smoothing, allowance);
 	}
 	DumpHull(mesh, "smoothed");
+	if(!plan.lines.isEmpty())
+	{
+		tell("Laying the hull along the straight lines");
+		const int followed = PlanLineSnap(mesh, plan);
+		if(followed < plan.lines.size())
+			out.notes << QString("%1 of the %2 straight lines found no hull near them to lay along them.")
+					.arg(plan.lines.size() - followed).arg(plan.lines.size());
+		DumpHull(mesh, "lines");
+	}
 	out.rawTriangles = mesh.Faces();
 	tell(QString("Merging the flat areas of %1 faces").arg(mesh.Faces()));
 	CollapseFlat(mesh);

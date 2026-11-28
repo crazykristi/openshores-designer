@@ -159,6 +159,13 @@ void TriPlan::Resize(int width, int depth)
 		hatch.cx += ox;
 		hatch.cy += oy;
 	}
+	for(PlanLine& line : lines)
+	{
+		line.x0 += ox;
+		line.y0 += oy;
+		line.x1 += ox;
+		line.y1 += oy;
+	}
 	for(PlanSkylight& window : skylights)
 	{
 		window.cx += ox;
@@ -236,6 +243,11 @@ void TriPlan::AddDeck(bool below)
 			++ladder.deck;
 		for(PlanHatch& hatch : hatches)
 			++hatch.deck;
+		for(PlanLine& line : lines)
+		{
+			++line.deck0;
+			++line.deck1;
+		}
 		for(PlanSkylight& window : skylights)
 			++window.deck;
 		for(PlanParking& spot : parking)
@@ -348,6 +360,25 @@ int TriPlan::CopyDeck(int deck, int times, bool withRooms)
 		InsertDeckCopy(windows, from, at, withRooms);
 		InsertDeckCopy(ladders, from, at, withRooms);
 		InsertDeckCopy(hatches, from, at, withRooms);
+		{
+			// The decks from 'at' up move up; a line on the copied deck alone
+			// is copied with it.
+			QList<PlanLine> copies;
+			for(PlanLine& line : lines)
+			{
+				if(withRooms && line.deck0 == from && line.deck1 == from)
+				{
+					PlanLine copy = line;
+					copy.deck0 = copy.deck1 = at;
+					copies << copy;
+				}
+				if(line.deck0 >= at)
+					++line.deck0;
+				if(line.deck1 >= at)
+					++line.deck1;
+			}
+			lines << copies;
+		}
 		InsertDeckCopy(skylights, from, at, withRooms);
 		InsertDeckCopy(parking, from, at, withRooms);
 		InsertDeckCopy(stairs, from, at, withRooms);
@@ -499,6 +530,19 @@ void TriPlan::RemoveDeck(int deck)
 		keptHatches << hatch;
 	}
 	hatches = keptHatches;
+
+	QList<PlanLine> keptLines;
+	for(PlanLine line : lines)
+	{
+		if(line.deck0 == deck || line.deck1 == deck)
+			continue;
+		if(line.deck0 > deck)
+			--line.deck0;
+		if(line.deck1 > deck)
+			--line.deck1;
+		keptLines << line;
+	}
+	lines = keptLines;
 
 	QList<PlanSkylight> keptSkylights;
 	for(PlanSkylight window : skylights)
@@ -1200,6 +1244,23 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 			if(my)
 				spot.cy = m_depth - spot.cy;
 		}
+	// Straight lines run from grid corner to grid corner.
+	for(PlanLine& line : lines)
+		if(deck < 0 || (line.deck0 == deck && line.deck1 == deck))
+		{
+			line.deck0 = newDeck(line.deck0);
+			line.deck1 = newDeck(line.deck1);
+			if(foreAft)
+			{
+				line.x0 = m_width - line.x0;
+				line.x1 = m_width - line.x1;
+			}
+			if(my)
+			{
+				line.y0 = m_depth - line.y0;
+				line.y1 = m_depth - line.y1;
+			}
+		}
 	// A ladder or a flight joins a deck and the one above it: flipped with a
 	// whole plan; with one deck it no longer meets the other, and goes unless
 	// it happens to fit (Tidy).
@@ -1453,6 +1514,15 @@ int TriPlan::Rotate(bool clockwise, int deck, bool* grew)
 			if(!spot.spacecraft)
 				spot.across = !spot.across;
 		}
+	for(PlanLine& line : lines)
+		if(deck < 0 || (line.deck0 == deck && line.deck1 == deck))
+		{
+			const QPointF a = point(line.x0, line.y0), b = point(line.x1, line.y1);
+			line.x0 = qRound(a.x());
+			line.y0 = qRound(a.y());
+			line.x1 = qRound(b.x());
+			line.y1 = qRound(b.y());
+		}
 	// Ladders and stairs join two decks: turned with the whole plan; with one
 	// deck they go unless they still fit (Tidy), as with Flip.
 	if(deck < 0)
@@ -1497,6 +1567,7 @@ QList<QPair<QString, QString> > TriPlan::BuildKinds()
 		{ "doors", "Doors" }, { "doorButtons", "Door buttons" }, { "innerWindows", "Windows between rooms" },
 		{ "balconies", "Balconies" }, { "windows", "Windows" }, { "skylights", "Ceiling windows" },
 		{ "liveries", "Livery cuts (liveries are plain paint without)" }, { "ladders", "Ladders" }, { "hatches", "Doors in floors and ceilings" }, { "stairs", "Stairs and ramps" },
+		{ "lines", "Straight edges and slopes of the hull" },
 		{ "ramps", "Ramps and ladders down from hull doors" }, { "parking", "Vehicle parking and landing spots" },
 		{ "contrails", "Contrail emitters" }, { "weapons", "Weapon emitters" }, { "markings", "Empire flags and names, ship and captain names" },
 		{ "stations", "Stations" }, { "berths", "Berths" }, { "pads", "Transporter pads" },
@@ -1600,6 +1671,7 @@ TriPlan TriPlan::ForBuild() const
 	DropSkipped(plan.windows);
 	DropSkipped(plan.ladders);
 	DropSkipped(plan.hatches);
+	DropSkipped(plan.lines);
 	DropSkipped(plan.skylights);
 	DropSkipped(plan.stairs);
 	DropSkipped(plan.parking);
@@ -1635,6 +1707,8 @@ TriPlan TriPlan::ForBuild() const
 		plan.ladders.clear();
 	if(out.contains("hatches"))
 		plan.hatches.clear();
+	if(out.contains("lines"))
+		plan.lines.clear();
 	if(out.contains("stairs"))
 		plan.stairs.clear();
 	if(out.contains("ramps"))
@@ -1852,6 +1926,19 @@ void TriPlan::Tidy()
 			keptHatches << hatch;
 	}
 	hatches = keptHatches;
+
+	// A line has two different ends on the grid, on decks there are.
+	QList<PlanLine> keptLines;
+	for(const PlanLine& line : lines)
+	{
+		auto onGrid = [this](int d, int x, int y) { return d >= 0 && d < m_decks && x >= 0 && y >= 0 && x <= m_width && y <= m_depth; };
+		if(!onGrid(line.deck0, line.x0, line.y0) || !onGrid(line.deck1, line.x1, line.y1))
+			continue;
+		if(line.x0 == line.x1 && line.y0 == line.y1)
+			continue;		// Straight up: no slope to follow.
+		keptLines << line;
+	}
+	lines = keptLines;
 
 	// One at a time, so of two that cover the same triangle the first stays.
 	const QList<PlanSkylight> allSkylights = skylights;
@@ -2091,6 +2178,22 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		ladderArray.append(o);
 	}
 	root["ladders"] = ladderArray;
+
+	QJsonArray lineArray;
+	for(const PlanLine& l : lines)
+	{
+		QJsonObject o;
+		o["deck"] = l.deck0;
+		o["x"] = l.x0;
+		o["y"] = l.y0;
+		o["toDeck"] = l.deck1;
+		o["toX"] = l.x1;
+		o["toY"] = l.y1;
+		if(l.skip)
+			o["skip"] = true;
+		lineArray.append(o);
+	}
+	root["lines"] = lineArray;
 
 	QJsonArray hatchArray;
 	for(const PlanHatch& h : hatches)
@@ -2563,6 +2666,20 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		l.cy = o["y"].toInt();
 		l.skip = o["skip"].toBool();
 		plan.ladders << l;
+	}
+	plan.lines.clear();
+	for(const QJsonValue& v : root["lines"].toArray())
+	{
+		const QJsonObject o = v.toObject();
+		PlanLine l;
+		l.deck0 = o["deck"].toInt();
+		l.x0 = o["x"].toInt();
+		l.y0 = o["y"].toInt();
+		l.deck1 = o["toDeck"].toInt(l.deck0);
+		l.x1 = o["toX"].toInt();
+		l.y1 = o["toY"].toInt();
+		l.skip = o["skip"].toBool();
+		plan.lines << l;
 	}
 	plan.hatches.clear();
 	for(const QJsonValue& v : root["hatches"].toArray())

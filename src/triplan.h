@@ -177,6 +177,28 @@ struct PlanLadder
 	bool	skip = false;		// Kept in the plan but left out of the build (Build page).
 };
 
+// A straight line the hull follows (#8), from grid corner (x0, y0) of one
+// deck to grid corner (x1, y1) of the same or another deck. On one deck it is
+// an upright wall along the line, through that deck: a shallow diagonal (5
+// cells along, 1 across) comes out as one flat side instead of a staircase.
+// Between decks it is a slope from the lower deck's floor to the upper deck's
+// ceiling: a raked bow or a sloped deck as one flat face instead of steps.
+// After the hull is shaped (any style), its surface near the line, along the
+// line's length and within its decks, is pressed onto that plane, the skin
+// out from it (PlanLineSnap in planbuild.cpp). The drawn hull says which side
+// is the inside.
+struct PlanLine
+{
+	int		deck0 = 0;
+	int		x0 = 0;
+	int		y0 = 0;
+	int		deck1 = 0;
+	int		x1 = 0;
+	int		y1 = 0;
+	bool	skip = false;		// Kept in the plan but left out of the build (Build page).
+	bool	Slope() const { return deck0 != deck1; }
+};
+
 // A window in the ceiling of a cell of a room, straight out through the hull
 // above it (experimental). No room may be above it, on any deck. 'floor' is the
 // same in the floor: it is what a ceiling window becomes when a plan is turned
@@ -560,6 +582,7 @@ public:
 	QList<PlanDoor>		windows;		// On edges between a room and the outside.
 	QList<PlanLadder>	ladders;
 	QList<PlanHatch>	hatches;		// Doors in floors and ceilings.
+	QList<PlanLine>		lines;			// Straight edges and slopes the hull follows.
 	QList<PlanSkylight>	skylights;
 	QList<PlanStair>	stairs;
 	QList<PlanParking>	parking;

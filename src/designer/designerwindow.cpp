@@ -990,6 +990,20 @@ QWidget* DesignerWindow::MakeHullPage()
 						   "hull; the skin goes round them, and the smoothing rounds its edges and the steps "
 						   "between decks. The 3D view follows as you draw. The deck below shows faintly."));
 	layout->addWidget(MakeDeckBox());
+	m_hullTool = new QComboBox;
+	m_hullTool->addItem("Draw the hull", "hull");
+	m_hullTool->setItemData(0, "The left button draws hull triangles with the brush, the right button rubs them out.",
+							Qt::ToolTipRole);
+	m_hullTool->addItem("Draw straight edges and slopes", "lines");
+	m_hullTool->setItemData(1, "Click a grid corner, then another: on the same deck the hull's side follows that "
+							"straight line (a shallow diagonal as one flat side, not a staircase); on another deck "
+							"(change the deck between the clicks) the hull slopes from the lower deck's floor to "
+							"the upper deck's ceiling along it (a raked bow, a sloped deck). Draw the hull roughly "
+							"along the line first: it says which side is inside. The right button takes a line away.",
+							Qt::ToolTipRole);
+	m_hullTool->setToolTip("What the mouse does on the plan. Hover over a choice in the list for how it works.");
+	connect(m_hullTool, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { ApplyDrawMode(); });
+	layout->addWidget(m_hullTool);
 	QFormLayout* form = new QFormLayout;
 	m_hullStyle = new QComboBox;
 	m_hullStyle->addItem("Smooth", "smooth");
@@ -3187,8 +3201,10 @@ void DesignerWindow::ApplyDrawMode()
 	switch(m_steps->currentIndex())
 	{
 	case StepShip:
-	case StepHull:
 		m_view->SetMode(PlanView::HullMode);
+		break;
+	case StepHull:
+		m_view->SetMode(m_hullTool->currentData().toString() == "lines" ? PlanView::LineMode : PlanView::HullMode);
 		break;
 	case StepRooms:
 	{

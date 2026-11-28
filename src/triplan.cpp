@@ -2583,7 +2583,10 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.slopedDecks = root["slopedDecks"].toBool(plan.slopedDecks);
 	plan.m_width = qBound(2, root["width"].toInt(), int(kMaxCells));
 	plan.m_depth = qBound(2, root["depth"].toInt(), int(kMaxCells));
-	plan.m_decks = qBound(1, root["decks"].toInt(), 64);
+	// As many decks as the plan was saved with: a plan from a tall model has
+	// more than 64 (the space elevator 86), and capping them here left the
+	// plan unreadable ("has 64 decks but 86 layers").
+	plan.m_decks = qBound(1, root["decks"].toInt(), int(kMaxCells));
 
 	plan.rooms.clear();
 	for(const QJsonValue& v : root["rooms"].toArray())

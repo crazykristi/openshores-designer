@@ -9,6 +9,8 @@
 #include "decal.h"
 #include "windowleak.h"
 #include "sohfile.h"
+#include <atomic>
+#include <thread>
 #include <QRegularExpression>
 
 #include <QFile>
@@ -4734,6 +4736,313 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 	return mesh;
 }
 
+// Runs body(0) .. body(n - 1) on all the processor's cores; each index
+// once, in no particular order. The bodies may only read what they share and
+// write what is theirs alone.
+static void ParallelFor(int n, const std::function<void(int)>& body)
+{
+	std::atomic<int> next(0);
+	auto worker = [&]() {
+		for(int i = next++; i < n; i = next++)
+			body(i);
+	};
+	const int threads = qBound(1, int(std::thread::hardware_concurrency()), qMax(1, n));
+	std::vector<std::thread> pool;
+	for(int t = 1; t < threads; ++t)
+		pool.emplace_back(worker);
+	worker();
+	for(std::thread& t : pool)
+		t.join();
+}
+
+// A face of a surface cube of the angular hull (AngularHullMesh): its four
+// corners (mesh vertices, in the order that faces out), its paint, which way
+// it faces (axis 0 x, 1 y, 2 z, sign +1 or -1), the grid plane it lies in
+// (layer: the corners' i facing x, j facing y, k facing z) and its place in
+// that plane (u, w: j and k facing x, i and k facing y, i and j facing z).
+struct HullQuad
+{
+	int		corner[4];
+	int		paint;
+	qint8	axis, sign;
+	int		layer, u, w;
+};
+
+// Greedy meshing of the angular hull's cube faces, as voxel games do (#14).
+//
+// A big flat roof or wall is hundreds of thousands of cube faces, each two
+// triangles, which the later steps (slivers, livery cuts, merging the flat
+// areas) then had to grind down again. Here, in each grid plane, the faces
+// that lie flat in it are grown into rectangles, along u and then along w,
+// while the faces go on with the same paint and the rectangle stays no more
+// than 8 times as long as it is wide.
+//
+// Flat means: the corners, where the dual contouring put them, are all at one
+// height along the axis, and none moved within the plane (a slope or an edge
+// moves them; those faces stay as they are, for the later steps). So every
+// corner on a rectangle's border is on its straight sides.
+//
+// A rectangle keeps the corners on its border that another face has as one
+// of its own corners (a roof meeting a wall merged as well shares only the
+// two ends of that edge), so the hull stays closed: no T-junctions. It is
+// two triangles if only its own corners are left, else a fan from its middle.
+// No triangle may be thinner than twice what the simplification and the
+// engine take as a sliver (SliverRatio); a rectangle that would make one is
+// left as its cube faces, and the others are looked at again, since its
+// corners are then theirs too.
+static void GreedyMergeQuads(IndexedMesh& mesh, const QVector<HullQuad>& quads, const QVector<std::array<int, 3> >& cornerAt,
+		const AuPoint& origin, double h)
+{
+	const double tol = h * 1e-3;
+	auto grid = [&](int vi) { return origin + AuPoint(cornerAt[vi][0], cornerAt[vi][1], cornerAt[vi][2]) * h; };
+	auto along = [](const AuPoint& p, int axis) { return axis == 0 ? p.x : axis == 1 ? p.y : p.z; };
+	// Whether a quad lies flat in its plane; its height along the axis.
+	auto flat = [&](const HullQuad& q, double& height) {
+		height = along(mesh.v[q.corner[0]], q.axis);
+		for(int c = 0; c < 4; ++c)
+		{
+			const AuPoint& p = mesh.v[q.corner[c]];
+			const AuPoint g = grid(q.corner[c]);
+			if(fabs(along(p, q.axis) - height) > tol)
+				return false;
+			for(int a = 0; a < 3; ++a)
+				if(a != q.axis && fabs(along(p, a) - along(g, a)) > tol)
+					return false;
+		}
+		return true;
+	};
+	// The mesh vertex at a grid corner of a plane: every corner on a
+	// rectangle's border belongs to one of its quads, so it is there.
+	QHash<qint64, int> vertexAt;
+	auto cornerKey = [](int i, int j, int k) { return (qint64(k) << 42) ^ (qint64(j) << 21) ^ qint64(i); };
+	for(int vi = 0; vi < cornerAt.size(); ++vi)
+		vertexAt.insert(cornerKey(cornerAt[vi][0], cornerAt[vi][1], cornerAt[vi][2]), vi);
+	auto vertexIn = [&](int axis, int layer, int u, int w) {
+		return axis == 0 ? vertexAt.value(cornerKey(layer, u, w), -1) : axis == 1 ? vertexAt.value(cornerKey(u, layer, w), -1)
+				: vertexAt.value(cornerKey(u, w, layer), -1);
+	};
+
+	// The flat quads by plane (axis, sign, layer), each by its place (u, w).
+	auto planeKey = [](int axis, int sign, int layer) { return (qint64(layer) << 3) | (qint64(axis) << 1) | (sign > 0 ? 1 : 0); };
+	auto placeKey = [](int u, int w) { return (qint64(w) << 32) | quint32(u); };
+	QHash<qint64, QHash<qint64, int> > planes;
+	QVector<double> heightOf(quads.size(), 0);
+	for(int qi = 0; qi < quads.size(); ++qi)
+	{
+		const HullQuad& q = quads[qi];
+		if(flat(q, heightOf[qi]))
+			planes[planeKey(q.axis, q.sign, q.layer)].insert(placeKey(q.u, q.w), qi);
+	}
+
+	// The rectangles. inRect: the rectangle each quad went into, -1 none.
+	struct Rect
+	{
+		int		first;				// Its first quad (axis, layer, paint).
+		int		u0, u1, w0, w1;		// The quads it covers, inclusive.
+		bool	live = true;
+		QVector<int>	ring;		// Its border corners kept, counter-clockwise as the faces turn.
+		QVector<int>	quadIds;	// The quads it covers.
+	};
+	QVector<Rect> rects;
+	QVector<int> inRect(quads.size(), -1);
+	// Aligned squares of 2^n quads a side, the biggest first: a square's fan
+	// stays clear of slivers with up to eight times as many corners on a
+	// side as its own (a balanced quadtree), which rectangles do not.
+	for(QHash<qint64, QHash<qint64, int> >::const_iterator pit = planes.constBegin(); pit != planes.constEnd(); ++pit)
+	{
+		const QHash<qint64, int>& cells = pit.value();
+		QVector<qint64> order = cells.keys().toVector();
+		std::sort(order.begin(), order.end());
+		for(int size = 1 << 10; size >= 2; size /= 2)
+		{
+			QSet<qint64> tried;
+			for(qint64 key : order)
+			{
+				const int seed = cells.value(key);
+				if(inRect[seed] >= 0)
+					continue;
+				const HullQuad& qs = quads[seed];
+				// Aligned to the size, from a fixed origin well below any index.
+				const int u0 = qs.u - (((qs.u + (1 << 20)) % size)), w0 = qs.w - (((qs.w + (1 << 20)) % size));
+				if(tried.contains(placeKey(u0, w0)))
+					continue;
+				tried.insert(placeKey(u0, w0));
+				const int first = cells.value(placeKey(u0, w0), -1);
+				if(first < 0 || inRect[first] >= 0)
+					continue;
+				bool all = true;
+				for(int w = w0; w < w0 + size && all; ++w)
+					for(int u = u0; u < u0 + size && all; ++u)
+					{
+						const int qi = cells.value(placeKey(u, w), -1);
+						all = qi >= 0 && inRect[qi] < 0 && quads[qi].paint == quads[first].paint
+								&& fabs(heightOf[qi] - heightOf[first]) <= tol;
+					}
+				if(!all)
+					continue;
+				Rect r;
+				r.first = first;
+				r.u0 = u0; r.u1 = u0 + size - 1; r.w0 = w0; r.w1 = w0 + size - 1;
+				for(int w = w0; w <= r.w1; ++w)
+					for(int u = u0; u <= r.u1; ++u)
+					{
+						const int qi = cells.value(placeKey(u, w));
+						inRect[qi] = rects.size();
+						r.quadIds << qi;
+					}
+				rects << r;
+			}
+		}
+	}
+
+	// Which corners some face has as its own: until no rectangle has to give up.
+	const double thin = 2 * SliverRatio();
+	auto fine = [&](const AuPoint& a, const AuPoint& b, const AuPoint& c) {
+		const double longest = qMax((b - a).Length(), qMax((c - b).Length(), (a - c).Length()));
+		return (b - a).Cross(c - a).Length() >= thin * longest * longest;
+	};
+	QVector<AuPoint> centres(rects.size());
+	for(bool again = true; again; )
+	{
+		again = false;
+		QVector<bool> needed(mesh.v.size(), false);
+		for(int qi = 0; qi < quads.size(); ++qi)
+			if(inRect[qi] < 0)
+				for(int c = 0; c < 4; ++c)
+					needed[quads[qi].corner[c]] = true;
+		for(const Rect& r : rects)
+			if(r.live)
+			{
+				const HullQuad& q0 = quads[r.first];
+				needed[vertexIn(q0.axis, q0.layer, r.u0, r.w0)] = true;
+				needed[vertexIn(q0.axis, q0.layer, r.u1 + 1, r.w0)] = true;
+				needed[vertexIn(q0.axis, q0.layer, r.u1 + 1, r.w1 + 1)] = true;
+				needed[vertexIn(q0.axis, q0.layer, r.u0, r.w1 + 1)] = true;
+			}
+		for(int ri = 0; ri < rects.size(); ++ri)
+		{
+			Rect& r = rects[ri];
+			if(!r.live)
+				continue;
+			const HullQuad& q0 = quads[r.first];
+			r.ring.clear();
+			auto add = [&](int u, int w) {
+				const int vi = vertexIn(q0.axis, q0.layer, u, w);
+				if(vi >= 0 && needed[vi])
+					r.ring << vi;
+			};
+			for(int u = r.u0; u < r.u1 + 1; ++u)
+				add(u, r.w0);
+			for(int w = r.w0; w < r.w1 + 1; ++w)
+				add(r.u1 + 1, w);
+			for(int u = r.u1 + 1; u > r.u0; --u)
+				add(u, r.w1 + 1);
+			for(int w = r.w1 + 1; w > r.w0; --w)
+				add(r.u0, w);
+			// The quads' own turn in (u, w): counter-clockwise facing +x, -y and +z.
+			const bool ccw = (q0.axis == 0 && q0.sign > 0) || (q0.axis == 1 && q0.sign < 0) || (q0.axis == 2 && q0.sign > 0);
+			if(!ccw)
+				std::reverse(r.ring.begin(), r.ring.end());
+			bool ok = r.ring.size() >= 4;
+			if(ok && r.ring.size() == 4)
+				ok = fine(mesh.v[r.ring[0]], mesh.v[r.ring[1]], mesh.v[r.ring[2]]) && fine(mesh.v[r.ring[0]], mesh.v[r.ring[2]], mesh.v[r.ring[3]]);
+			else if(ok)
+			{
+				const AuPoint a = mesh.v[vertexIn(q0.axis, q0.layer, r.u0, r.w0)];
+				const AuPoint b = mesh.v[vertexIn(q0.axis, q0.layer, r.u1 + 1, r.w1 + 1)];
+				centres[ri] = (a + b) * 0.5;
+				for(int i = 0; i < r.ring.size() && ok; ++i)
+					ok = fine(centres[ri], mesh.v[r.ring[i]], mesh.v[r.ring[(i + 1) % r.ring.size()]]);
+			}
+			if(!ok)
+			{
+				// Split in four (near a border with many corners the squares get
+				// small, inside they stay big).
+				r.live = false;
+				for(int qi : r.quadIds)
+					inRect[qi] = -1;
+				again = true;
+				const Rect whole = r;
+				const int mu = (whole.u0 + whole.u1) / 2, mw = (whole.w0 + whole.w1) / 2;
+				for(int part = 0; part < 4; ++part)
+				{
+					Rect quarter;
+					quarter.u0 = part & 1 ? mu + 1 : whole.u0;
+					quarter.u1 = part & 1 ? whole.u1 : mu;
+					quarter.w0 = part & 2 ? mw + 1 : whole.w0;
+					quarter.w1 = part & 2 ? whole.w1 : mw;
+					if(quarter.u0 == quarter.u1 && quarter.w0 == quarter.w1)
+						continue;		// One quad: as it is.
+					for(int qi : whole.quadIds)
+					{
+						const HullQuad& q = quads[qi];
+						if(q.u >= quarter.u0 && q.u <= quarter.u1 && q.w >= quarter.w0 && q.w <= quarter.w1)
+						{
+							quarter.quadIds << qi;
+							if(q.u == quarter.u0 && q.w == quarter.w0)
+								quarter.first = qi;
+						}
+					}
+					for(int qi : quarter.quadIds)
+						inRect[qi] = rects.size();
+					rects << quarter;
+					centres << AuPoint();
+				}
+			}
+		}
+	}
+
+	QVector<int> f;
+	QVector<int> paint;
+	f.reserve(quads.size() * 3);
+	paint.reserve(quads.size());
+	for(int ri = 0; ri < rects.size(); ++ri)
+	{
+		const Rect& r = rects[ri];
+		if(!r.live)
+			continue;
+		const int p = quads[r.first].paint;
+		if(r.ring.size() == 4)
+		{
+			f << r.ring[0] << r.ring[1] << r.ring[2] << r.ring[0] << r.ring[2] << r.ring[3];
+			paint << p << p;
+			continue;
+		}
+		const int centre = mesh.v.size();
+		mesh.v << centres[ri];
+		for(int i = 0; i < r.ring.size(); ++i)
+		{
+			f << centre << r.ring[i] << r.ring[(i + 1) % r.ring.size()];
+			paint << p;
+		}
+	}
+	for(int qi = 0; qi < quads.size(); ++qi)
+	{
+		if(inRect[qi] >= 0)
+			continue;
+		const HullQuad& q = quads[qi];
+		f << q.corner[0] << q.corner[1] << q.corner[2] << q.corner[0] << q.corner[2] << q.corner[3];
+		paint << q.paint << q.paint;
+	}
+
+	// The corners no face has now go.
+	QVector<int> remap(mesh.v.size(), -1);
+	QVector<AuPoint> v;
+	v.reserve(mesh.v.size());
+	for(int& vi : f)
+	{
+		if(remap[vi] < 0)
+		{
+			remap[vi] = v.size();
+			v << mesh.v[vi];
+		}
+		vi = remap[vi];
+	}
+	mesh.v = v;
+	mesh.f = f;
+	mesh.paint = paint;
+}
+
 // The angular hull (TriPlan::hullStyle "angular"), made from a field rather
 // than from the prisms of the triangles, so that a slope that does not change
 // comes out as one flat panel instead of a sawtooth.
@@ -4959,16 +5268,65 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	// nearest edge of its own deck, which may be the one over the deck
 	// below's edge (a strut that moves over by its own width each deck: the
 	// two decks' distances were equal and opposite, and the slope crumpled).
+	//
+	// A field depends only on the drawn hull of its decks, and the decks of a
+	// building are mostly the same: each different one is worked out once,
+	// the different ones side by side on the processor's cores (a 120 by 120
+	// cell box of 10 decks: 5 fields instead of 28, 12 s down to well under).
 	QVector<QVector<float> > g(decks), pairDown(decks), pairUp(decks);
+	struct FieldJob { int d0, d1, away; QVector<QVector<float>*> into; };
+	QVector<FieldJob> jobs;
+	QHash<QByteArray, int> jobOf;
+	const int deckTris = W * D * 4;
+	auto want = [&](int d0, int d1, int away, QVector<float>* into) {
+		QByteArray key;
+		key.reserve((d1 - d0 + 1) * deckTris + 1);
+		key.append(char(away < 0 ? 0 : away - d0 + 1));
+		for(int d = d0; d <= d1; ++d)
+			for(int i = 0; i < deckTris; ++i)
+				key.append(hullTris[d * deckTris + i] ? '1' : '0');
+		const int at = jobOf.value(key, -1);
+		if(at >= 0)
+		{
+			jobs[at].into << into;
+			return;
+		}
+		jobOf.insert(key, jobs.size());
+		FieldJob job;
+		job.d0 = d0;
+		job.d1 = d1;
+		job.away = away;
+		job.into << into;
+		jobs << job;
+	};
 	for(int d = 0; d < decks; ++d)
 	{
 		if(hasHull[d])
-			g[d] = planField(d, d, -1);
+			want(d, d, -1, &g[d]);
 		if(hasHull[d] && d + 1 < decks && hasHull[d + 1])
 		{
-			pairDown[d] = planField(d, d + 1, d);
-			pairUp[d] = planField(d, d + 1, d + 1);
+			want(d, d + 1, d, &pairDown[d]);
+			want(d, d + 1, d + 1, &pairUp[d]);
 		}
+	}
+	jobOf.clear();
+	{
+		QVector<QVector<float> > results(jobs.size());
+		std::atomic<int> next(0);
+		auto worker = [&]() {
+			for(int j = next++; j < jobs.size(); j = next++)
+				results[j] = planField(jobs[j].d0, jobs[j].d1, jobs[j].away);
+		};
+		const int threads = qBound(1, int(std::thread::hardware_concurrency()), qMax(1, jobs.size()));
+		std::vector<std::thread> pool;
+		for(int t = 1; t < threads; ++t)
+			pool.emplace_back(worker);
+		worker();
+		for(std::thread& t : pool)
+			t.join();
+		for(int j = 0; j < jobs.size(); ++j)
+			for(QVector<float>* into : jobs[j].into)
+				*into = results[j];
 	}
 	auto sample = [&](const QVector<float>& field, double x, double y) -> double {
 		const double fx = (x - gx0) / s, fy = (y - gy0) / s;
@@ -5025,13 +5383,15 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	auto index = [nx, ny](int i, int j, int k) { return (qint64(k) * ny + j) * nx + i; };
 	auto centreOf = [&](int i, int j, int k) { return origin + AuPoint(i + .5, j + .5, k + .5) * h; };
 	QVector<float> value(qint64(nx) * ny * nz);
-	for(int k = 0; k < nz; ++k)
+	float* const valueAt = value.data();
+	ParallelFor(nz, [&](int k) {		// A layer of cubes each.
 		for(int j = 0; j < ny; ++j)
 			for(int i = 0; i < nx; ++i)
 			{
 				const bool border = i == 0 || j == 0 || k == 0 || i == nx - 1 || j == ny - 1 || k == nz - 1;
-				value[index(i, j, k)] = border ? 1.f : float(F(centreOf(i, j, k)));
+				valueAt[index(i, j, k)] = border ? 1.f : float(F(centreOf(i, j, k)));
 			}
+	});
 	auto in = [&](int i, int j, int k) {
 		return i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && value[index(i, j, k)] < 0;
 	};
@@ -5051,9 +5411,22 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 		return id;
 	};
 	auto paintAt = [&](const AuPoint& p) { return HullPaintNear(plan, p, qMax(0.0, plan.skinFeet) + plan.cellFeet); };
-	auto quad = [&](int a, int b, int c, int dd, int paint) {
-		mesh.f << a << b << c << a << c << dd;
-		mesh.paint << paint << paint;
+	// Every face of a surface cube, as a quad: which way it faces (axis 0 x,
+	// 1 y, 2 z, and the sign), the grid plane it lies in (layer) and its
+	// place in that plane (u, w: j and k facing x, i and k facing y, i and j
+	// facing z), for the greedy meshing after the corners are placed.
+	typedef HullQuad Quad;
+	QVector<Quad> quads;
+	auto quad = [&](int a, int b, int c, int dd, int paint, int axis, int sign, int layer, int u, int w) {
+		Quad q;
+		q.corner[0] = a; q.corner[1] = b; q.corner[2] = c; q.corner[3] = dd;
+		q.paint = paint;
+		q.axis = qint8(axis);
+		q.sign = qint8(sign);
+		q.layer = layer;
+		q.u = u;
+		q.w = w;
+		quads << q;
 	};
 	for(int k = 0; k < nz; ++k)
 		for(int j = 0; j < ny; ++j)
@@ -5067,12 +5440,12 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 						&& in(i, j, k - 1))
 					continue;
 				const int paint = paintAt(centreOf(i, j, k));
-				if(!in(i + 1, j, k)) quad(vertex(i+1, j, k), vertex(i+1, j+1, k), vertex(i+1, j+1, k+1), vertex(i+1, j, k+1), paint);
-				if(!in(i - 1, j, k)) quad(vertex(i, j, k), vertex(i, j, k+1), vertex(i, j+1, k+1), vertex(i, j+1, k), paint);
-				if(!in(i, j + 1, k)) quad(vertex(i, j+1, k), vertex(i, j+1, k+1), vertex(i+1, j+1, k+1), vertex(i+1, j+1, k), paint);
-				if(!in(i, j - 1, k)) quad(vertex(i, j, k), vertex(i+1, j, k), vertex(i+1, j, k+1), vertex(i, j, k+1), paint);
-				if(!in(i, j, k + 1)) quad(vertex(i, j, k+1), vertex(i+1, j, k+1), vertex(i+1, j+1, k+1), vertex(i, j+1, k+1), paint);
-				if(!in(i, j, k - 1)) quad(vertex(i, j, k), vertex(i, j+1, k), vertex(i+1, j+1, k), vertex(i+1, j, k), paint);
+				if(!in(i + 1, j, k)) quad(vertex(i+1, j, k), vertex(i+1, j+1, k), vertex(i+1, j+1, k+1), vertex(i+1, j, k+1), paint, 0, 1, i + 1, j, k);
+				if(!in(i - 1, j, k)) quad(vertex(i, j, k), vertex(i, j, k+1), vertex(i, j+1, k+1), vertex(i, j+1, k), paint, 0, -1, i, j, k);
+				if(!in(i, j + 1, k)) quad(vertex(i, j+1, k), vertex(i, j+1, k+1), vertex(i+1, j+1, k+1), vertex(i+1, j+1, k), paint, 1, 1, j + 1, i, k);
+				if(!in(i, j - 1, k)) quad(vertex(i, j, k), vertex(i+1, j, k), vertex(i+1, j, k+1), vertex(i, j, k+1), paint, 1, -1, j, i, k);
+				if(!in(i, j, k + 1)) quad(vertex(i, j, k+1), vertex(i+1, j, k+1), vertex(i+1, j+1, k+1), vertex(i, j+1, k+1), paint, 2, 1, k + 1, i, j);
+				if(!in(i, j, k - 1)) quad(vertex(i, j, k), vertex(i, j+1, k), vertex(i+1, j+1, k), vertex(i+1, j, k), paint, 2, -1, k, i, j);
 			}
 
 	// Every corner where the planes round it meet: the points where the
@@ -5088,8 +5461,8 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 		const double len = n.Length();
 		return len > 1e-12 ? n / len : AuPoint(0, 0, 0);
 	};
-	for(int vi = 0; vi < mesh.v.size(); ++vi)
-	{
+	AuPoint* const placed = mesh.v.data();
+	ParallelFor(mesh.v.size(), [&](int vi) {
 		const int ci = cornerAt[vi][0], cj = cornerAt[vi][1], ck = cornerAt[vi][2];
 		AuPoint cp[8];
 		float f[8];
@@ -5134,7 +5507,7 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 				++crossings;
 			}
 		if(crossings == 0)
-			continue;
+			return;
 		mass = mass / crossings;
 		const double lambda = 0.05;
 		const double mv[3] = { mass.x, mass.y, mass.z };
@@ -5166,8 +5539,9 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 		const double lim = h * 0.5;
 		x = AuPoint(qBound(corner.x - lim, x.x, corner.x + lim), qBound(corner.y - lim, x.y, corner.y + lim),
 					qBound(corner.z - lim, x.z, corner.z + lim));
-		mesh.v[vi] = x;
-	}
+		placed[vi] = x;
+	});
+	GreedyMergeQuads(mesh, quads, cornerAt, origin, h);
 	return mesh;
 }
 

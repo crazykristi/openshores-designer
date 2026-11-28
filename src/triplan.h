@@ -430,6 +430,14 @@ struct PlanModel
 	// How the model is made the hull (asHull): sharp keeps its edges sharp
 	// and its flat faces flat; else it is smoothed (rounded, as before).
 	bool	sharp = false;
+	// What a sharp model hull is built from (#15):
+	//  "grid"   - a grid of cubes a quarter of a cell across (rounds the edges
+	//             a little; works for any model),
+	//  "fit"    - the model's own faces when it is closed and nothing drawn
+	//             stands out of it, else the grid (the default),
+	//  "parts"  - the model's own faces, and what stands out of it (hull drawn
+	//             by hand, rooms poking out) as hull parts of their own.
+	QString	hullFrom = "fit";
 	// Flipped with the plan after it was placed (TriPlan::Flip): x, y or z
 	// mirrored about the grid's centre (z about half of 'height').
 	bool	mirrorX = false;

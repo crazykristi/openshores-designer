@@ -50,6 +50,10 @@ struct PlanHull
 	bool			thinned = false;	// Nearly flat areas had to be merged to meet the face budget.
 	bool			closed = false;
 	QStringList		notes;
+	// Which hull part each triangle goes in, when there are several (a model's
+	// own faces and what stands out of it, PlanModel::hullFrom "parts"):
+	// each a closed surface of its own. Empty: one part.
+	QVector<int>	shell;
 };
 
 // Told the step being done and how far along it is (total 0: no count);

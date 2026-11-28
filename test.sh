@@ -2158,6 +2158,36 @@ PY
 		echo "  FAIL  the model hull's shape is not the chosen one"
 		grep -E '^Hull' "$WORK/plan/open-smooth.txt" | head -3
 	fi
+	# What a sharp model hull is built from (#15). The closed test box is used
+	# with its own faces ("fit", the default): far fewer faces than the grid
+	# route. With hull drawn by hand on a deck above it, "fit" goes back to
+	# the grid and says why; "parts" keeps the box's own faces and builds the
+	# drawn deck as a hull part of its own; "grid" always uses the grid.
+	"$SHIPGEN" build-plan "$WORK/plan/frommodel.json" --out "$WORK/plan/own.SoH" --no-furnish > "$WORK/plan/own.txt" 2>&1
+	cp "$WORK/plan/frommodel.json" "$WORK/plan/over.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/over.json" add_deck '{}' > /dev/null 2>&1
+	overdeck=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['decks'])" "$WORK/plan/over.json")
+	"$SHIPGEN" plan-tool "$WORK/plan/over.json" draw_hull "{\"deck\":$overdeck,\"x\":8,\"y\":2,\"sizeX\":8,\"sizeY\":4}" > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/over.json" --out "$WORK/plan/over-fit.SoH" --no-furnish > "$WORK/plan/over-fit.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/over.json" set_settings '{"modelHullFrom":"parts"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/over.json" --out "$WORK/plan/over-parts.SoH" --no-furnish > "$WORK/plan/over-parts.txt" 2>&1
+	sed 's/"sharp": true/"sharp": true, "hullFrom": "grid"/' "$WORK/plan/frommodel.json" > "$WORK/plan/grid.json"
+	"$SHIPGEN" build-plan "$WORK/plan/grid.json" --out "$WORK/plan/grid.SoH" --no-furnish > "$WORK/plan/grid.txt" 2>&1
+	if grep -q 'its own faces' "$WORK/plan/own.txt" && "$SHIPGEN" inspect "$WORK/plan/own.SoH" 2>&1 | qgrep 'closed solid' &&
+			grep -q 'could not be the hull (hull is drawn outside the model' "$WORK/plan/over-fit.txt" &&
+			grep -q 'built as hull parts of their own' "$WORK/plan/over-parts.txt" &&
+			grep -q 'The hull is 2 parts' "$WORK/plan/over-parts.txt" &&
+			! grep -q 'not inside the shaped hull' "$WORK/plan/over-parts.txt" &&
+			grep -q '"hullFrom": "parts"' "$WORK/plan/over.json" &&
+			grep -q 'faces before shaping' "$WORK/plan/grid.txt" && ! grep -q 'its own faces' "$WORK/plan/grid.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a sharp model hull from its own faces, with extra parts, or from the grid, as chosen"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  the model hull is not built from what was chosen"
+		grep -hE '^Hull|own faces|could not be|parts|not inside|before shaping' "$WORK/plan/own.txt" "$WORK/plan/over-fit.txt" \
+				"$WORK/plan/over-parts.txt" "$WORK/plan/grid.txt" | head -12
+	fi
 	# The number of decks (slices) asked for sets the length: the box is a
 	# quarter as high as it is long, so 6 decks make it 240 ft long.
 	if "$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/plan/decks.json" --decks 6 > "$WORK/plan/decks.txt" 2>&1 &&
@@ -2169,12 +2199,15 @@ PY
 		echo "  FAIL  the decks asked for do not set the length"
 		grep -E 'decks' "$WORK/plan/decks.txt"
 	fi
-	# The hull simplifier: an ellipsoid 300 ft long has 45,528 faces after the
-	# flat areas are merged; it comes down to the budget of 5,000, closed,
-	# and rooms filling two decks right up to the hull stay inside it.
+	# The hull simplifier: an ellipsoid 300 ft long, rebuilt on the grid of
+	# cubes, has more faces than the budget after the flat areas are merged
+	# (9,144); it comes down to the budget of 5,000, closed, and rooms filling two decks right up to
+	# the hull stay inside it. (Its own faces, the default since #15, are
+	# under the budget already.)
 	if command -v python3 >/dev/null 2>&1; then
 		"$SHIPGEN" plan-from-model "$HERE/testdata/ellipsoid.obj" "$WORK/plan/ellipsoid.json" --length 300 > /dev/null 2>&1
 		python3 "$HERE/testdata/add_rooms.py" "$WORK/plan/ellipsoid.json" "$WORK/plan/ellipsoid-rooms.json" > /dev/null
+		"$SHIPGEN" plan-tool "$WORK/plan/ellipsoid-rooms.json" set_settings '{"modelHullFrom":"grid"}' > /dev/null 2>&1
 		"$SHIPGEN" build-plan "$WORK/plan/ellipsoid-rooms.json" --out "$WORK/plan/ellipsoid.SoH" --no-furnish > "$WORK/plan/ellipsoid.txt" 2>&1
 		faces=$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/ellipsoid.txt")
 		if grep -q 'simplified to' "$WORK/plan/ellipsoid.txt" && [ -n "$faces" ] && [ "$faces" -le 5000 ] &&

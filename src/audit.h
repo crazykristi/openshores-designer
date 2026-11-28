@@ -104,6 +104,8 @@ private:
 		AuPoint	b;
 		AuPoint	c;
 		AuPoint	centroid;
+		int		shell = 0;			// Which closed surface it is part of.
+		bool	buried = false;		// Inside another surface: not the outside of the whole.
 	};
 
 	struct Node
@@ -118,7 +120,15 @@ private:
 
 	int		BuildNode(int start, int count);
 	void	CollectTriangles(int node, const AuPoint& mn, const AuPoint& mx, QVector<int>& out) const;
-	int		CountCrossings(const AuPoint& origin, const AuPoint& direction, bool& surface) const;
+	int		CountCrossings(const AuPoint& origin, const AuPoint& direction, bool& surface, int* perShell = 0) const;
+	// Several closed surfaces (overlapping hull parts, or a hollow): which
+	// triangle is on which, which way each faces, and which triangles are
+	// buried inside another.
+	void	FindShells();
+	// Inside by the shells (all but 'except'): the sum over the shells of
+	// each one's crossings (odd: 1) times its way (out: 1, a hollow: -1).
+	bool	ShellsContain(const AuPoint& point, int except, bool& surface) const;
+	QVector<int>		m_shellSign;		// Empty: one surface, the plain count.
 
 	QVector<Triangle>	m_triangles;
 	QVector<Node>		m_nodes;

@@ -1055,6 +1055,22 @@ QWidget* DesignerWindow::MakeHullPage()
 								 "about a quarter of a cell).");
 	m_modelHullShapeLabel = new QLabel("Model hull");
 	form->addRow(m_modelHullShapeLabel, m_modelHullShape);
+	m_modelHullFrom = new QComboBox;
+	m_modelHullFrom->addItem("Model's faces, when it fits", "fit");
+	m_modelHullFrom->setItemData(0, "The model's own faces, simplified to the face budget, when the model is one closed "
+								 "surface and nothing drawn stands out of it (hull drawn by hand, a room poking out); "
+								 "otherwise the grid of cubes, and the notes say why.", Qt::ToolTipRole);
+	m_modelHullFrom->addItem("Model's faces + extra parts", "parts");
+	m_modelHullFrom->setItemData(1, "The model's own faces, and what stands out of it (hull drawn by hand, the walls of "
+								 "rooms poking out) as hull parts of their own, overlapping the model. The face "
+								 "budget is shared between them.", Qt::ToolTipRole);
+	m_modelHullFrom->addItem("Grid of cubes", "grid");
+	m_modelHullFrom->setItemData(2, "The model rebuilt from cubes a quarter of a cell across, with the rooms' walls: "
+								 "works for any model (open ones too), but rounds the edges a little and fills "
+								 "hollows.", Qt::ToolTipRole);
+	m_modelHullFrom->setToolTip("What a sharp model hull is built from. Hover over a choice in the list for how it works.");
+	m_modelHullFromLabel = new QLabel("Built from");
+	form->addRow(m_modelHullFromLabel, m_modelHullFrom);
 	m_slopedDecks = new QCheckBox("Slope the hull between decks");
 	m_slopedDecks->setToolTip("Where a deck is narrower than the one below, the hull slopes up to it instead of "
 							  "stepping in (and under a wider deck it slopes down). The drawn triangles stay the "
@@ -1078,6 +1094,7 @@ QWidget* DesignerWindow::MakeHullPage()
 	connect(m_slopedDecks, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	connect(m_hullStyle, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	connect(m_modelHullShape, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
+	connect(m_modelHullFrom, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	return page;
 }
 
@@ -3065,6 +3082,10 @@ void DesignerWindow::RefreshAll()
 	m_modelHullShape->setVisible(m_plan.model.IsSet());
 	m_modelHullShapeLabel->setVisible(m_plan.model.IsSet());
 	m_modelHullShape->setEnabled(m_plan.model.asHull);
+	m_modelHullFrom->setCurrentIndex(qMax(0, m_modelHullFrom->findData(m_plan.model.hullFrom)));
+	m_modelHullFrom->setVisible(m_plan.model.IsSet());
+	m_modelHullFromLabel->setVisible(m_plan.model.IsSet());
+	m_modelHullFrom->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
 	if(m_plan.model.IsSet())
 		m_modelHull->setText(QString("Use the 3D model as the hull (%1)").arg(QFileInfo(m_plan.model.file).fileName()));
 	m_slopedDecks->setChecked(m_plan.slopedDecks);
@@ -4363,6 +4384,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.model.asHull = m_plan.model.IsSet() && m_modelHull->isChecked();
 	m_plan.model.sharp = m_modelHullShape->currentData().toBool();
 	m_modelHullShape->setEnabled(m_plan.model.asHull);
+	m_plan.model.hullFrom = m_modelHullFrom->currentData().toString();
+	m_modelHullFrom->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
 	m_plan.slopedDecks = m_slopedDecks->isChecked();
 	m_plan.hullStyle = m_hullStyle->currentData().toString();
 	m_plan.hullDoorExit = m_hullDoorExit->currentData().toString();

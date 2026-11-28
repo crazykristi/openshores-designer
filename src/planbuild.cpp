@@ -2151,18 +2151,29 @@ void AddWalk(AuScDesign& design, const QList<AuPoint>& pts, PathSet& seen)
 
 bool AddPlanHullPart(AuScDesign& design, const TriPlan& plan, const PlanHull& hull)
 {
-	AuScFaceList faceList;
-	for(int i = 0; i < hull.tris.size(); ++i)
+	// One part per closed surface (PlanHull::shell); usually just the one.
+	int shells = 1;
+	for(int s : hull.shell)
+		shells = qMax(shells, s + 1);
+	for(int shell = 0; shell < shells; ++shell)
 	{
-		const AuScTri& t = hull.tris.at(i);
-		AuScFaceTri face(t.V0(), t.V1(), t.V2());
-		ApplyPaint(face, plan, hull.paint.value(i));
-		faceList.AddFace(face);
+		AuScFaceList faceList;
+		for(int i = 0; i < hull.tris.size(); ++i)
+		{
+			if(hull.shell.value(i, 0) != shell)
+				continue;
+			const AuScTri& t = hull.tris.at(i);
+			AuScFaceTri face(t.V0(), t.V1(), t.V2());
+			ApplyPaint(face, plan, hull.paint.value(i));
+			faceList.AddFace(face);
+		}
+		OrientAsHull(faceList);
+		AuScHull part;
+		part.AddFaces(faceList);
+		if(!part.IsValid() || design.Parts().AddPart(part) == 0)
+			return false;
 	}
-	OrientAsHull(faceList);
-	AuScHull part;
-	part.AddFaces(faceList);
-	return part.IsValid() && design.Parts().AddPart(part) != 0;
+	return true;
 }
 
 // The plan is drawn with fore along +x and port along +y. The game takes
@@ -4260,7 +4271,9 @@ static int SplitMesh(IndexedMesh& mesh, const AuPoint& at, const AuPoint& normal
 // middle (HullPaintNear), so the colour edge is where it was drawn. The cuts
 // reach a little past each edge, over the skin round the drawn hull, where
 // the paint carries straight on. Returns the number of cuts.
-static int CutLiveries(IndexedMesh& mesh, const TriPlan& plan, double reach)
+// everywhere: every face is painted again so (a model's own faces are big,
+// and a piece cut off one far across the cut kept the whole face's colour).
+static int CutLiveries(IndexedMesh& mesh, const TriPlan& plan, double reach, bool everywhere = false)
 {
 	auto livery = [&](int paint) { return paint >= 0 && paint < plan.palette.size() && plan.palette.at(paint).livery; };
 	bool any = false;
@@ -4386,6 +4399,11 @@ static int CutLiveries(IndexedMesh& mesh, const TriPlan& plan, double reach)
 	for(int fi = 0; fi < mesh.Faces(); ++fi)
 	{
 		const AuPoint mid = (mesh.v[mesh.f[fi*3]] + mesh.v[mesh.f[fi*3 + 1]] + mesh.v[mesh.f[fi*3 + 2]]) / 3.0;
+		if(everywhere && cuts)
+		{
+			mesh.paint[fi] = columnPaint(mid);
+			continue;
+		}
 		const int mcx = int(floor((mid.x - c0.x()) / plan.cellFeet)), mcy = int(floor((mid.y - c0.y()) / plan.cellFeet));
 		if(mcx >= 0 && mcx < plan.Width() && mcy >= 0 && mcy < plan.Depth())
 		{
@@ -4406,8 +4424,228 @@ static int CutLiveries(IndexedMesh& mesh, const TriPlan& plan, double reach)
 	return cuts;
 }
 
+// The model's own triangles as the hull (#15), when they can be: a sharp
+// model (PlanModel::sharp) that is one closed surface once its corners are
+// joined, with every room inside it and its skin, and no hull drawn by hand
+// outside it. The grid route (ModelHullMesh) rebuilds the model from cubes a
+// quarter of a cell across (millions of faces on a big one) and simplifies
+// that back, losing detail and adding steps; a model that already fits, or
+// nearly, is better simplified from its own faces. Returns false, with the
+// reason, when the grid is needed.
+static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList& tris, IndexedMesh& mesh,
+		QString& why, QVector<char>* standOut = 0)
+{
+	// standOut (when given): what stands out of the model is marked there per
+	// plan triangle instead of refusing (1: hull drawn by hand, 2: a room
+	// poking out), for ModelHullMesh to build as parts of their own.
+	if(standOut)
+		standOut->fill(0, plan.Decks() * plan.Width() * plan.Depth() * 4);
+	auto mark = [&](const TriRef& t, char what) {
+		(*standOut)[((t.deck * plan.Depth() + t.cy) * plan.Width() + t.cx) * 4 + t.k] = what;
+	};
+	mesh = IndexedMesh();
+	if(tris.isEmpty())
+	{
+		why = "the model has no triangles";
+		return false;
+	}
+	// The corners joined where they are within a ten thousandth of the
+	// model's size of each other.
+	AuPoint lo(tris.first().V0()), hi = lo;
+	for(const AuScTri& t : tris)
+		for(const AuPoint& p : { AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()) })
+		{
+			lo = lo.Min(p);
+			hi = hi.Max(p);
+		}
+	const double weld = qMax(1e-6, (hi - lo).Length() * 1e-4);
+	QHash<QString, int> ids;		// Not hashed by number: keys of three rounded coordinates.
+	auto id = [&](const AuPoint& p) {
+		const QString key = QString("%1 %2 %3").arg(qRound64(p.x / weld)).arg(qRound64(p.y / weld)).arg(qRound64(p.z / weld));
+		auto it = ids.constFind(key);
+		if(it != ids.constEnd())
+			return it.value();
+		const int n = mesh.v.size();
+		mesh.v << p;
+		ids.insert(key, n);
+		return n;
+	};
+	for(const AuScTri& t : tris)
+	{
+		const int a = id(AuPoint(t.V0())), b = id(AuPoint(t.V1())), c = id(AuPoint(t.V2()));
+		if(a == b || b == c || a == c)
+			continue;
+		mesh.f << a << b << c;
+	}
+	// Closed: every edge has exactly one face each way along it.
+	QHash<qint64, int> directed;
+	auto key = [&mesh](int a, int b) { return qint64(a) * mesh.v.size() + b; };
+	for(int fi = 0; fi < mesh.Faces(); ++fi)
+		for(int j = 0; j < 3; ++j)
+			directed[key(mesh.f[fi * 3 + j], mesh.f[fi * 3 + (j + 1) % 3])] += 1;
+	int open = 0;
+	for(auto it = directed.constBegin(); it != directed.constEnd(); ++it)
+	{
+		const int a = int(it.key() / mesh.v.size()), b = int(it.key() % mesh.v.size());
+		if(it.value() != 1 || directed.value(key(b, a)) != 1)
+			++open;
+	}
+	if(open > 0)
+	{
+		why = QString("the model is not one closed surface (%1 edges are open or shared by more than two faces)").arg(open);
+		mesh = IndexedMesh();
+		return false;
+	}
+	// Facing out: turned over when its volume comes out below nothing.
+	double volume = 0;
+	for(int fi = 0; fi < mesh.Faces(); ++fi)
+		volume += mesh.v[mesh.f[fi * 3]].Dot(mesh.v[mesh.f[fi * 3 + 1]].Cross(mesh.v[mesh.f[fi * 3 + 2]]));
+	if(volume < 0)
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			std::swap(mesh.f[fi * 3 + 1], mesh.f[fi * 3 + 2]);
+	// A hollow inside (a surface facing in) is filled, as the sealing does on
+	// the grid: its faces go. The pieces are found through shared corners.
+	{
+		QVector<int> parent(mesh.v.size());
+		for(int i = 0; i < parent.size(); ++i)
+			parent[i] = i;
+		auto root = [&parent](int i) {
+			while(parent[i] != i)
+				i = parent[i] = parent[parent[i]];
+			return i;
+		};
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			for(int j = 1; j < 3; ++j)
+				parent[root(mesh.f[fi * 3 + j])] = root(mesh.f[fi * 3]);
+		QHash<int, double> pieceVolume;
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			pieceVolume[root(mesh.f[fi * 3])] += mesh.v[mesh.f[fi * 3]].Dot(mesh.v[mesh.f[fi * 3 + 1]].Cross(mesh.v[mesh.f[fi * 3 + 2]]));
+		QVector<int> kept;
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			if(pieceVolume.value(root(mesh.f[fi * 3])) > 0)
+				kept << mesh.f[fi * 3] << mesh.f[fi * 3 + 1] << mesh.f[fi * 3 + 2];
+		mesh.f = kept;
+	}
+	// Every room inside (the skin round it is not added, as the grid route
+	// adds it: where the model's wall is thinner, the room is named); no
+	// hull drawn by hand outside (the grid route walls those in).
+	const double skin = qMax(0.0, plan.skinFeet);
+	QSet<int> thin;
+	// Rooms are tested on the model's faces themselves, at the points the
+	// build checks them at afterwards (RoomableTriangles); the sliced solid is
+	// a little off them.
+	const SolidMesh exact(ToTris(mesh));
+	for(int d = 0; d < plan.Decks(); ++d)
+	{
+		double z0, z1;
+		RoomHeights(plan, d, z0, z1);
+		for(int cy = 0; cy < plan.Depth(); ++cy)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+				for(int k = 0; k < 4; ++k)
+				{
+					const TriRef t(d, cx, cy, k);
+					if(!plan.Hull(t))
+						continue;
+					const QPointF centre = plan.TriCentre(t);
+					// The edge triangles of a plan made from the model stand a
+					// little out of it: only a triangle a cell or more from the
+					// model counts as drawn by hand.
+					bool nearModel = false;
+					const double r = plan.cellFeet;
+					for(int dz = -1; dz <= 1 && !nearModel; ++dz)
+						for(int dy = -1; dy <= 1 && !nearModel; ++dy)
+							for(int dx = -1; dx <= 1 && !nearModel; ++dx)
+								nearModel = solid.Inside(AuPoint(centre.x() + dx * r, centre.y() + dy * r,
+										(d + .5 + dz * .45) * plan.deckFeet));
+					if(!nearModel && standOut)
+					{
+						mark(t, 1);
+						continue;
+					}
+					if(!nearModel)
+					{
+						why = QString("hull is drawn outside the model (deck %1, cell %2,%3)").arg(d + 1).arg(cx).arg(cy);
+						mesh = IndexedMesh();
+						return false;
+					}
+					if(plan.Room(t) < 0)
+						continue;
+					QPointF corner[3];
+					plan.TriCorners(t, corner);
+					for(const QPointF& q : { corner[0], corner[1], corner[2], centre })
+					{
+						// A little in from the corners, which rooms share with the wall.
+						const QPointF p = q + (centre - q) * 0.02;
+						for(double z : { z0 + 0.05, (z0 + z1) / 2, z1 - 0.05 })
+						{
+							const AuPoint at(p.x(), p.y(), z);
+							static const AuPoint kOut[7] = { AuPoint(0, 0, 0), AuPoint(1, 0, 0), AuPoint(-1, 0, 0), AuPoint(0, 1, 0),
+															 AuPoint(0, -1, 0), AuPoint(0, 0, 1), AuPoint(0, 0, -1) };
+							const bool in = exact.IsValid() ? exact.Contains(at) : solid.Inside(at);
+							if(!in && standOut)
+							{
+								mark(t, 2);
+								continue;
+							}
+							if(!in)
+							{
+								why = QString("room %1 (deck %2) goes out of the model")
+										.arg(plan.rooms.value(plan.Room(t)).label).arg(d + 1);
+								mesh = IndexedMesh();
+								return false;
+							}
+							// Thinner than the skin (a ground floor on the model's
+							// base): kept, and said.
+							for(const AuPoint& o : kOut)
+								if(!solid.Inside(at + o * skin))
+								{
+									thin.insert(plan.Room(t));
+									break;
+								}
+						}
+					}
+				}
+	}
+	// A room poking out is walled in whole on that deck: its triangles beside
+	// the ones out are right at the model's surface, which simplifying may
+	// then cut across.
+	if(standOut)
+	{
+		QSet<qint64> out;		// (room, deck)
+		const int W = plan.Width(), D = plan.Depth();
+		for(int i = 0; i < standOut->size(); ++i)
+			if(standOut->at(i) == 2)
+			{
+				const TriRef t(i / (W * D * 4), (i / 4) % W, (i / (4 * W)) % D, i % 4);
+				out.insert(qint64(plan.Room(t)) * 1000 + t.deck);
+			}
+		for(int i = 0; i < standOut->size() && !out.isEmpty(); ++i)
+		{
+			const TriRef t(i / (W * D * 4), (i / 4) % W, (i / (4 * W)) % D, i % 4);
+			if(standOut->at(i) == 0 && plan.Room(t) >= 0 && out.contains(qint64(plan.Room(t)) * 1000 + t.deck))
+				(*standOut)[i] = 2;
+		}
+	}
+	mesh.paint.resize(mesh.Faces());
+	for(int fi = 0; fi < mesh.Faces(); ++fi)
+	{
+		const AuPoint mid = (mesh.v[mesh.f[fi * 3]] + mesh.v[mesh.f[fi * 3 + 1]] + mesh.v[mesh.f[fi * 3 + 2]]) / 3.0;
+		mesh.paint[fi] = HullPaintNear(plan, mid, skin + plan.cellFeet);
+	}
+	QStringList names;
+	for(int room : thin)
+		names << plan.rooms.value(room).label;
+	names.sort();
+	why = names.isEmpty() ? QString() : names.join(", ");
+	return true;
+}
+
+// only (when given, from DirectModelMesh): the model itself is left out, and
+// the grid holds only the plan triangles marked there (1: hull drawn by hand,
+// the deck's height; 2: a room's triangle, the room's height), grown by the
+// skin: the parts standing out of a model whose own faces are the hull.
 static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList* tris = 0,
-		const PlanProgress& progress = PlanProgress())
+		const PlanProgress& progress = PlanProgress(), const QVector<char>* only = 0)
 {
 	double h = plan.cellFeet / 4;
 	AuPoint lo, hi;
@@ -4417,6 +4655,25 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 	lo = AuPoint(qMin(lo.x, qMin(g0.x(), g1.x())), qMin(lo.y, qMin(g0.y(), g1.y())), qMin(lo.z, 0.0)) - AuPoint(skin, skin, skin);
 	hi = AuPoint(qMax(hi.x, qMax(g0.x(), g1.x())), qMax(hi.y, qMax(g0.y(), g1.y())),
 			qMax(hi.z, plan.Decks() * plan.deckFeet)) + AuPoint(skin, skin, skin);
+	if(only)
+	{
+		// Only round the marked triangles.
+		lo = AuPoint(1e30, 1e30, 1e30);
+		hi = AuPoint(-1e30, -1e30, -1e30);
+		const int W = plan.Width(), D = plan.Depth();
+		for(int i = 0; i < only->size(); ++i)
+			if(only->at(i))
+			{
+				const int d = i / (W * D * 4), cy = (i / (4 * W)) % D, cx = (i / 4) % W;
+				const QPointF a = plan.Corner(cx, cy), b = plan.Corner(cx + 1, cy + 1);
+				lo = lo.Min(AuPoint(qMin(a.x(), b.x()), qMin(a.y(), b.y()), d * plan.deckFeet));
+				hi = hi.Max(AuPoint(qMax(a.x(), b.x()), qMax(a.y(), b.y()), (d + 1) * plan.deckFeet));
+			}
+		if(lo.x > hi.x)
+			return IndexedMesh();
+		lo -= AuPoint(skin, skin, skin) + AuPoint(h, h, h);
+		hi += AuPoint(skin, skin, skin) + AuPoint(h, h, h);
+	}
 	// A very big model (a station over a thousand feet across) gets a
 	// coarser grid: the field and its blurred copy must stay within what a
 	// QVector can hold and what the machine can spare (120 million cubes).
@@ -4458,7 +4715,9 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 					if(!plan.Hull(t))
 						continue;
 					const QPointF c = plan.TriCentre(t);
-					if(!solid.Inside(AuPoint(c.x(), c.y(), (d + .5) * plan.deckFeet)))
+					if(only)
+						byHand[((d * D + cy) * W + cx) * 4 + k] = only->at(((d * D + cy) * W + cx) * 4 + k) == 1;
+					else if(!solid.Inside(AuPoint(c.x(), c.y(), (d + .5) * plan.deckFeet)))
 						byHand[((d * D + cy) * W + cx) * 4 + k] = 1;
 				}
 	// A room: the plan triangle's prism between its deck's floor and ceiling;
@@ -4469,7 +4728,7 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 			return false;
 		if(byHand[((t.deck * D + t.cy) * W + t.cx) * 4 + t.k])
 			return p.z >= t.deck * plan.deckFeet && p.z <= (t.deck + 1) * plan.deckFeet;
-		if(plan.Room(t) < 0)
+		if(plan.Room(t) < 0 || (only && only->at(((t.deck * D + t.cy) * W + t.cx) * 4 + t.k) != 2))
 			return false;
 		double z0, z1;
 		RoomHeights(plan, t.deck, z0, z1);
@@ -4509,7 +4768,7 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 			for(int i = 2; i < nx - 2; ++i)
 			{
 				const AuPoint p = centreOf(i, j, k);
-				if(solid.Inside(p) || drawnWithSkin(p))
+				if((!only && solid.Inside(p)) || drawnWithSkin(p))
 					field[index(i, j, k)] = 1.f;
 			}
 	}
@@ -4657,7 +4916,7 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 			return best < 1e8;
 		};
 		int fromModel = 0, fromGrid = 0;
-		auto inside = [&](const AuPoint& p) { return solid.Inside(p) || drawnWithSkin(p); };
+		auto inside = [&](const AuPoint& p) { return (!only && solid.Inside(p)) || drawnWithSkin(p); };
 		static const AuPoint kAxis[3] = { AuPoint(1, 0, 0), AuPoint(0, 1, 0), AuPoint(0, 0, 1) };
 		for(int vi = 0; vi < mesh.v.size(); ++vi)
 		{
@@ -4682,7 +4941,7 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 					AuPoint p, n;
 					// The model's own surface when the solid ends there; else the
 					// edge of the room's wall (along the grid), found by halving.
-					if(!(solid.Inside(pin) && !drawnWithSkin(pin) && hitModel(pin, pout, p, n)))
+					if(only || !(solid.Inside(pin) && !drawnWithSkin(pin) && hitModel(pin, pout, p, n)))
 					{
 						AuPoint a = pin, b = pout;
 						for(int it = 0; it < 10; ++it)
@@ -5686,13 +5945,52 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 					.arg(plan.model.file, error);
 	}
 	IndexedMesh mesh;
+	bool directModel = false;		// The model's own faces (DirectModelMesh), not a grid copy.
+	bool extraParts = false;		// And separate closed surfaces beside it (PlanHull::shell).
+	int modelFaces = 0;				// The model's own faces, when they are the hull.
 	tell(modelSolid ? "Shaping the hull from the model" : "Building the hull from the drawn triangles");
 	if(modelSolid)
 	{
 		// Sharp or smoothed, as the user chose (PlanModel::sharp).
 		const std::shared_ptr<AuScTriList> tris = plan.model.sharp
 				? ModelTrisFor(plan) : std::shared_ptr<AuScTriList>();
-		mesh = ModelHullMesh(plan, *modelSolid, tris.get(), progress);
+		// What it is built from (PlanModel::hullFrom): the model's own faces
+		// where they can be, with what stands out as parts of their own
+		// ("parts"), or the grid.
+		const QString from = plan.model.hullFrom;
+		const bool withParts = from == "parts";
+		QString why;
+		QVector<char> standOut;
+		if(tris && from != "grid" && DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0))
+		{
+			directModel = true;
+			modelFaces = mesh.Faces();
+			if(!why.isEmpty())
+				out.notes << QString("The model's wall is thinner than the skin (%1 ft) by these rooms: %2.")
+						.arg(plan.skinFeet, 0, 'f', 1).arg(why);
+			const int hand = standOut.count(1), rooms = standOut.count(2);
+			if(hand + rooms > 0)
+			{
+				tell("Building what stands out of the model");
+				IndexedMesh extra = ModelHullMesh(plan, *modelSolid, tris.get(), progress, &standOut);
+				const int base = mesh.v.size();
+				mesh.v << extra.v;
+				for(int i : extra.f)
+					mesh.f << base + i;
+				mesh.paint << extra.paint;
+				extraParts = true;
+				out.notes << QString("Standing out of the model, built as hull parts of their own: %1 hull triangle(s) drawn "
+									 "by hand and %2 room triangle(s) poking out (%3 faces before simplifying).")
+						.arg(hand).arg(rooms).arg(extra.Faces());
+			}
+		}
+		else
+		{
+			if(tris && from != "grid")
+				out.notes << QString("The model's own faces could not be the hull (%1), so it was rebuilt from a grid of "
+									 "small cubes, which rounds its edges a little.").arg(why);
+			mesh = ModelHullMesh(plan, *modelSolid, tris.get(), progress);
+		}
 	}
 	else
 	{
@@ -5713,7 +6011,11 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		out.notes << "There is no hull yet: draw some triangles first.";
 		return out;
 	}
-	if(modelSolid)
+	if(directModel)
+		out.notes << QString("The hull is the model %1, its own faces (%2)%3.")
+				.arg(QFileInfo(plan.model.file).fileName()).arg(modelFaces)
+				.arg(extraParts ? QString(", with what stands out of it beside it") : QString(": the rooms fit inside it"));
+	else if(modelSolid)
 		out.notes << QString("The hull is the model %1 (with a wall round the rooms): %2 faces before shaping.")
 				.arg(QFileInfo(plan.model.file).fileName()).arg(mesh.Faces());
 	else
@@ -5765,7 +6067,10 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		tell(QString("Taking the slivers out of %1 faces").arg(mesh.Faces()));
 		DecimateHull(mesh, 0, QVector<double>(mesh.v.size(), 1e9), QVector<double>() << plan.cellFeet / 80);
 		const int before = mesh.Faces();
-		const int cuts = CutLiveries(mesh, plan, qMax(0.0, plan.skinFeet) + plan.cellFeet);
+		// The model's own surface may lie further from the drawn triangles than
+		// the grid's (which follows them), and its faces are big: the cuts
+		// reach further on it, and every face is painted again after.
+		const int cuts = CutLiveries(mesh, plan, qMax(0.0, plan.skinFeet) + plan.cellFeet * (directModel ? 3 : 1), directModel);
 		DumpHull(mesh, "livery-cut");
 		if(cuts)
 		{
@@ -6001,6 +6306,34 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	DumpHull(mesh, "final");
 	out.tris = ToTris(mesh);
 	out.paint = mesh.paint;
+	if(extraParts)
+	{
+		// Each closed surface its own part: the pieces joined through corners.
+		QVector<int> parent(mesh.v.size());
+		for(int i = 0; i < parent.size(); ++i)
+			parent[i] = i;
+		auto root = [&parent](int i) {
+			while(parent[i] != i)
+				i = parent[i] = parent[parent[i]];
+			return i;
+		};
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			for(int j = 1; j < 3; ++j)
+				parent[root(mesh.f[fi * 3 + j])] = root(mesh.f[fi * 3]);
+		QHash<int, int> shellOf;
+		out.shell.resize(mesh.Faces());
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+		{
+			const int r = root(mesh.f[fi * 3]);
+			if(!shellOf.contains(r))
+				shellOf.insert(r, shellOf.size());
+			out.shell[fi] = shellOf.value(r);
+		}
+		if(shellOf.size() < 2)
+			out.shell.clear();
+		else
+			out.notes << QString("The hull is %1 parts: the model and what stands out of it.").arg(shellOf.size());
+	}
 	const MeshSolidity solidity = AuditSolidity(out.tris);
 	out.closed = solidity.Closed();
 	if(!out.closed)

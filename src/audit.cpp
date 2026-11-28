@@ -4,6 +4,8 @@
 
 #include "audit.h"
 
+#include <functional>
+
 #include <QHash>
 #include <QPair>
 #include <QSet>
@@ -284,6 +286,99 @@ SolidMesh::SolidMesh(const AuScTriList& triangles)
 	m_solidity = AuditSolidity(triangles);
 	if(!m_triangles.isEmpty())
 		BuildNode(0, m_triangles.size());
+	if(m_solidity.Closed())
+		FindShells();
+}
+
+void SolidMesh::FindShells()
+{
+	// The triangles joined through shared corners (the same place).
+	const int n = m_triangles.size();
+	QVector<int> parent(n);
+	for(int i = 0; i < n; ++i)
+		parent[i] = i;
+	std::function<int(int)> root = [&](int i) {
+		while(parent[i] != i)
+		{
+			parent[i] = parent[parent[i]];
+			i = parent[i];
+		}
+		return i;
+	};
+	QHash<QString, int> firstAt;
+	auto key = [](const AuPoint& p) {
+		return QString("%1 %2 %3").arg(qRound64(p.x * 1e5)).arg(qRound64(p.y * 1e5)).arg(qRound64(p.z * 1e5));
+	};
+	for(int i = 0; i < n; ++i)
+		for(const AuPoint* p : { &m_triangles[i].a, &m_triangles[i].b, &m_triangles[i].c })
+		{
+			const QString k = key(*p);
+			auto it = firstAt.constFind(k);
+			if(it == firstAt.constEnd())
+				firstAt.insert(k, i);
+			else
+				parent[root(i)] = root(it.value());
+		}
+	QHash<int, int> shellOf;
+	for(int i = 0; i < n; ++i)
+	{
+		const int r = root(i);
+		if(!shellOf.contains(r))
+			shellOf.insert(r, shellOf.size());
+		m_triangles[i].shell = shellOf.value(r);
+	}
+	if(shellOf.size() < 2)
+		return;			// One surface: counted as it always was.
+	// Which way each faces: out (its volume above nothing) or in (a hollow).
+	QVector<double> volume(shellOf.size(), 0.0);
+	for(const Triangle& t : m_triangles)
+		volume[t.shell] += t.a.Dot(t.b.Cross(t.c));
+	m_shellSign.resize(shellOf.size());
+	for(int s = 0; s < volume.size(); ++s)
+		m_shellSign[s] = volume[s] >= 0 ? 1 : -1;
+	// A triangle inside another surface is not on the outside of the whole:
+	// a room may reach through it (a part added round a room that pokes out
+	// of the model). Tested a little off it, on its outer side.
+	for(Triangle& t : m_triangles)
+	{
+		AuPoint normal = (t.b - t.a).Cross(t.c - t.a);
+		const double len = normal.Length();
+		if(len <= 0)
+			continue;
+		normal /= len;
+		bool surface = false;
+		t.buried = ShellsContain(t.centroid + normal * (1e-3 * m_shellSign[t.shell]), t.shell, surface) && !surface;
+	}
+}
+
+bool SolidMesh::ShellsContain(const AuPoint& point, int except, bool& surface) const
+{
+	surface = false;
+	int insideVotes = 0, outsideVotes = 0;
+	QVector<int> perShell(m_shellSign.size());
+	for(int d = 0; d < 7; ++d)
+	{
+		AuPoint direction(kDirections[d][0], kDirections[d][1], kDirections[d][2]);
+		const double length = direction.Length();
+		if(length <= 0)
+			continue;
+		direction /= length;
+		perShell.fill(0);
+		bool touched = false;
+		CountCrossings(point, direction, touched, perShell.data());
+		surface = surface || touched;
+		int winding = 0;
+		for(int s = 0; s < perShell.size(); ++s)
+			if(s != except && perShell[s] % 2)
+				winding += m_shellSign[s];
+		if(winding > 0)
+			++insideVotes;
+		else
+			++outsideVotes;
+		if(d >= 2 && (insideVotes == 3 || outsideVotes == 3))
+			break;
+	}
+	return insideVotes > outsideVotes;
 }
 
 int SolidMesh::BuildNode(int start, int count)
@@ -337,7 +432,7 @@ int SolidMesh::BuildNode(int start, int count)
 	return index;
 }
 
-int SolidMesh::CountCrossings(const AuPoint& origin, const AuPoint& direction, bool& surface) const
+int SolidMesh::CountCrossings(const AuPoint& origin, const AuPoint& direction, bool& surface, int* perShell) const
 {
 	if(m_nodes.isEmpty())
 		return 0;
@@ -361,7 +456,11 @@ int SolidMesh::CountCrossings(const AuPoint& origin, const AuPoint& direction, b
 			{
 				const Triangle& t = m_triangles.at(i);
 				if(RayHitsTriangle(origin, direction, t.a, t.b, t.c, surface))
+				{
 					++crossings;
+					if(perShell)
+						++perShell[t.shell];
+				}
 			}
 			continue;
 		}
@@ -380,6 +479,16 @@ bool SolidMesh::Contains(const AuPoint& point, bool* onSurface) const
 	if(!HasInside())
 		return false;
 	const bool closed = IsClosed();
+	if(!m_shellSign.isEmpty())
+	{
+		// Several surfaces (overlapping parts): inside any of them, and not in
+		// a hollow.
+		bool surface = false;
+		const bool inside = ShellsContain(point, -1, surface);
+		if(surface && onSurface)
+			*onSurface = true;
+		return inside && !surface;
+	}
 
 	int insideVotes = 0;
 	int outsideVotes = 0;
@@ -445,7 +554,7 @@ bool SolidMesh::BoxHitsSurface(const AuPoint& mn, const AuPoint& mx) const
 	for(int index : candidates)
 	{
 		const Triangle& t = m_triangles.at(index);
-		if(TriangleHitsBox(t.a, t.b, t.c, mn, mx))
+		if(!t.buried && TriangleHitsBox(t.a, t.b, t.c, mn, mx))
 			return true;
 	}
 	return false;

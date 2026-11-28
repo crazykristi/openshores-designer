@@ -187,6 +187,11 @@ QJsonArray PlanToolDefinitions()
 		p["cellFeet"] = Prop("number", "Feet per cell side.");
 		p["deckFeet"] = Prop("number", "Feet from one deck floor to the next.");
 		p["hullStyle"] = Choice({ "smooth", "angular", "classic" }, "How the hull is shaped round the drawn cells.");
+		p["modelHullFrom"] = Choice({ "fit", "parts", "grid" }, "For a plan whose sharp 3D model is the hull: fit "
+									"(the default) uses the model's own faces when it is closed and nothing drawn stands "
+									"out of it, else a grid of cubes; parts adds what stands out (hand-drawn hull, rooms "
+									"poking out) as hull parts of their own; grid always rebuilds the model from cubes "
+									"(rounds edges a little, works for open models).");
 		p["smoothing"] = Prop("integer", "How much the hull edges are rounded, 0 to 10.");
 		p["slopedDecks"] = Prop("boolean", "The hull slopes between decks of different sizes instead of stepping.");
 		p["autoStations"] = Prop("boolean", "The build puts in the template's stations that are not placed by hand.");
@@ -2650,6 +2655,14 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 		else if(key == "deckFeet")
 		{
 			plan.deckFeet = qBound(3.0, NumArg(args, "deckFeet", plan.deckFeet), 100.0);
+			hull = true;
+		}
+		else if(key == "modelHullFrom")
+		{
+			const QString s = StrArg(args, "modelHullFrom");
+			if(s != "fit" && s != "parts" && s != "grid")
+				throw Fail{ "modelHullFrom is fit, parts or grid." };
+			plan.model.hullFrom = s;
 			hull = true;
 		}
 		else if(key == "hullStyle")

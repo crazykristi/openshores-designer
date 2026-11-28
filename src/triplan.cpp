@@ -2028,6 +2028,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		m["asHull"] = model.asHull;
 		if(model.sharp)
 			m["sharp"] = true;
+		if(model.hullFrom != "fit")
+			m["hullFrom"] = model.hullFrom;
 		if(model.quarterTurns)
 			m["quarterTurns"] = model.quarterTurns;
 		if(model.mirrorX || model.mirrorY || model.mirrorZ)
@@ -2544,6 +2546,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.model.sealFeet = m["seal"].toDouble(1);
 		plan.model.asHull = m["asHull"].toBool();
 		plan.model.sharp = m["sharp"].toBool();
+		plan.model.hullFrom = m["hullFrom"].toString("fit");
+		if(plan.model.hullFrom != "grid" && plan.model.hullFrom != "parts")
+			plan.model.hullFrom = "fit";
 		const QJsonArray mirror = m["mirror"].toArray();
 		plan.model.mirrorX = mirror.size() > 0 && mirror.at(0).toBool();
 		plan.model.mirrorY = mirror.size() > 1 && mirror.at(1).toBool();

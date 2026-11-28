@@ -5625,6 +5625,35 @@ static AuScPart::PART_TYPE ParkingPartType(const PlanParking& spot)
 			: spot.space ? AuScPart::Part_SpaceVehicleParkingSpot : AuScPart::Part_GroundVehicleParkingSpot;
 }
 
+// Puts a parking spot's icon at 'loc', turned by 'rot' on 'plane'. A generic
+// vehicle spot stands in a ground parking spot until it is saved, but is
+// made as the game's own Vehicle Spot tool makes one: 0.82 m to each side of
+// the spot (AuScVehicleSpot::IconLeft and the rest), not the ground spot's
+// 6 by 12 m. Returns the turn the game stores with the spot
+// (VehicleSpotSave::rotation): the same 'rot', as the game's tool does.
+static double MakeParkingIcon(AuScIcon& icon, const PlanParking& spot, const AuPoint& loc, float rot, const AuMatrix4x4& plane)
+{
+	if(spot.vehicle.isEmpty())
+	{
+		icon.MakeIcon(loc, rot, plane);
+		return 0;
+	}
+	double r = rot;
+	while(r < -PI)
+		r += PI * 2;
+	while(r > PI)
+		r -= PI * 2;
+	AuMatrix4x4 at;
+	at.Translate(loc);
+	at.RotateZ(r);
+	at.Rotate(plane.GetRotation());
+	const double half = FeetPerMeter() * 0.82;
+	icon.MakeScreen(AuPoint(-half, -half), AuPoint(half, half), AuMatrix4x4());
+	icon.Transform(at);
+	icon.SetFaceOpacity(.95f);
+	return r;
+}
+
 // Whether a generic vehicle spot's vehicle is one the game takes; warns if not.
 static bool VehicleKnown(const PlanParking& spot, PlanBuildReport& report)
 {
@@ -5712,8 +5741,8 @@ static void AddPlanGround(AuBdDesign& design, const TriPlan& plan, const Buildin
 		AuScPart* part = AuScPart::Create(ParkingPartType(spot));
 		if(AuScIcon* icon = dynamic_cast<AuScIcon*>(part))
 		{
-			icon->MakeIcon(AuPoint(x, y, z), spot.across || spot.spacecraft || (spot.rocket && spot.vehicle.isEmpty())
-					? 0.f : float(PI / 2), plane);
+			const double turn = MakeParkingIcon(*icon, spot, AuPoint(x, y, z), spot.across || spot.spacecraft
+					|| (spot.rocket && spot.vehicle.isEmpty()) ? 0.f : float(PI / 2), plane);
 			const quint16 id = icon->IsValid() ? design.Parts().AddPart(*icon) : 0;
 			if(id)
 			{
@@ -5723,6 +5752,7 @@ static void AddPlanGround(AuBdDesign& design, const TriPlan& plan, const Buildin
 					VehicleSpotSave v;
 					v.id = id;
 					v.commodity = VehicleCommodity(spot.vehicle);
+					v.rotation = turn;
 					report.vehicleSpots << v;
 				}
 				const QPointF half = plan.ParkingSize(spot) / 2.0;
@@ -9022,7 +9052,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		if(icon)
 		{
 			// The icon's long side is its own y; along the plan's x unless across.
-			icon->MakeIcon(AuPoint(c.x(), c.y(), z0 + .3), spot.across ? 0.f : float(PI / 2), AuMatrix4x4());
+			const double turn = MakeParkingIcon(*icon, spot, AuPoint(c.x(), c.y(), z0 + .3), spot.across ? 0.f : float(PI / 2),
+					AuMatrix4x4());
 			const DeckRoom* room = deckRoomOf(TriRef(spot.deck, qMin(spot.cx, plan.Width() - 1), qMin(spot.cy, plan.Depth() - 1), 0));
 			if(room && !spot.spacecraft)
 				icon->SetGroupName(room->group);
@@ -9035,6 +9066,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					VehicleSpotSave v;
 					v.id = id;
 					v.commodity = VehicleCommodity(spot.vehicle);
+					v.rotation = turn;
 					report.vehicleSpots << v;
 				}
 			}

@@ -980,6 +980,61 @@ quint16 HullPartAt(const AuDesign& design, const AuPoint& p)
 	return best;
 }
 
+bool AddHullHatch(AuDesign& design, const AuPoint& mn, const AuPoint& mx, double roomZ, double surfaceZ, double floorZ,
+		bool up, const QString& groupName, quint16& doorId, quint16 roomMeshId)
+{
+	doorId = 0;
+	const double sgn = up ? 1.0 : -1.0;
+	auto span = [&](double from, double to, AuPoint& a, AuPoint& b) {
+		a = AuPoint(mn.x, mn.y, qMin(from, to));
+		b = AuPoint(mx.x, mx.y, qMax(from, to));
+	};
+	// The cut: from a little inside the room, through the ceiling or floor
+	// and the hull, to well beyond the surface.
+	if(roomMeshId)
+	{
+		AuPoint a, b;
+		span(roomZ - sgn * .4, surfaceZ + sgn * 3.0, a, b);
+		const quint16 hullId = HullPartAt(design, AuPoint((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, surfaceZ));
+		AuScFaceList jig = BoxFaces(a, b);
+		OrientAsHull(jig);
+		QList<quint16> added;
+		if(hullId && JigCut(design, AuScPart::Part_DoorJig, jig, hullId, roomMeshId, &added))
+			for(quint16 id : added)
+				if(AuScDoor* door = dynamic_cast<AuScDoor*>(design.Parts().value(id)))
+				{
+					door->SetHullDoor(true);
+					door->SetGroupName("Hull Door");
+					doorId = id;
+				}
+	}
+	if(!doorId)
+	{
+		// No cut: a plate in the hull's surface.
+		const double z = surfaceZ - sgn * .3;
+		if(!AddDoorPart(design, AuPoint(mn.x, mn.y, z - .2), AuPoint(mx.x, mx.y, z + .2), true, doorId))
+			return false;
+	}
+	if(AuScDoor* door = dynamic_cast<AuScDoor*>(design.Parts().value(doorId)))
+	{
+		const AuPoint middle((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, 0);
+		door->SetDoorOpLocs(AuPoint(middle.x, middle.y, floorZ + 4.0), AuPoint(middle.x, middle.y, surfaceZ + sgn * (up ? 4.0 : 1.0)));
+	}
+	StyleDoor(design.Parts().value(doorId), true);
+	// The doorway, from inside the room to just outside the hull, and the
+	// opening through the hull, a margin bigger across.
+	AuPoint a, b;
+	span(roomZ - sgn * SHIPGEN_DOORWAY_REACH, surfaceZ + sgn * SHIPGEN_DOORWAY_OUTSIDE, a, b);
+	if(!AddDoorVoid<AuScRoomVoid>(design, a, b, groupName, doorId))
+		return false;
+	// Out of a ceiling someone climbs out head first, so the hull's margin is
+	// taken away a person's height over the surface as well.
+	span(roomZ - sgn * .5, surfaceZ + sgn * (SHIPGEN_DOORWAY_OUTSIDE + (up ? 6.5 : 0.0)), a, b);
+	a -= AuPoint(SHIPGEN_HULL_VOID_MARGIN, SHIPGEN_HULL_VOID_MARGIN, 0);
+	b += AuPoint(SHIPGEN_HULL_VOID_MARGIN, SHIPGEN_HULL_VOID_MARGIN, 0);
+	return AddDoorVoid<AuScHullVoid>(design, a, b, "Hull Door", doorId);
+}
+
 bool AddHullDoor(AuDesign& design, const AuPoint& slabMin, const AuPoint& slabMax, const AuPoint& outward,
 		double roomWall, double surface, const QString& groupName, quint16& doorId,
 		quint16 roomMeshId, double clearBelowZ)

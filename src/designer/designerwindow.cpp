@@ -302,8 +302,18 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 	{
 		for(PlanHatch& h : plan.hatches)
 			if(n++ == index)
-				return found(h.skip, h.deck, cell(h.deck, h.cx, h.cy) + QString(" to deck %1").arg(h.deck + 2)
-						+ (h.row ? QString(", door %1").arg(h.row) : QString()) + (h.open ? ", starts open" : ""));
+			{
+				// Out through the hull: named from the room's deck (#22, #23).
+				bool out = false;
+				plan.HatchFits(h.deck, h.cx, h.cy, &out);
+				const bool roomBelow = h.deck >= 0 && plan.CellRoom(h.deck, h.cx, h.cy) >= 0;
+				const QString what = !out ? cell(h.deck, h.cx, h.cy) + QString(" to deck %1").arg(h.deck + 2)
+						: roomBelow ? cell(h.deck, h.cx, h.cy) + ", out through the ceiling"
+						: cell(h.deck + 1, h.cx, h.cy) + ", out through the floor";
+				return found(h.skip, qMax(0, roomBelow || !out ? h.deck : h.deck + 1), what
+						+ (h.row ? QString(", door %1").arg(h.row) : QString()) + (h.open ? ", starts open" : "")
+						+ (h.way.isEmpty() ? QString() : ", " + h.way));
+			}
 		return 0;
 	}
 	if(key == "stairs")
@@ -1502,6 +1512,54 @@ QWidget* DesignerWindow::MakeRoomPage()
 	connect(m_doorOpen, QOverload<int>::of(&QComboBox::activated), this, [this]() {
 		m_view->SetDoorOpen(m_doorOpen->currentData().toBool());
 	});
+	{
+		// Doors in floors and ceilings (#22, #23): how they are climbed.
+		const QString tip = "For the floor and ceiling door tools: how the doors placed from now on are climbed; a "
+				"right click on one gives it and the rest of its row this. A ladder or ramp goes where the drop is: "
+				"between two rooms from the lower floor up; through a ceiling out of the hull, from the room's floor "
+				"up onto the roof; through a floor out of the hull, from the ground up into the room. A ramp is only "
+				"for doors out through the hull (between rooms, use the Stairs tool).";
+		QWidget* row = new QWidget;
+		QHBoxLayout* h = new QHBoxLayout(row);
+		h->setContentsMargins(0, 0, 0, 0);
+		QComboBox* way = new QComboBox;
+		way->addItem("Nothing", QString());
+		way->addItem("Ladder", QString("ladder"));
+		way->addItem("Ramp", QString("ramp"));
+		way->setToolTip(tip);
+		QComboBox* at = new QComboBox;
+		at->addItem("Ladder: where there is floor", -1);
+		const char* spots[8] = { "starboard (S)", "starboard-fore (SE)", "fore (E)", "port-fore (NE)", "port (N)",
+				"port-aft (NW)", "aft (W)", "starboard-aft (SW)" };
+		for(int i = 0; i < 8; ++i)
+			at->addItem(QString("Ladder at the %1").arg(spots[i]), i);
+		at->setToolTip(tip + "\n\nWhere in the opening the ladder stands: the middle of an edge, or a corner (against "
+				"the port or starboard edge there). The climber faces out over that edge and steps off onto what is "
+				"beyond it at the top.");
+		QComboBox* side = new QComboBox;
+		side->addItem("Ramp: where there is floor", -1);
+		side->addItem("Ramp meets the deck fore", int(TRI_E));
+		side->addItem("Ramp meets the deck aft", int(TRI_W));
+		side->addItem("Ramp meets the deck port", int(TRI_N));
+		side->addItem("Ramp meets the deck starboard", int(TRI_S));
+		side->setToolTip(tip + "\n\nThe edge of the opening where the ramp meets the deck (the roof, or the room's "
+				"floor); it runs away from there across the opening and on, down into the room or to the ground. "
+				"Someone on it needs headroom, so the opening has to be long enough that way (the build says how long).");
+		h->addWidget(way);
+		h->addWidget(at);
+		h->addWidget(side);
+		form->addRow("Floor/ceiling doors", row);
+		auto changed = [this, way, at, side]() {
+			at->setEnabled(way->currentData().toString() == "ladder");
+			side->setEnabled(way->currentData().toString() == "ramp");
+			m_view->SetHatchWay(way->currentData().toString(), at->currentData().toInt(), side->currentData().toInt());
+		};
+		connect(way, QOverload<int>::of(&QComboBox::activated), this, changed);
+		connect(at, QOverload<int>::of(&QComboBox::activated), this, changed);
+		connect(side, QOverload<int>::of(&QComboBox::activated), this, changed);
+		at->setEnabled(false);
+		side->setEnabled(false);
+	}
 	{
 		const QString tip = "For the Stairs tool: what the stairs placed from now on are like. A right click on stairs "
 				"or a ramp gives it this, where it still fits. A flight climbs from the cell clicked towards the "

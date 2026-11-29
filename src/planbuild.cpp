@@ -6781,6 +6781,17 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 							walk[d][index(cx, cy, k)] = 1;
 							++roofs;
 						}
+	// Not over a door out through a ceiling (#22): the engine minds barriers
+	// before voids, so the walkway would close it.
+	for(const PlanHatch& h : plan.hatches)
+	{
+		bool out = false;
+		if(h.skip || h.deck < 0 || h.deck + 1 >= levels || !plan.HatchFits(h.deck, h.cx, h.cy, &out) || !out
+				|| plan.CellRoom(h.deck, h.cx, h.cy) < 0)
+			continue;
+		for(int k = 0; k < 4; ++k)
+			walk[h.deck + 1][index(h.cx, h.cy, k)] = 0;
+	}
 	if(inHull)
 		report.warnings << QString("%1 triangle(s) of walkway areas are inside the hull of their deck and were left out: "
 								   "a walkway is outdoors (on a roof, the ground or a balcony).").arg(inHull);
@@ -9849,7 +9860,11 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 
 	// The doors in floors and ceilings (hatches): the cells of one row, between
-	// the same two rooms, in as few rectangles as they make, each one door.
+	// the same two rooms, in as few rectangles as they make, each one door. A
+	// row with a room on one side only is a door out through the hull (#22,
+	// #23), up onto the roof or down to the ground. Each may have a way up or
+	// down it (PlanHatch::way): a ladder at one of eight spots in the opening,
+	// or (to the outside) a ramp.
 	QHash<QString, quint16> hatchDoorAt;		// "deck,cx,cy" (the lower deck) -> its door.
 	auto hatchKey = [](int deck, int cx, int cy) { return QString("%1,%2,%3").arg(deck).arg(cx).arg(cy); };
 	{
@@ -9860,30 +9875,46 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			const DeckRoom* upper = 0;
 			bool open = false;
 			int tex = -1;
+			QString way;
+			int ladderAt = -1, rampSide = -1;
 			QSet<QPair<int, int> > cells;
 		};
 		QMap<QString, HatchGroup> groups;
 		for(const PlanHatch& h : plan.hatches)
 		{
-			const DeckRoom* lower = deckRoomOf(TriRef(h.deck, h.cx, h.cy, 0));
-			const DeckRoom* upper = deckRoomOf(TriRef(h.deck + 1, h.cx, h.cy, 0));
-			if(!lower || !upper)
+			const DeckRoom* lower = h.deck >= 0 ? deckRoomOf(TriRef(h.deck, h.cx, h.cy, 0)) : 0;
+			const DeckRoom* upper = h.deck + 1 < plan.Decks() ? deckRoomOf(TriRef(h.deck + 1, h.cx, h.cy, 0)) : 0;
+			if(!lower && !upper)
 				continue;
-			if(lower->meshId == upper->meshId || lower->lift || upper->lift)
+			if(lower && upper)
 			{
-				report.warnings << QString("A door in the floor on deck %1 is inside '%2', which goes through both decks; "
-						"it was left out.").arg(h.deck + 2).arg(upper->group);
-				continue;
+				if(lower->meshId == upper->meshId || lower->lift || upper->lift)
+				{
+					report.warnings << QString("A door in the floor on deck %1 is inside '%2', which goes through both decks; "
+							"it was left out.").arg(h.deck + 2).arg(upper->group);
+					continue;
+				}
+				if(IsOpenToDeckBelowType(upper->type) || (IsZeroGRoomType(lower->type) && IsZeroGRoomType(upper->type)))
+				{
+					report.warnings << QString("A door in the floor between '%1' and '%2' was left out: the floor there is "
+							"open already.").arg(lower->group, upper->group);
+					continue;
+				}
 			}
-			if(IsOpenToDeckBelowType(upper->type) || (IsZeroGRoomType(lower->type) && IsZeroGRoomType(upper->type)))
+			else
 			{
-				report.warnings << QString("A door in the floor between '%1' and '%2' was left out: the floor there is "
-						"open already.").arg(lower->group, upper->group);
-				continue;
+				const DeckRoom* room = lower ? lower : upper;
+				if(room->lift || (upper && IsOpenToDeckBelowType(upper->type)))
+				{
+					report.warnings << QString("A door out through the %1 of '%2' was left out: %3.")
+							.arg(lower ? "ceiling" : "floor").arg(room->group)
+							.arg(room->lift ? "it is a lift" : "the room has no floor");
+					continue;
+				}
 			}
 			const QString key = QString("%1/%2/%3/%4").arg(h.deck)
 					.arg(h.row ? QString::number(h.row) : QString("c%1_%2").arg(h.cx).arg(h.cy))
-					.arg(lower->meshId).arg(upper->meshId);
+					.arg(lower ? lower->meshId : 0).arg(upper ? upper->meshId : 0);
 			HatchGroup& g = groups[key];
 			if(g.cells.isEmpty())
 			{
@@ -9892,9 +9923,26 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				g.upper = upper;
 				g.open = h.open;
 				g.tex = h.tex;
+				g.way = h.way;
+				g.ladderAt = h.ladderAt;
+				g.rampSide = h.rampSide;
 			}
 			g.cells.insert(qMakePair(h.cx, h.cy));
 		}
+		// The hull's own faces, to find its surface over or under a door to
+		// the outside.
+		AuScFaceList hullFaces;
+		for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
+			if(it.value() && it.value()->IsHullMesh() && it.value()->GroupName() != "Frame")
+			{
+				AuScFaceList partFaces;
+				it.value()->Faces(partFaces);
+				hullFaces.AddFaces(partFaces);
+			}
+		static const int spotDx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, spotDy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+		auto sideName = [](int k) { return k == TRI_E ? "fore" : k == TRI_W ? "aft" : k == TRI_N ? "port" : "starboard"; };
+		static const char* spotName[8] = { "starboard", "starboard-fore", "fore", "port-fore", "port", "port-aft", "aft",
+				"starboard-aft" };
 		for(HatchGroup& g : groups)
 		{
 			while(!g.cells.isEmpty())
@@ -9920,19 +9968,66 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					for(int x = x0; x <= x1; ++x)
 						g.cells.remove(qMakePair(x, y));
 
-				double lz0, lz1, uz0, uz1;
-				RoomHeights(plan, g.deck, lz0, lz1);
-				RoomHeights(plan, g.deck + 1, uz0, uz1);
+				const bool outside = !g.lower || !g.upper;
+				const bool up = outside && g.lower;			// Out through a ceiling, onto the roof.
+				const DeckRoom* room = g.lower ? g.lower : g.upper;		// The room (the lower one between two).
 				const QPointF a = plan.Corner(x0, y0), b = plan.Corner(x1 + 1, y1 + 1);
 				const double inset = qMin(0.5, s / 4);
-				const AuPoint mn(qMin(a.x(), b.x()) + inset, qMin(a.y(), b.y()) + inset, lz1 - 0.4);
-				const AuPoint mx(qMax(a.x(), b.x()) - inset, qMax(a.y(), b.y()) - inset, uz0 + 0.4);
+				const double ox0 = qMin(a.x(), b.x()) + inset, oy0 = qMin(a.y(), b.y()) + inset;
+				const double ox1 = qMax(a.x(), b.x()) - inset, oy1 = qMax(a.y(), b.y()) - inset;
+				// The floor at the bottom of the way and at its top.
+				double lz0 = 0, lz1 = 0, uz0 = 0, uz1 = 0;
+				if(g.lower)
+					RoomHeights(plan, g.deck, lz0, lz1);
+				if(g.upper)
+					RoomHeights(plan, g.deck + 1, uz0, uz1);
+				double surface = 0;
 				quint16 doorId = 0;
-				if(!AddHatch(*design, mn, mx, 1.0, g.lower->group, doorId, g.lower->meshId, g.upper->meshId))
+				const QString where = outside ? QString("the door out through the %1 of '%2'").arg(up ? "ceiling" : "floor").arg(room->group)
+						: QString("the door in the floor between '%1' and '%2'").arg(g.lower->group, g.upper->group);
+				if(!outside)
 				{
-					report.warnings << QString("The engine did not accept the door in the floor between '%1' and '%2'.")
-							.arg(g.lower->group, g.upper->group);
-					continue;
+					const AuPoint mn(ox0, oy0, lz1 - 0.4), mx(ox1, oy1, uz0 + 0.4);
+					if(!AddHatch(*design, mn, mx, 1.0, g.lower->group, doorId, g.lower->meshId, g.upper->meshId))
+					{
+						report.warnings << QString("The engine did not accept %1.").arg(where);
+						continue;
+					}
+				}
+				else
+				{
+					// Where the hull's outer surface is, straight up (or down)
+					// from the room at the opening's middle; at its corners,
+					// where that is further but within a cell of it (a rounded
+					// edge; further than that, the ray has missed this roof and
+					// met another deck's hull).
+					const double roomZ = up ? lz1 : uz0, sgn = up ? 1.0 : -1.0;
+					auto reach = [&](const QPointF& p) {
+						const AuPoint eye(p.x(), p.y(), roomZ - sgn * .3);
+						AuPoint hit = eye + AuPoint(0, 0, sgn * 200.0);
+						return hullFaces.Sight(eye, hit) ? fabs(hit.z - roomZ) : -1.0;
+					};
+					double middle = reach(QPointF((ox0 + ox1) / 2, (oy0 + oy1) / 2));
+					if(middle < 0)
+						middle = plan.skinFeet;
+					double furthest = middle;
+					for(const QPointF& p : { QPointF(ox0 + .2, oy0 + .2), QPointF(ox1 - .2, oy0 + .2), QPointF(ox0 + .2, oy1 - .2),
+							QPointF(ox1 - .2, oy1 - .2) })
+					{
+						const double r = reach(p);
+						if(r > furthest && r < middle + s)
+							furthest = r;
+					}
+					surface = roomZ + sgn * furthest;
+					if(!AddHullHatch(*design, AuPoint(ox0, oy0, 0), AuPoint(ox1, oy1, 0), roomZ, surface, up ? lz0 : uz0, up,
+							room->group, doorId, room->meshId))
+					{
+						report.warnings << QString("The engine did not accept %1.").arg(where);
+						continue;
+					}
+					if(fabs(surface - roomZ) - plan.skinFeet > s * 1.5)
+						report.warnings << QString("%1 is %2 ft from the hull surface; the way out is a long tunnel.")
+								.arg(where.left(1).toUpper() + where.mid(1)).arg(qRound(fabs(surface - roomZ)));
 				}
 				++report.hatches;
 				for(int y = y0; y <= y1; ++y)
@@ -9942,6 +10037,207 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					texturedDoors << qMakePair(doorId, g.tex >= 0 ? g.tex : plan.doorTex);
 				if(g.open)
 					openDoors << doorId;
+				if(g.way.isEmpty())
+					continue;
+
+				// The way. Its bottom and top: the lower floor and the upper one
+				// between rooms; the room's floor and the roof (the hull's top)
+				// through a ceiling; the ground and the room's floor through a floor.
+				const double ground = hullBottom - SHIPGEN_LADDER_BELOW_HULL;
+				const double bottomZ = !outside ? lz0 : up ? lz0 : ground;
+				const double topZ = !outside ? uz0 : up ? surface : uz0;
+				// Whether a cell beyond the opening is somewhere to step off at
+				// the top: the upper room, or the roof.
+				auto floorBeyond = [&](int cx, int cy) {
+					if(cx < 0 || cy < 0 || cx >= plan.Width() || cy >= plan.Depth())
+						return false;
+					if(up)
+						return plan.WalkableAt(g.deck + 1, cx, cy);
+					return plan.CellRoom(g.deck + 1, cx, cy) == (g.upper ? g.upper->room : -2);
+				};
+				// The cell beyond the opening's edge in a direction, at the
+				// middle of that edge (at a corner, the corner's cell beyond).
+				auto cellBeyond = [&](int dx, int dy, int& cx, int& cy) {
+					cx = dx > 0 ? x1 + 1 : dx < 0 ? x0 - 1 : (x0 + x1) / 2;
+					cy = dy > 0 ? y1 + 1 : dy < 0 ? y0 - 1 : (y0 + y1) / 2;
+				};
+				const double ocx = (ox0 + ox1) / 2, ocy = (oy0 + oy1) / 2;
+				if(g.way == "ladder")
+				{
+					int at = g.ladderAt;
+					if(at < 0)
+						for(int c : { 4, 2, 0, 6, 3, 5, 1, 7 })
+						{
+							int cx, cy;
+							cellBeyond(spotDy[c] ? 0 : spotDx[c], spotDy[c], cx, cy);
+							if(spotDx[c] && spotDy[c])
+								cx = spotDx[c] > 0 ? x1 : x0;
+							if(floorBeyond(cx, cy))
+							{
+								at = c;
+								break;
+							}
+						}
+					if(at < 0)
+						at = 4;
+					// At an edge the climber faces out over it; at a corner, out
+					// over the port or starboard edge, near that corner.
+					const int dx = spotDx[at], dy = spotDy[at];
+					const AuPoint facing = dy ? AuPoint(0, dy, 0) : AuPoint(dx, 0, 0);
+					int bx, by;
+					cellBeyond(dy ? 0 : dx, dy, bx, by);
+					if(dx && dy)
+						bx = dx > 0 ? x1 : x0;
+					if(!floorBeyond(bx, by))
+						report.warnings << QString("The ladder at the %1 of %2 has no %3 beyond it to step off onto.")
+								.arg(spotName[at]).arg(where).arg(up ? "roof to walk on" : "floor");
+					const double toEdge = SHIPGEN_LADDER_TO_EDGE;
+					const double px = dx ? (dx > 0 ? ox1 - (dy ? 1.2 : toEdge) : ox0 + (dy ? 1.2 : toEdge)) : ocx;
+					const double py = dy ? (dy > 0 ? oy1 - toEdge : oy0 + toEdge) : ocy;
+					const AuPoint bottom(px, py, bottomZ), top(px, py, topZ);
+					AddLadderPath(*design, bottom, top, facing, doorId);
+					if(!outside)
+						AddLadderMesh(*design, bottom, top, facing, QString("%1 %2 to %3").arg(LadderGroupPrefix(), g.lower->group,
+								g.upper->group), SHIPGEN_LADDER_TO_EDGE - .15);
+					else if(up)
+						// Up through the hull to its top; no handhold above it,
+						// which would stand out of the hull.
+						AddLadderMesh(*design, bottom, AuPoint(px, py, surface - .1), facing, "Frame",
+								SHIPGEN_LADDER_TO_EDGE - .15, 0.0, true);
+					else
+					{
+						// Down outside: a hull part (the game takes no mesh outside
+						// the hull) stopping at the bottom of the hull, so the ship
+						// is not set down on it; and the hull's margin taken away
+						// round it, from the ground to the hull.
+						if(topZ - .2 - hullBottom > 1.0)
+							AddLadderMesh(*design, AuPoint(px, py, hullBottom), AuPoint(px, py, topZ - .2), facing, "Frame",
+									SHIPGEN_LADDER_TO_EDGE - .15, 0.0, true);
+						AuScHullVoid clear;
+						clear.AddFaces(BoxFaces(AuPoint(px - 2.5, py - 2.5, ground - 1.0), AuPoint(px + 2.5, py + 2.5, surface + .3)));
+						clear.SetGroupName("Hull Door");
+						if(clear.IsValid())
+							design->Parts().AddPart(clear);
+						onTheGround << bottom;
+					}
+					if(options.walkPaths)
+					{
+						// Off at the top onto the floor beyond (not onto a roof:
+						// nobody walks there by path), and on at the bottom from
+						// the room under a ceiling door or between rooms.
+						const QPointF beside = plan.CellCentre(bx, by);
+						if(!up && g.upper && floorBeyond(bx, by))
+						{
+							const TriRef t(g.deck + 1, bx, by, 0);
+							AddWalk(*design, WalkPoints(plan, RoomWalk(plan, g.upper->room, g.upper->anchor, t), uz0), paths);
+							AddWalkOnce(*design, top, AuPoint(beside.x(), beside.y(), uz0), 0, paths);
+						}
+						if(g.lower)
+						{
+							const TriRef t(g.deck, (x0 + x1) / 2, (y0 + y1) / 2, 0);
+							const QPointF in = plan.TriCentre(t);
+							AddWalk(*design, WalkPoints(plan, RoomWalk(plan, g.lower->room, g.lower->anchor, t), lz0), paths);
+							AddWalkOnce(*design, AuPoint(in.x(), in.y(), lz0), bottom, 0, paths);
+						}
+					}
+					++report.ladders;
+				}
+				else if(g.way == "ramp" && !outside)
+					report.warnings << QString("A ramp through %1 was left out: between two rooms the Stairs tool makes "
+							"ramps.").arg(where);
+				else if(g.way == "ramp")
+				{
+					// It meets the deck (the roof above, the room's floor below)
+					// at one edge of the opening and runs away from it, across
+					// the opening and on: down into the room under a ceiling,
+					// down to the ground under a floor.
+					int side = g.rampSide;
+					if(side < 0)
+						for(int k : { int(TRI_E), int(TRI_W), int(TRI_N), int(TRI_S) })
+						{
+							int cx, cy;
+							cellBeyond(k == TRI_E ? 1 : k == TRI_W ? -1 : 0, k == TRI_N ? 1 : k == TRI_S ? -1 : 0, cx, cy);
+							if(floorBeyond(cx, cy))
+							{
+								side = k;
+								break;
+							}
+						}
+					if(side < 0)
+						side = TRI_E;
+					const AuPoint dir(side == TRI_E ? 1 : side == TRI_W ? -1 : 0, side == TRI_N ? 1 : side == TRI_S ? -1 : 0, 0);
+					const bool alongX = side == TRI_E || side == TRI_W;
+					const double edge = side == TRI_E ? ox1 + inset : side == TRI_W ? ox0 - inset : side == TRI_N ? oy1 + inset : oy0 - inset;
+					const AuPoint topPoint = alongX ? AuPoint(edge, ocy, topZ) : AuPoint(ocx, edge, topZ);
+					const double rise = topZ - (up ? lz0 : hullBottom - SHIPGEN_RAMP_BELOW_HULL);
+					const double rpr = SHIPGEN_RAMP_RUN_PER_RISE, run = rise * rpr;
+					const double width = (alongX ? oy1 - oy0 : ox1 - ox0);
+					const AuPoint foot = topPoint - dir * run + AuPoint(0, 0, -rise);
+					int cx, cy;
+					cellBeyond(dir.x, dir.y, cx, cy);
+					if(!floorBeyond(cx, cy))
+						report.warnings << QString("The ramp of %1 meets no %2 at its %3 edge.").arg(where)
+								.arg(up ? "roof to walk on" : "floor").arg(sideName(side));
+					// Headroom: where it passes under the ceiling (or the hull) beyond
+					// the opening, someone on it needs 6 ft over them.
+					const double length = alongX ? ox1 - ox0 + 2 * inset : oy1 - oy0 + 2 * inset;
+					const double thick = up ? surface - lz1 : uz0 - surface;
+					if(length < (6.0 + thick) * rpr)
+						report.warnings << QString("The ramp of %1 runs under the %2 beyond the opening with too little "
+								"headroom: make the opening %3 cells long towards the %4.").arg(where).arg(up ? "ceiling" : "hull")
+								.arg(int(ceil((6.0 + thick) * rpr / s))).arg(sideName(side));
+					if(rise < .5 || !AddStairFlight(*design, foot, dir, width, run, rise, up ? room->group : QString("Walkway"),
+							true, !up))
+					{
+						report.warnings << QString("The engine did not accept the ramp of %1.").arg(where);
+						continue;
+					}
+					if(!up)
+					{
+						// Under the ship the hull's margin is taken away over it,
+						// up to the hull (through the hull, the door's own opening).
+						const AuPoint p0 = foot - dir * .5, p1 = topPoint;
+						AuPoint vmn = p0.Min(p1), vmx = p0.Max(p1);
+						if(alongX)
+						{
+							vmn.y = ocy - width / 2 - .5;
+							vmx.y = ocy + width / 2 + .5;
+						}
+						else
+						{
+							vmn.x = ocx - width / 2 - .5;
+							vmx.x = ocx + width / 2 + .5;
+						}
+						vmn.z = foot.z - 1.0;
+						vmx.z = surface + .3;
+						AuScHullVoid clear;
+						clear.AddFaces(BoxFaces(vmn, vmx));
+						clear.SetGroupName("Hull Door");
+						if(clear.IsValid())
+							design->Parts().AddPart(clear);
+						onTheGround << foot;
+					}
+					else
+					{
+						// Into the room: its foot has to be on the room's floor.
+						// (A little up the ramp from its very end, in cells from the grid's corner.)
+						const QPointF f = (QPointF(foot.x + dir.x * .5, foot.y + dir.y * .5) - plan.Corner(0, 0)) / s;
+						if(plan.RoomAtPoint(g.deck, f.x(), f.y()) != room->room)
+							report.warnings << QString("The foot of the ramp of %1 is not on the room's floor.").arg(where);
+					}
+					if(options.walkPaths)
+					{
+						AddWalkOnce(*design, foot, topPoint, doorId, paths);
+						const QPointF beside = plan.CellCentre(cx, cy);
+						if(!up && g.upper && floorBeyond(cx, cy))
+						{
+							const TriRef t(g.deck + 1, cx, cy, 0);
+							AddWalk(*design, WalkPoints(plan, RoomWalk(plan, g.upper->room, g.upper->anchor, t), uz0), paths);
+							AddWalkOnce(*design, topPoint, AuPoint(beside.x(), beside.y(), uz0), 0, paths);
+						}
+					}
+					++report.ramps;
+				}
 			}
 		}
 	}

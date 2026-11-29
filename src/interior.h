@@ -181,6 +181,17 @@ bool AddInteriorDoor(AuDesign& design, const AuPoint& slabMin, const AuPoint& sl
 bool AddHatch(AuDesign& design, const AuPoint& jigMin, const AuPoint& jigMax, double reach,
 		const QString& groupName, quint16& doorId, quint16 lowerMeshId, quint16 upperMeshId);
 
+// A door out through the hull in a room's ceiling ('up') or floor (#22, #23):
+// the opening 'mn'..'mx' across (x and y), from 'roomZ' (the room's ceiling,
+// or its floor) to 'surfaceZ' (the hull's outer surface above, or below). It
+// is cut through the room and the hull part there the way the game's designer
+// cuts a door, and the cut-away pieces are a hull door. Its doorway, and the
+// opening through the hull, are voids there while it is open. It is worked
+// from 4 ft over the room's floor ('floorZ') under or beside the opening, and
+// from just outside the hull.
+bool AddHullHatch(AuDesign& design, const AuPoint& mn, const AuPoint& mx, double roomZ, double surfaceZ, double floorZ,
+		bool up, const QString& groupName, quint16& doorId, quint16 roomMeshId);
+
 // A door out through the hull. The slab is at the hull surface; 'outward' is
 // the unit direction out of the ship (along x or y); 'roomWall' is where the
 // room's wall is along that axis and 'surface' where the hull surface is.

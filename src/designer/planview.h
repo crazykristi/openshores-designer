@@ -49,6 +49,10 @@ public:
 	{ m_stairKind = kind; m_stairWidth = width; m_stairSlope = slope; }
 	// The hatch tool puts doors in the floor of the deck shown (true) or its ceiling.
 	void	SetHatchFloor(bool floor) { m_hatchFloor = floor; }
+	// How doors in floors and ceilings placed or right clicked from now on are
+	// climbed (PlanHatch::way, ladderAt, rampSide).
+	void	SetHatchWay(const QString& way, int ladderAt, int rampSide)
+	{ m_hatchWay = way; m_hatchLadderAt = ladderAt; m_hatchRampSide = rampSide; }
 	enum Mode { HullMode, RoomMode, DoorMode, LadderMode, PaintMode, WindowMode, GroundParkingMode, SpaceParkingMode, SpacecraftParkingMode, StairMode,
 			ContrailMode, WeaponMode, SkylightMode, MarkingMode,
 			// The Crew step: stations, berths, transporter pads and walk paths placed by hand.
@@ -241,6 +245,9 @@ private:
 	// A hatch (door in the floor or ceiling) being dragged into a rectangle of
 	// cells: one row, one door.
 	bool	m_hatchFloor = false;
+	QString	m_hatchWay;
+	int		m_hatchLadderAt = -1;
+	int		m_hatchRampSide = -1;
 	// A straight line begun (LineMode): its first corner.
 	bool	m_lineStarted = false;
 	int		m_lineDeck = 0, m_lineX = 0, m_lineY = 0;

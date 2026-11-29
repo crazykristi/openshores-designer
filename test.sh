@@ -883,6 +883,38 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 		printf '%s\n' "$walkUp"
 		grep -hE 'Outdoor|outdoor|Ramps|Errors' "$WORK/plan/stairs-out.txt" "$WORK/plan/door-stairs.txt" | head -8
 	fi
+	# Doors out through the hull in a floor or a ceiling (#22, #23), each over
+	# several cells, with a ladder or a ramp where the drop is: up from the
+	# ground through a floor, up from the room's floor out of a ceiling onto
+	# the roof (whose walkway leaves the opening clear). Each is walked as the
+	# game moves people; with the doors shut, the ceiling's ladder is blocked.
+	H="$WORK/plan/hatch-out.json"
+	cp "$WORK/plan/example.json" "$H"
+	"$SHIPGEN" plan-tool "$H" add_hatch '{"deck":1,"x":10,"y":10,"sizeX":2,"sizeY":2,"through":"floor","way":"ladder"}' > "$WORK/plan/hatch-out-add.txt" 2>&1
+	"$SHIPGEN" plan-tool "$H" add_hatch '{"deck":1,"x":10,"y":14,"sizeX":2,"sizeY":2,"through":"ceiling","way":"ladder"}' >> "$WORK/plan/hatch-out-add.txt" 2>&1
+	"$SHIPGEN" plan-tool "$H" add_hatch '{"deck":1,"x":16,"y":7,"sizeX":4,"sizeY":2,"through":"floor","way":"ramp","rampSide":"fore"}' >> "$WORK/plan/hatch-out-add.txt" 2>&1
+	"$SHIPGEN" plan-tool "$H" add_hatch '{"deck":2,"x":22,"y":6,"sizeX":4,"sizeY":2,"through":"ceiling","way":"ramp","rampSide":"aft"}' >> "$WORK/plan/hatch-out-add.txt" 2>&1
+	"$SHIPGEN" build-plan "$H" --out "$WORK/plan/hatch-out.SoH" > "$WORK/plan/hatch-out.txt" 2>&1
+	S2="$WORK/plan/hatch-out.SoH"
+	hatchWalks=$("$SHIPGEN" walk "$S2" -19.1 -35 -4.9 -19.1 -35 3.8 2>&1; "$SHIPGEN" walk "$S2" 0 5.6 -2.4 0 10 3.8 2>&1;
+			"$SHIPGEN" walk "$S2" -35 -30.9 3.8 -35 -30.9 15.3 2>&1; "$SHIPGEN" walk "$S2" -35 -30.9 15.3 -35 -28 15.3 2>&1;
+			"$SHIPGEN" walk "$S2" 5 37.3 13.8 5 20 25.3 2>&1)
+	hatchShut=$("$SHIPGEN" walk "$S2" -35 -30.9 3.8 -35 -30.9 15.3 --closed 2>&1)
+	if [ "$(grep -c 'out through the hull' "$WORK/plan/hatch-out-add.txt")" -eq 4 ] &&
+			[ "$(printf '%s\n' "$hatchWalks" | grep -c '^clear for')" -eq 5 ] && echo "$hatchShut" | qgrep '^stopped' &&
+			grep -q '^Floor doors  : 4$' "$WORK/plan/hatch-out.txt" && grep -q '^Ramps        : 3$' "$WORK/plan/hatch-out.txt" &&
+			[ "$("$SHIPGEN" parts "$S2" | grep -c 'Hull Door  \[Hull Door\]')" -ge 5 ] &&
+			"$SHIPGEN" plan-tool "$H" show_deck '{"deck":1}' 2>&1 | qgrep 'hatch in the ceiling (out onto the roof): cell 10,14, with a ladder' &&
+			grep -q 'Errors (0)' "$WORK/plan/hatch-out.txt"; then
+		pass=$((pass+1))
+		echo "  ok    doors out through floors and ceilings, with ladders and ramps, walked"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  doors out through floors and ceilings"
+		cat "$WORK/plan/hatch-out-add.txt"
+		printf '%s\n%s\n' "$hatchWalks" "$hatchShut"
+		grep -hE 'Floor doors|Ramps|Ladders|door out|ramp|ladder|Errors' "$WORK/plan/hatch-out.txt" | head -10
+	fi
 	# Walking room round the hull: where the game's outlines of the hull
 	# (each 2 ft bigger than its view from the top, the side and the front)
 	# would stop people short of it, hull voids open the ground up, never

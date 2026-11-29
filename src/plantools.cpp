@@ -364,6 +364,24 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
+		p["deck"] = DeckProp("The deck of the room it is in.");
+		AddRect(p);
+		p["through"] = Choice({ "ceiling", "floor" }, "Through the room's ceiling or its floor.");
+		p["way"] = Choice({ "none", "ladder", "ramp" }, "How it is climbed (none if left out). A ladder or ramp goes where "
+						  "the drop is: from the lower floor up between rooms; from the room's floor up onto the roof "
+						  "through a ceiling out of the hull; from the ground up into the room through a floor out of "
+						  "the hull. Ramps only for doors out of the hull.");
+		p["ladderAt"] = Choice({ "auto", "S", "SE", "E", "NE", "N", "NW", "W", "SW" }, "Where in the opening the ladder "
+							   "stands (N port, E fore): an edge's middle or a corner; auto: the side with floor beyond it.");
+		p["rampSide"] = Choice({ "auto", "fore", "aft", "port", "starboard" }, "The edge of the opening where a ramp "
+							   "meets the deck (the roof, or the room's floor); it runs away from there.");
+		p["open"] = Prop("boolean", "Open when the blueprint is built.");
+		tools << Tool("add_hatch", "A door in the floor or ceiling of a room over a rectangle of its cells (one door): to "
+					  "the room above or below, or, with no room there, out through the hull onto the roof or down to "
+					  "the ground. Optionally with a ladder or a ramp.", p, { "deck", "x", "sizeX", "sizeY", "through" });
+	}
+	{
+		QJsonObject p;
 		p["deck"] = DeckProp("The deck it starts on (it climbs to the next deck up, or onto the top deck's roof).");
 		p["x"] = Prop("integer", "Its first cell, outside the hull of that deck.");
 		p["y"] = Prop("integer", "Its first cell, outside the hull of that deck.");
@@ -1131,10 +1149,15 @@ QString DeckMap(const TriPlan& plan, int deck, bool full)
 	}
 	for(const PlanHatch& h : plan.hatches)
 	{
+		bool out = false;
+		plan.HatchFits(h.deck, h.cx, h.cy, &out);
+		const QString way = h.way.isEmpty() ? QString() : QString(", with a %1").arg(h.way)
+				+ (h.way == "ladder" && h.ladderAt >= 0 ? QString(" at spot %1").arg(h.ladderAt) : QString())
+				+ (h.way == "ramp" && h.rampSide >= 0 ? QString(" meeting the deck %1").arg(SideName(h.rampSide)) : QString());
 		if(h.deck == deck)
-			items << QString("hatch in the ceiling: cell %1,%2").arg(h.cx).arg(h.cy);
+			items << QString("hatch in the ceiling%1: cell %2,%3%4").arg(out ? " (out onto the roof)" : "").arg(h.cx).arg(h.cy).arg(way);
 		else if(h.deck + 1 == deck)
-			items << QString("hatch in the floor: cell %1,%2").arg(h.cx).arg(h.cy);
+			items << QString("hatch in the floor%1: cell %2,%3%4").arg(out ? " (out to the ground)" : "").arg(h.cx).arg(h.cy).arg(way);
 	}
 	for(const PlanStair& s : plan.stairs)
 	{
@@ -3183,6 +3206,58 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = AddWindow(plan, args);
 		else if(name == "connect_decks")
 			res = ConnectDecks(plan, args);
+		else if(name == "add_hatch")
+		{
+			const int roomDeck = DeckArg(plan, args);
+			const CellRect r = RectArg(plan, args);
+			const QString through = StrArg(args, "through");
+			if(through != "ceiling" && through != "floor")
+				throw Fail{ "through is ceiling or floor." };
+			const int deck = through == "ceiling" ? roomDeck : roomDeck - 1;
+			const QString way = StrArg(args, "way", "none");
+			if(way != "none" && way != "ladder" && way != "ramp")
+				throw Fail{ "way is none, ladder or ramp." };
+			static const QStringList spots = { "S", "SE", "E", "NE", "N", "NW", "W", "SW" };
+			const QString at = StrArg(args, "ladderAt", "auto");
+			if(at != "auto" && !spots.contains(at))
+				throw Fail{ "ladderAt is auto, S, SE, E, NE, N, NW, W or SW." };
+			const QString sideArg = StrArg(args, "rampSide", "auto");
+			const int side = sideArg == "auto" ? -1 : SideFromName(sideArg);
+			if(sideArg != "auto" && side < 0)
+				throw Fail{ "rampSide is auto, fore, aft, port or starboard." };
+			bool out = false;
+			for(int cy = r.y0; cy < r.y1; ++cy)
+				for(int cx = r.x0; cx < r.x1; ++cx)
+				{
+					if(plan.CellRoom(roomDeck, cx, cy) < 0 || !plan.HatchFits(deck, cx, cy, &out))
+						throw Fail{ QString("Cell %1,%2 on deck %3 is not a whole cell of a room.").arg(cx).arg(cy).arg(roomDeck + 1) };
+					if(plan.HatchAt(deck, cx, cy) >= 0)
+						throw Fail{ QString("Cell %1,%2 already has a door in its %3.").arg(cx).arg(cy).arg(through) };
+				}
+			if(way == "ramp" && !out)
+				throw Fail{ "A ramp is only for a door out through the hull; between rooms use stairs (connect_decks kind ramp)." };
+			const int row = plan.NewHatchRow();
+			for(int cy = r.y0; cy < r.y1; ++cy)
+				for(int cx = r.x0; cx < r.x1; ++cx)
+				{
+					PlanHatch h;
+					h.deck = deck;
+					h.cx = cx;
+					h.cy = cy;
+					h.row = row;
+					h.open = BoolArg(args, "open", false);
+					h.way = way == "none" ? QString() : way;
+					h.ladderAt = at == "auto" ? -1 : spots.indexOf(at);
+					h.rampSide = side;
+					plan.hatches << h;
+				}
+			res.changed = true;
+			res.deck = roomDeck;
+			res.text = QString("A door in the %1 on deck %2, %3%4%5.").arg(through).arg(roomDeck + 1).arg(RectText(r))
+					.arg(out ? (through == "ceiling" ? ", out through the hull onto the roof" : ", out through the hull to the ground")
+							: QString())
+					.arg(way == "none" ? QString() : QString(", with a %1").arg(way));
+		}
 		else if(name == "add_outdoor_stairs")
 		{
 			PlanStair st;

@@ -153,17 +153,34 @@ struct PlanDoor
 
 // A door in the floor between a cell of one deck and the same cell of the
 // deck above (a hatch): a door in the ceiling of the lower room and the floor
-// of the upper one. Both cells have to be in a room. Hatches with the same
-// row (one drag) are one door; a ladder may stand in the same cell, and is
-// then only there while the hatch is open.
+// of the upper one. Hatches with the same row (one drag) are one door; a
+// ladder may stand in the same cell, and is then only there while the hatch
+// is open. One of the two cells may be outside a room (#22, #23): then it is
+// a door out through the hull, in a room's ceiling (up onto the roof) or its
+// floor ('deck' -1 for the floor of the bottom deck; down to the ground).
+//
+// 'way' is how it is climbed (a row takes it, and the rest, from its first
+// hatch): "" nothing, "ladder", or for a door to the outside "ramp". The way
+// goes where the drop is: up from the room's floor to a door in its ceiling,
+// down to the ground from a door in its floor (between two rooms, from the
+// lower floor up). 'ladderAt' is where in the opening the ladder stands, in
+// steps of 45 degrees counter-clockwise from starboard (0 S, 1 SE, 2 E for
+// fore, 3 NE, 4 N for port, 5 NW, 6 W for aft, 7 SW): an edge's middle or a
+// corner, the climber facing out over that edge (at a corner, the port or
+// starboard edge); -1 picks the side with a floor beyond it. 'rampSide' (a
+// TriSide) is the edge of the opening where a ramp meets the deck, the ramp
+// running away from it across the opening; -1 picks one.
 struct PlanHatch
 {
-	int		deck = 0;		// The lower deck.
+	int		deck = 0;		// The lower deck (-1 below the bottom deck).
 	int		cx = 0;
 	int		cy = 0;
 	int		row = 0;
 	bool	open = false;		// Open when the blueprint is built.
 	int		tex = -1;		// A texture from the game's library, or -1 for the plan's door texture.
+	QString	way;
+	int		ladderAt = -1;
+	int		rampSide = -1;
 	bool	skip = false;		// Kept in the plan but left out of the build (Build page).
 };
 
@@ -780,7 +797,9 @@ public:
 	int		LadderAt(int deck, int cx, int cy) const;			// Index in ladders, -1 if none.
 	int		HatchAt(int deck, int cx, int cy) const;			// Index in hatches (deck: the lower deck), -1 if none.
 	int		NewHatchRow() const;								// A row number no hatch has yet.
-	bool	HatchFits(int deck, int cx, int cy) const;			// A room in the cell on this deck and the one above.
+	// A room in the cell on this deck or the one above (deck -1 to Decks() - 1);
+	// with one only, the door goes out through the hull. 'toOutside' says which.
+	bool	HatchFits(int deck, int cx, int cy, bool* toOutside = 0) const;
 	int		NewWindowRow() const;								// A row number no window has yet.
 	int		SkylightAt(int deck, int cx, int cy) const;			// Index in skylights, -1 if none.
 	int		SkylightOn(const TriRef& t) const;					// The skylight over a triangle (its own or its cell's), -1 if none.

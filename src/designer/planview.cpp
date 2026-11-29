@@ -807,6 +807,53 @@ void PlanView::paintEvent(QPaintEvent*)
 				p.setPen(amber);
 				p.drawText(r, Qt::AlignCenter, "O");
 			}
+			// Its way up or down, once a door: a bar where the ladder stands
+			// (a dot in the middle where it is left to the build), an arrow
+			// to the edge where a ramp meets the deck.
+			if(!h.way.isEmpty() && !joined(h.cx - 1, h.cy) && !joined(h.cx, h.cy - 1))
+			{
+				int x0 = h.cx, x1 = h.cx, y0 = h.cy, y1 = h.cy;
+				for(const PlanHatch& o : m_plan->hatches)
+					if(o.deck == h.deck && h.row && o.row == h.row)
+					{
+						x0 = qMin(x0, o.cx);
+						x1 = qMax(x1, o.cx);
+						y0 = qMin(y0, o.cy);
+						y1 = qMax(y1, o.cy);
+					}
+				const QPointF a = m_plan->Corner(x0, y0), b = m_plan->Corner(x1 + 1, y1 + 1);
+				const QPointF centre = (a + b) / 2;
+				const double inset = m_plan->cellFeet * .15;
+				p.setPen(QPen(QColor(90, 50, 0), qMax(2.0, cellPixels / 8), Qt::SolidLine, Qt::RoundCap));
+				if(h.way == "ladder" && h.ladderAt >= 0)
+				{
+					static const int sx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 }, sy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+					const int dx = sx[h.ladderAt], dy = sy[h.ladderAt];
+					const double px = dx > 0 ? b.x() - inset - (dy ? m_plan->cellFeet * .3 : 0) : dx < 0 ? a.x() + inset
+							+ (dy ? m_plan->cellFeet * .3 : 0) : centre.x();
+					const double py = dy > 0 ? b.y() - inset : dy < 0 ? a.y() + inset : centre.y();
+					// Across the way the climber faces.
+					const double half = m_plan->cellFeet * .25;
+					const QPointF along = dy ? QPointF(half, 0) : QPointF(0, half);
+					p.drawLine(ToScreen(QPointF(px, py) - along), ToScreen(QPointF(px, py) + along));
+				}
+				else if(h.way == "ladder")
+					p.drawPoint(ToScreen(centre));
+				else if(h.way == "ramp")
+				{
+					const int k = h.rampSide;
+					const QPointF tip = k == TRI_E ? QPointF(b.x() - inset, centre.y()) : k == TRI_W ? QPointF(a.x() + inset, centre.y())
+							: k == TRI_N ? QPointF(centre.x(), b.y() - inset) : k == TRI_S ? QPointF(centre.x(), a.y() + inset) : centre;
+					const QPointF from = centre - (tip - centre);
+					p.drawLine(ToScreen(from), ToScreen(tip));
+					if(k >= 0)
+					{
+						const QPointF back = (centre - tip) * .35, side(-back.y(), back.x());
+						p.drawLine(ToScreen(tip), ToScreen(tip + back + side * .6));
+						p.drawLine(ToScreen(tip), ToScreen(tip + back - side * .6));
+					}
+				}
+			}
 		}
 
 		// Emitters: a contrail as an arrow pointing aft, a weapon emitter as
@@ -1560,6 +1607,9 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 				{
 					h.open = m_doorOpen;
 					h.tex = m_doorTexture;
+					h.way = m_hatchWay;
+					h.ladderAt = m_hatchLadderAt;
+					h.rampSide = m_hatchRampSide;
 				}
 			emit PlanChanged(false);
 			update();
@@ -1577,8 +1627,9 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		if(existing < 0 && !PlaceHatch(deck, t.cx, t.cy, m_hatchRow))
 		{
 			m_hatchDrag = false;
-			Notice(t, m_hatchFloor ? "A door in the floor goes in a cell of a room with a room under it, on the deck below."
-					: "A door in the ceiling goes in a cell of a room with a room over it, on the deck above.");
+			Notice(t, m_hatchFloor ? "A door in the floor goes in a whole cell of a room: to the room under it, or out "
+					"through the hull to the ground." : "A door in the ceiling goes in a whole cell of a room: to the room "
+					"over it, or out through the hull onto the roof.");
 		}
 		emit PlanChanged(false);
 		update();
@@ -1635,7 +1686,9 @@ bool PlanView::PlaceHatch(int deck, int cx, int cy, int row)
 			m_plan->hatches[existing].row = row;
 			return true;
 		}
-		if(!m_plan->HatchFits(deck, cx, cy))
+		// A room in the cell on the deck in view (the one above or below may
+		// be outside the hull: a door out through it).
+		if(!m_plan->HatchFits(deck, cx, cy) || m_plan->CellRoom(m_hatchFloor ? deck + 1 : deck, cx, cy) < 0)
 			return false;
 		PlanHatch h;
 		h.deck = deck;
@@ -1644,6 +1697,9 @@ bool PlanView::PlaceHatch(int deck, int cx, int cy, int row)
 		h.row = row;
 		h.open = m_doorOpen;
 		h.tex = m_doorTexture;
+		h.way = m_hatchWay;
+		h.ladderAt = m_hatchLadderAt;
+		h.rampSide = m_hatchRampSide;
 		m_plan->hatches << h;
 		return true;
 	};

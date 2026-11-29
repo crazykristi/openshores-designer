@@ -859,9 +859,15 @@ int TriPlan::HatchAt(int deck, int cx, int cy) const
 	return -1;
 }
 
-bool TriPlan::HatchFits(int deck, int cx, int cy) const
+bool TriPlan::HatchFits(int deck, int cx, int cy, bool* toOutside) const
 {
-	return deck >= 0 && deck + 1 < m_decks && CellRoom(deck, cx, cy) >= 0 && CellRoom(deck + 1, cx, cy) >= 0;
+	if(deck < -1 || deck >= m_decks || cx < 0 || cy < 0 || cx >= Width() || cy >= Depth())
+		return false;
+	const bool lower = deck >= 0 && CellRoom(deck, cx, cy) >= 0;
+	const bool upper = deck + 1 < m_decks && CellRoom(deck + 1, cx, cy) >= 0;
+	if(toOutside)
+		*toOutside = lower != upper;
+	return lower || upper;
 }
 
 int TriPlan::NewWindowRow() const
@@ -1290,6 +1296,13 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 			hatch.deck = upsideDown ? m_decks - 2 - hatch.deck : hatch.deck;
 			hatch.cx = cellX(hatch.cx);
 			hatch.cy = cellY(hatch.cy);
+			// Ladder spots: 45-degree steps from starboard (PlanHatch).
+			if(hatch.ladderAt >= 0 && foreAft)
+				hatch.ladderAt = (8 - hatch.ladderAt) % 8;
+			if(hatch.ladderAt >= 0 && my)
+				hatch.ladderAt = (12 - hatch.ladderAt) % 8;
+			if(hatch.rampSide >= 0)
+				hatch.rampSide = side(hatch.rampSide);
 		}
 		if(upsideDown)
 			stairs.clear();		// They would climb down; drawn again by hand.
@@ -1538,6 +1551,10 @@ int TriPlan::Rotate(bool clockwise, int deck, bool* grew)
 			const int cx = hatch.cx, cy = hatch.cy;
 			hatch.cx = cellX(cx, cy);
 			hatch.cy = cellY(cx, cy);
+			if(hatch.ladderAt >= 0)
+				hatch.ladderAt = (hatch.ladderAt + (clockwise ? 6 : 2)) % 8;
+			if(hatch.rampSide >= 0)
+				hatch.rampSide = side(hatch.rampSide);
 		}
 		for(PlanStair& stair : stairs)
 		{
@@ -2031,7 +2048,7 @@ void TriPlan::Tidy()
 			keptLadders << ladder;
 	ladders = keptLadders;
 
-	// A hatch needs a room on both sides of the floor, and one per cell.
+	// A hatch needs a room on at least one side of the floor, and one per cell.
 	QList<PlanHatch> keptHatches;
 	for(const PlanHatch& hatch : hatches)
 	{
@@ -2328,6 +2345,12 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["open"] = true;
 		if(h.tex >= 0)
 			o["texture"] = h.tex;
+		if(!h.way.isEmpty())
+			o["way"] = h.way;
+		if(h.ladderAt >= 0)
+			o["ladderAt"] = h.ladderAt;
+		if(h.rampSide >= 0)
+			o["rampSide"] = h.rampSide;
 		if(h.skip)
 			o["skip"] = true;
 		hatchArray.append(o);
@@ -2819,6 +2842,11 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		h.row = qMax(0, o["row"].toInt());
 		h.open = o["open"].toBool();
 		h.tex = o["texture"].toInt(-1);
+		h.way = o["way"].toString();
+		if(h.way != "ladder" && h.way != "ramp")
+			h.way.clear();
+		h.ladderAt = qBound(-1, o["ladderAt"].toInt(-1), 7);
+		h.rampSide = qBound(-1, o["rampSide"].toInt(-1), 3);
 		h.skip = o["skip"].toBool();
 		plan.hatches << h;
 	}

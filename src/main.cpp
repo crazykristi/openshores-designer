@@ -1241,9 +1241,11 @@ int cmdResave(const QStringList& args)
 int cmdDecal(const QStringList& args)
 {
 	const char* usageText =
-		"usage: shipgen decal <in.SoH> <out.SoH> <image> [--from <side|x,y,z>] [--at <x,y,z>] [--width <ft>]\n"
+		"usage: shipgen decal <in.SoH> <out.SoH> <image|marking> [--from <side|x,y,z>] [--at <x,y,z>] [--width <ft>]\n"
 		"                     [--rotate <deg>] [--mirror] [--flat | --wrap] [--sides one|both|both-mirrored]\n"
-		"                     [--self-lit <0..1>] [--opacity <0..1>] [--max-faces <n>] [--force]\n";
+		"                     [--self-lit <0..1>] [--opacity <0..1>] [--max-faces <n>] [--force]\n"
+		"  a marking (empire-flag, empire-name, ship-name, captain-name) is drawn by the game with the owner's own\n"
+		"  flag or name: one flat panel square to the hull where it lands.\n";
 	if(args.size() < 3)
 	{
 		err() << usageText;
@@ -1251,6 +1253,12 @@ int cmdDecal(const QStringList& args)
 	}
 	DecalOptions opts;
 	opts.image = args[2];
+	if(DecalMarkingFromName(args[2]) && !QFileInfo(args[2]).exists())
+	{
+		opts.marking = DecalMarkingFromName(args[2]);
+		opts.image.clear();
+		opts.width = opts.marking == 1 ? 10 : 30;
+	}
 	int maxFaces = 0;
 	bool force = false;
 	for(int i = 3; i < args.size(); ++i)
@@ -3300,7 +3308,7 @@ void usage()
 	out() << "  shipgen cut       <in.SoH> <out.SoH> window|door <hull part> <room part|0> x0 y0 z0 x1 y1 z1\n";
 	out() << "                     cut a window or door through the hull (and a room) the way the game's designer does\n";
 	out() << "  shipgen resave    <in.SoH> <out.SoH>  read and write back, keeping parts this build cannot read\n";
-	out() << "  shipgen decal     <in.SoH> <out.SoH> <image> [--from <side|x,y,z>] [--at <x,y,z>] [--width <ft>]\n"
+	out() << "  shipgen decal     <in.SoH> <out.SoH> <image|marking> [--from <side|x,y,z>] [--at <x,y,z>] [--width <ft>]\n"
 			 "                    [--rotate <deg>] [--mirror] [--flat | --wrap] [--sides one|both|both-mirrored]\n"
 			 "                    [--self-lit <0..1>] [--opacity <0..1>] [--max-faces <n>] [--force]\n"
 			 "                                       put an image onto the hull as a decal (at most 256 pixels)\n";

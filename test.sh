@@ -2593,6 +2593,34 @@ PYEOF
 	else
 		echo "  skip  empire flags (needs python3)"
 	fi
+	# Markings placed as decals are: the captain's name aimed at the starboard
+	# side with a copy on port, and the flag aimed down onto the roof, flat on
+	# it; and the ship's name from the decal command.
+	python3 - "$WORK/plan/example.json" "$WORK/plan/mark.json" <<'PYEOF' 2>/dev/null
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['decals'] = [{"marking": "captain-name", "from": [1, 0, 0], "aim": [40, 0, 10], "width": 20, "sides": "both"},
+               {"marking": "empire-flag", "from": [0, 0, 1], "aim": [0, 30, 0], "width": 10}]
+json.dump(d, open(sys.argv[2], 'w'), indent=1)
+PYEOF
+	if [ -f "$WORK/plan/mark.json" ]; then
+		"$SHIPGEN" build-plan "$WORK/plan/mark.json" --out "$WORK/plan/mark.SoH" > "$WORK/plan/mark.txt" 2>&1
+		"$SHIPGEN" parts "$WORK/plan/mark.SoH" > "$WORK/plan/mark-parts.txt" 2>&1
+		"$SHIPGEN" decal "$WORK/plan/mark.SoH" "$WORK/plan/mark2.SoH" ship-name --from port > "$WORK/plan/mark2.txt" 2>&1
+		if grep -q '^Decals       : 3 ' "$WORK/plan/mark.txt" && grep -q 'Errors (0)' "$WORK/plan/mark.txt" &&
+				[ "$(grep -c "Captain's Name  \[Decal Captain's name\]  .* x -" "$WORK/plan/mark-parts.txt")" -eq 1 ] &&
+				[ "$(grep -c "Captain's Name  \[Decal Captain's name\]  .* x [0-9]" "$WORK/plan/mark-parts.txt")" -eq 1 ] &&
+				awk '/Empire Flag  \[Decal/{ for(i=1;i<=NF;i++) if($i=="z"){ split($(i+1),c,"\\.\\."); if(c[2]-c[1] > .2) bad=1 } n++ } END{ exit (n==1 && !bad)?0:1 }' "$WORK/plan/mark-parts.txt" &&
+				"$SHIPGEN" parts "$WORK/plan/mark2.SoH" 2>&1 | qgrep 'Spacecraft Name  \[Decal Ship name\]  .* x -'; then
+			pass=$((pass+1))
+			echo "  ok    flags and names placed as decals: aimed, on both sides, flat on a roof"
+			check "markings placed as decals" "$WORK/plan/mark2.SoH"
+		else
+			fail=$((fail+1))
+			echo "  FAIL  flags and names placed as decals"
+			grep -E 'Decal|Errors' "$WORK/plan/mark.txt"; grep -E 'Decal' "$WORK/plan/mark-parts.txt"; cat "$WORK/plan/mark2.txt"
+		fi
+	fi
 	# A turbolift: a "Turbo Lift" room on the same 2 by 2 cells of both decks,
 	# with a wide door into the hall on deck 1 and a door into the bridge on
 	# deck 2, is one lift car with a stop and a lift door on each deck. A car

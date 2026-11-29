@@ -1586,9 +1586,9 @@ QList<QPair<QString, QString> > TriPlan::BuildKinds()
 		{ "liveries", "Livery cuts (liveries are plain paint without)" }, { "ladders", "Ladders" }, { "hatches", "Doors in floors and ceilings" }, { "stairs", "Stairs and ramps" },
 		{ "lines", "Straight edges and slopes of the hull" },
 		{ "ramps", "Ramps and ladders down from hull doors" }, { "parking", "Vehicle parking and landing spots" },
-		{ "contrails", "Contrail emitters" }, { "weapons", "Weapon emitters" }, { "markings", "Empire flags and names, ship and captain names" },
+		{ "contrails", "Contrail emitters" }, { "weapons", "Weapon emitters" }, { "markings", "Flags and names placed on the plan (older plans)" },
 		{ "stations", "Stations" }, { "berths", "Berths" }, { "pads", "Transporter pads" },
-		{ "systems", "System volumes and service panels" }, { "paths", "Walk paths" }, { "decals", "Decals" },
+		{ "systems", "System volumes and service panels" }, { "paths", "Walk paths" }, { "decals", "Decals, flags and names on the hull" },
 		{ "strokes", "Paint brushed in the 3D view" } };
 }
 

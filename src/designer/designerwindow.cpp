@@ -33,6 +33,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -273,8 +274,8 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 	{
 		for(DecalOptions& d : plan.decals)
 			if(n++ == index)
-				return found(d.skip, 0, QString("%1, %2 ft, %3").arg(QFileInfo(d.image).fileName())
-						.arg(d.width, 0, 'f', 0).arg(DecalProjectionName(d.projection)));
+				return found(d.skip, 0, QString("%1, %2 ft%3").arg(DecalLabel(d)).arg(d.width, 0, 'f', 0)
+						.arg(d.marking ? QString() : ", " + DecalProjectionName(d.projection)));
 		return 0;
 	}
 	if(key == "windows")
@@ -1188,9 +1189,6 @@ QWidget* DesignerWindow::MakeRoomPage()
 		{ "Place spacecraft landing spots", "A 238 ft (about 73 m) square where a whole ship can land, centred on the "
 											"grid corner nearest the click: on a deck, or on top of the hull from the "
 											"deck above it. It does not need a room. Click on one to take it away." },
-		{ "Place empire flags and names", "Click a hull triangle: the owner's flag (or the empire's name) goes flat on "
-										  "the nearest point of the hull at mid-deck height, upright, facing out. The "
-										  "game paints the owner's own flag or name on it. Click again to take it away." },
 		{ "Place rocket pads (buildings)", "A 10 by 10 m space rocket spot, centred on the grid corner nearest the click: "
 										   "outside on the ground, on a roof, or on a room's floor. The aircraft "
 										   "factory wants one. Click it again to take it away." },
@@ -1210,7 +1208,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 	};
 	const QStringList toolKeys = { "rooms", "doors", "innerWindows", "balconies", "ladders", "ceilingHatches",
 			"floorHatches", "windows", "groundParking",
-			"spaceParking", "stairs", "contrails", "weapons", "skylights", "spacecraftParking", "markings",
+			"spaceParking", "stairs", "contrails", "weapons", "skylights", "spacecraftParking",
 			"rocketParking", "waterParking", "areas", "vehicleParking", "props" };
 	for(int i = 0; i < tools.size(); ++i)
 	{
@@ -1255,35 +1253,6 @@ QWidget* DesignerWindow::MakeRoomPage()
 	}
 	m_weaponRow->setVisible(false);
 	layout->addWidget(m_weaponRow);
-	m_markingRow = new QWidget;
-	{
-		QFormLayout* markingForm = new QFormLayout(m_markingRow);
-		markingForm->setContentsMargins(0, 0, 0, 0);
-		m_markingKind = new QComboBox;
-		m_markingKind->addItem("Empire flag", 1);
-		m_markingKind->addItem("Empire name", 2);
-		m_markingKind->addItem("Ship name", 3);
-		m_markingKind->addItem("Captain's name", 4);
-		m_markingKind->setToolTip("What goes on the hull: the owner's flag (a rectangle 2/3 as high as it is wide; the "
-								  "game keeps the flag's own shape inside it), or a name 1/4 as high: the empire's, the "
-								  "ship's own or its captain's.");
-		markingForm->addRow("Marking", m_markingKind);
-		m_markingSize = new QDoubleSpinBox;
-		m_markingSize->setRange(1, 500);
-		m_markingSize->setDecimals(1);
-		m_markingSize->setValue(10);
-		m_markingSize->setSuffix(" ft");
-		m_markingSize->setToolTip("How wide the flag or name is, for the ones placed from now on.");
-		markingForm->addRow("Width", m_markingSize);
-		auto apply = [this]() {
-			const double v = m_markingSize->value();
-			m_view->SetMarking(m_markingKind->currentData().toInt(), m_metric ? v / 0.3048 : v);
-		};
-		connect(m_markingKind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, apply);
-		connect(m_markingSize, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, apply);
-	}
-	m_markingRow->setVisible(false);
-	layout->addWidget(m_markingRow);
 	m_areaRow = new QWidget;
 	{
 		QFormLayout* f = new QFormLayout(m_areaRow);
@@ -2701,15 +2670,16 @@ static const int kDecalSideCount = 6;	// The last entry of the combo box is "Squ
 
 QWidget* DesignerWindow::MakeDecalBox()
 {
-	QGroupBox* box = new QGroupBox("Decals: images on the hull");
+	QGroupBox* box = new QGroupBox("Decals: images and markings on the hull");
 	m_decalBox = box;
 	box->setAcceptDrops(true);
 	box->installEventFilter(this);
 	box->setToolTip("Drop an image file here to add it as a decal.");
 	QVBoxLayout* layout = new QVBoxLayout(box);
 	QLabel* help = new QLabel("An image laid over the hull, at most 256 pixels (bigger ones are made smaller). "
-			"A transparent background leaves only the picture. Add one, then click the 3D view of the built "
-			"blueprint where it should go.");
+			"A transparent background leaves only the picture. Or a marking the game draws itself: the owner's "
+			"empire flag, the empire's name, the ship's name or the captain's name. Add one, then click the 3D "
+			"view of the built blueprint where it should go.");
 	help->setWordWrap(true);
 	layout->addWidget(help);
 	QHBoxLayout* row = new QHBoxLayout;
@@ -2720,9 +2690,30 @@ QWidget* DesignerWindow::MakeDecalBox()
 	QVBoxLayout* listButtons = new QVBoxLayout;
 	QPushButton* add = new QPushButton("Add image...");
 	add->setToolTip("Pick an image file (PNG keeps a transparent background) for a new decal.");
+	QPushButton* addMarking = new QPushButton("Add marking");
+	addMarking->setToolTip("A marking the game draws with the owner's own flag or name. It is one flat panel "
+			"(a flag 2/3 as high as it is wide, a name 1/4), so it lies square to the hull where it is placed "
+			"and cannot wrap round it.");
+	{
+		QMenu* menu = new QMenu(addMarking);
+		for(int k = 1; k <= 4; ++k)
+		{
+			DecalOptions d;
+			d.marking = k;
+			menu->addAction(DecalLabel(d), this, [this, k]() {
+				DecalOptions d;
+				d.marking = k;
+				d.projection = DecalProjection::Flat;
+				d.width = k == 1 ? 10.0 : 30.0;
+				AddDecalEntry(d);
+			});
+		}
+		addMarking->setMenu(menu);
+	}
 	QPushButton* remove = new QPushButton("Remove");
 	remove->setToolTip("Takes the decal picked in the list away.");
 	listButtons->addWidget(add);
+	listButtons->addWidget(addMarking);
 	listButtons->addWidget(remove);
 	listButtons->addStretch();
 	row->addLayout(listButtons);
@@ -2763,13 +2754,15 @@ QWidget* DesignerWindow::MakeDecalBox()
 	m_decalRotate->setToolTip("Turns the image anticlockwise, as seen looking at it.");
 	form->addRow("Rotate", m_decalRotate);
 	m_decalMirror = new QCheckBox("Mirror the image");
+	m_decalMirror->setToolTip("Not for markings: the game writes names and draws flags the right way round.");
 	form->addRow(m_decalMirror);
 	m_decalSides = new QComboBox;
 	m_decalSides->addItem("One side", "one");
 	m_decalSides->addItem("Both sides, reading the right way", "both");
 	m_decalSides->addItem("Both sides, mirror image", "both-mirrored");
 	m_decalSides->setToolTip("A copy on the other side (port and starboard). Reading the right way suits text and "
-			"logos; a mirror image suits arrows and stripes that should point the same way on both sides.");
+			"logos; a mirror image suits arrows and stripes that should point the same way on both sides. A "
+			"marking reads the right way on both either way; a mirror image only turns its copy the other way.");
 	form->addRow("Sides", m_decalSides);
 	m_decalSelfLit = new QDoubleSpinBox;
 	m_decalSelfLit->setRange(0, 1);
@@ -2836,10 +2829,15 @@ QWidget* DesignerWindow::MakeDecalBox()
 
 void DesignerWindow::AddDecalImage(const QString& file)
 {
-	OnAboutToChange();
 	DecalOptions d;
 	d.image = QFileInfo(file).absoluteFilePath();
 	d.projection = m_plan.IsBuilding() ? DecalProjection::Flat : DecalProjection::Wrap;
+	AddDecalEntry(d);
+}
+
+void DesignerWindow::AddDecalEntry(const DecalOptions& d)
+{
+	OnAboutToChange();
 	m_plan.decals << d;
 	m_dirty = true;
 	RefreshTitle();
@@ -2949,8 +2947,9 @@ void DesignerWindow::RefreshDecals()
 	int row = m_decalList->currentRow();
 	m_decalList->clear();
 	for(const DecalOptions& d : m_plan.decals)
-		m_decalList->addItem(QString("%1  (%2 ft, %3%4)").arg(QFileInfo(d.image).fileName()).arg(d.width, 0, 'f', 0)
-				.arg(DecalProjectionName(d.projection)).arg(d.haveAim ? QString() : QString(", not placed yet")));
+		m_decalList->addItem(QString("%1  (%2 ft%3%4)").arg(DecalLabel(d)).arg(d.width, 0, 'f', 0)
+				.arg(d.marking ? QString() : ", " + DecalProjectionName(d.projection))
+				.arg(d.haveAim ? QString() : QString(", not placed yet")));
 	if(row >= m_plan.decals.size())
 		row = m_plan.decals.size() - 1;
 	if(row < 0 && !m_plan.decals.isEmpty())
@@ -2973,6 +2972,9 @@ void DesignerWindow::RefreshDecals()
 		m_decalMirror->setChecked(d.mirror);
 		m_decalSelfLit->setValue(d.selfLit);
 		m_decalOpacity->setValue(d.opacity);
+		// A marking is one flat panel the game draws the right way round.
+		m_decalProjection->setEnabled(!d.marking);
+		m_decalMirror->setEnabled(!d.marking);
 	}
 	else
 		m_decalPlace->setChecked(false);
@@ -3315,7 +3317,7 @@ void DesignerWindow::ApplyDrawMode()
 			{ "groundParking", PlanView::GroundParkingMode }, { "spaceParking", PlanView::SpaceParkingMode },
 			{ "stairs", PlanView::StairMode }, { "contrails", PlanView::ContrailMode }, { "weapons", PlanView::WeaponMode },
 			{ "skylights", PlanView::SkylightMode }, { "spacecraftParking", PlanView::SpacecraftParkingMode },
-			{ "markings", PlanView::MarkingMode }, { "rocketParking", PlanView::RocketParkingMode },
+			{ "rocketParking", PlanView::RocketParkingMode },
 			{ "waterParking", PlanView::WaterParkingMode }, { "areas", PlanView::AreaMode }, { "props", PlanView::PropMode },
 			{ "vehicleParking", PlanView::VehicleParkingMode },
 			{ "ceilingHatches", PlanView::HatchMode }, { "floorHatches", PlanView::HatchMode } };
@@ -3325,7 +3327,6 @@ void DesignerWindow::ApplyDrawMode()
 		m_view->SetMode(modes.value(tool, PlanView::RoomMode));
 		m_emitterRow->setVisible(tool == "contrails");
 		m_weaponRow->setVisible(tool == "weapons");
-		m_markingRow->setVisible(tool == "markings");
 		m_skylightRow->setVisible(tool == "skylights");
 		m_wallWindowRow->setVisible(tool == "windows");
 		m_areaRow->setVisible(tool == "areas");
@@ -3885,13 +3886,11 @@ void DesignerWindow::ApplyUnits()
 	const Box boxes[] = {
 		{ m_cellFeet, 2, 20, .5 }, { m_deckFeet, m_plan.IsFighter() ? 4.0 : 8.0, 40, .5 }, { m_floorFeet, .5, 4, .5 }, { m_skin, .5, 10, .5 },
 		{ m_windowSill, 0, 6, .5 }, { m_deskHeight, 2.2, 5.5, .1 }, { m_windowTop, 3, 20, .5 }, { m_emitterSize, 1, 200, .5 },
-		{ m_markingSize, 1, 500, 1 },
 	};
 	const bool wasUpdating = m_updating;
 	m_updating = true;
 	// The emitter width is the view's own setting, not the plan's: kept in feet across the change.
 	const double emitterFeet = m_emitterSize->suffix() == " m" ? m_emitterSize->value() / 0.3048 : m_emitterSize->value();
-	const double markingFeet = m_markingSize->suffix() == " m" ? m_markingSize->value() / 0.3048 : m_markingSize->value();
 	const double brushFeet = m_brushSize->suffix() == " m" ? m_brushSize->value() / 0.3048 : m_brushSize->value();
 	// Kept in the plan, so set again from it after this; only their unit here.
 	const Box more[] = { { m_brushSize, .25, 200, .5 }, { m_texFeet, .25, 1000, .5 }, { m_decalWidth, .5, 2000, 1 },
@@ -3912,7 +3911,6 @@ void DesignerWindow::ApplyUnits()
 		b.box->setSuffix(m_metric ? " m" : " ft");
 	}
 	m_emitterSize->setValue(Shown(emitterFeet));
-	m_markingSize->setValue(Shown(markingFeet));
 	m_brushSize->setValue(Shown(brushFeet));
 	m_updating = wasUpdating;
 	if(m_rooms && m_rooms->currentRow() >= 0)

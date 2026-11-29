@@ -16,6 +16,12 @@
 //          round a curved fuselage.
 // Faces turned away from the projection, and faces hidden behind other parts
 // of the hull, are left out.
+//
+// A decal may instead be one of the owner's markings, which the game draws
+// itself: the empire's flag, the empire's name, the ship's name or the
+// captain's name. It is placed the same way, but the game's marking is one
+// flat panel, so it lies square to the hull where it is aimed (lifted clear
+// of a curved hull under it) and cannot wrap round it or be mirrored.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #ifndef SHIPGEN_DECAL_H
@@ -43,6 +49,10 @@ enum class DecalSides
 struct DecalOptions
 {
 	QString				image;				// An image file.
+	// A marking instead of an image: 1 the owner's empire flag (a panel 2/3 as
+	// high as it is wide), 2 the empire's name, 3 the ship's name, 4 the
+	// captain's name (each 1/4 as high as wide). 0 for an image.
+	int					marking = 0;
 
 	DecalProjection		projection = DecalProjection::Flat;
 
@@ -68,7 +78,7 @@ struct DecalOptions
 
 	bool IsSet() const
 	{
-		return !image.isEmpty();
+		return !image.isEmpty() || (marking >= 1 && marking <= 4);
 	}
 
 	QJsonObject			ToJson() const;
@@ -89,6 +99,13 @@ bool				DecalProjectionFromName(const QString& name, DecalProjection& projection
 QString				DecalSidesName(DecalSides sides);
 bool				DecalSidesFromName(const QString& name, DecalSides& sides);
 
+// A marking's name in the plan file and on the command line (empire-flag,
+// empire-name, ship-name, captain-name), and back (0 when it is none).
+QString				DecalMarkingName(int marking);
+int					DecalMarkingFromName(const QString& name);
+// What a decal is, for lists: the image's file name, or the marking ("Ship name").
+QString				DecalLabel(const DecalOptions& decal);
+
 // Reads +x, -y, top, bottom, port, starboard, front, back, or "x,y,z".
 bool				DecalFromDirection(const QString& text, double& x, double& y, double& z);
 
@@ -106,7 +123,7 @@ struct DecalsApplied
 };
 DecalsApplied		ApplyDecals(AuDesign& design, const QList<DecalOptions>& decals);
 
-// Takes away the decal parts this tool made (named "Decal ..."), so that a
+// Takes away the decal parts and markings this tool made (named "Decal ..."), so that a
 // changed list can be put on again. Returns how many went.
 int					RemoveDecals(AuDesign& design);
 

@@ -342,8 +342,6 @@ private:
 	QDoubleSpinBox*	m_emitterSize = 0;
 	QWidget*		m_weaponRow = 0;		// Shown with the weapon emitter tool.
 	QComboBox*		m_weaponBay = 0;
-	QWidget*		m_markingRow = 0;		// Shown with the empire flag tool.
-	QComboBox*		m_markingKind = 0;
 	QWidget*		m_wallWindowRow = 0;	// Shown with the window tool.
 	QComboBox*		m_wallWindowStyle = 0;	// PlanDoor::style of windows put in.
 	QWidget*		m_skylightRow = 0;		// Shown with the ceiling window tool.
@@ -380,7 +378,6 @@ private:
 	class QTimer*	m_brushTimer = 0;
 	bool			m_stroking = false;
 	QLabel*			m_finishNote = 0;
-	QDoubleSpinBox*	m_markingSize = 0;
 
 	// The paint page.
 	QListWidget*	m_palette = 0;
@@ -463,6 +460,8 @@ private:
 	QWidget*		m_decalBox = 0;
 	// A new decal from an image file (the Add button, or an image dropped on the box).
 	void			AddDecalImage(const QString& file);
+	// Any new decal or marking: into the plan, picked, put on the built blueprint.
+	void			AddDecalEntry(const DecalOptions& decal);
 	QListWidget*	m_decalList = 0;
 	QWidget*		m_decalForm = 0;
 	QComboBox*		m_decalProjection = 0;

@@ -477,6 +477,150 @@ bool BuildDecal(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint& 
 	return true;
 }
 
+// One marking's panel: where the projection meets the hull, square to the
+// hull's surface under it (its faces' normals over the panel, averaged), its
+// up as a decal's would be there, lifted so no part of it is inside a curved
+// hull. As the game's own designer makes one (MakeScreen, FlattenVertices).
+bool BuildMarking(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint& mx, const DecalOptions& opts,
+		AuScScreen& screen, QString& where, QString& error)
+{
+	AuPoint from(opts.fromX, opts.fromY, opts.fromZ);
+	if(from.Length() < 1e-9)
+	{
+		error = "the marking has no direction";
+		return false;
+	}
+	from = Unit(from);
+	const AuPoint aim = opts.haveAim ? AuPoint(opts.aimX, opts.aimY, opts.aimZ) : (mn + mx) * .5;
+	const double reach = (mx - mn).Length() * 2 + 100;
+	const double w = opts.width, h = w * (opts.marking >= 2 ? .25 : 2. / 3.);
+	Frame f;
+	f.d = -from;
+	if(!FirstHit(hull, aim - f.d * reach, f.d, f.C))
+	{
+		error = "the marking's projection does not meet the hull";
+		return false;
+	}
+	ImageAxes(f, opts.rotate, false);
+	// The surface under the panel: the faces met by rays along the projection
+	// over it.
+	AuPoint sum(0, 0, 0);
+	for(int i = -1; i <= 1; ++i)
+		for(int j = -1; j <= 1; ++j)
+		{
+			const AuPoint p = f.C + f.r * (i * w * .4) + f.u * (j * h * .4);
+			double best = 1e30;
+			const HullTri* met = 0;
+			for(const HullTri& t : hull)
+			{
+				double dist;
+				if(RayHits(p - f.d * reach, f.d, t, dist) && dist < best)
+				{
+					best = dist;
+					met = &t;
+				}
+			}
+			if(met && met->fn.Dot(from) > 0)
+				sum = sum + met->fn * (i == 0 && j == 0 ? 2.0 : 1.0);
+		}
+	const AuPoint n = sum.Length() > 1e-9 ? Unit(sum) : from;
+	f.d = -n;
+	ImageAxes(f, opts.rotate, false);
+	// Clear of the hull: over a grid on the panel, how far out the hull
+	// comes (only near it: a fin further out is not under it).
+	double lift = 0;
+	for(int i = 0; i <= 4; ++i)
+		for(int j = 0; j <= 4; ++j)
+		{
+			const AuPoint p = f.C + f.r * ((i / 4.0 - .5) * w) + f.u * ((j / 4.0 - .5) * h);
+			for(const HullTri& t : hull)
+			{
+				double dist;
+				if(RayHits(p + n * reach, -n, t, dist))
+				{
+					const double out = reach - dist;
+					if(out > lift && out < qMax(w, h) * .5 + 2.0)
+						lift = out;
+				}
+			}
+		}
+	const AuPoint centre = f.C + n * (lift + .1);
+	screen.MakeScreen(AuPoint(-w / 2, -h / 2, 0), AuPoint(w / 2, h / 2, 0), AuMatrix4x4());
+	screen.Transform(AuMatrix4x4(centre, f.r, f.u));
+	screen.FlattenVertices();
+	screen.SetFaceSelfIllumination(float(qBound(0.0, opts.selfLit, 1.0)));
+	if(opts.opacity < 1)
+		screen.SetFaceOpacity(float(qBound(0.05, opts.opacity, 1.0)));
+	where = QString("centre %1, %2, %3 ft").arg(centre.x, 0, 'f', 1).arg(centre.y, 0, 'f', 1).arg(centre.z, 0, 'f', 1);
+	return true;
+}
+
+// The marking(s) of one entry: the one aimed, and its copy on the other side.
+bool AddMarking(AuDesign& design, const DecalOptions& opts, DecalResult& result, QString& error)
+{
+	if(opts.width <= 0)
+	{
+		error = "the marking needs a width above 0";
+		return false;
+	}
+	AuPoint mn, mx;
+	QVector<HullTri> hull = HullTriangles(design, mn, mx);
+	if(hull.isEmpty())
+	{
+		error = "the design has no hull to put a marking on";
+		return false;
+	}
+	QList<DecalOptions> sides;
+	sides << opts;
+	if(opts.sides != DecalSides::One)
+	{
+		// The game writes a name the right way round on both sides.
+		const double cx = (mn.x + mx.x) * .5;
+		DecalOptions other = opts;
+		other.fromX = -opts.fromX;
+		if(opts.haveAim)
+			other.aimX = 2 * cx - opts.aimX;
+		if(opts.sides == DecalSides::BothMirrored)
+			other.rotate = -opts.rotate;
+		sides << other;
+	}
+	QList<AuScPart*> made;
+	for(int i = 0; i < sides.size(); ++i)
+	{
+		AuScPart* part = AuScPart::Create(opts.marking == 2 ? AuScPart::Part_EmpireName
+				: opts.marking == 3 ? AuScPart::Part_ShipName : opts.marking == 4 ? AuScPart::Part_CaptName
+				: AuScPart::Part_EmpireFlag);
+		AuScScreen* screen = dynamic_cast<AuScScreen*>(part);
+		QString where, sideError;
+		if(!screen || !BuildMarking(hull, mn, mx, sides.at(i), *screen, where, sideError))
+		{
+			delete part;
+			if(i == 0)
+			{
+				qDeleteAll(made);
+				error = screen ? sideError : QString("the engine has no such marking");
+				return false;
+			}
+			result.notes << QString("the copy on the other side was left out: %1.").arg(sideError);
+			continue;
+		}
+		screen->SetGroupName("Decal " + DecalLabel(opts));
+		made << part;
+	}
+	for(AuScPart* part : made)
+	{
+		if(part->IsValid() && design.Parts().AddPart(*part))
+		{
+			result.faces++;
+			result.parts++;
+		}
+		else
+			result.notes << "the game did not take one of the markings.";
+		delete part;
+	}
+	return result.parts > 0;
+}
+
 } // namespace
 
 QString DecalProjectionName(DecalProjection projection)
@@ -494,6 +638,39 @@ bool DecalProjectionFromName(const QString& name, DecalProjection& projection)
 	else
 		return false;
 	return true;
+}
+
+QString DecalMarkingName(int marking)
+{
+	switch(marking)
+	{
+	case 1: return "empire-flag";
+	case 2: return "empire-name";
+	case 3: return "ship-name";
+	case 4: return "captain-name";
+	default: return QString();
+	}
+}
+
+int DecalMarkingFromName(const QString& name)
+{
+	const QString n = name.trimmed().toLower();
+	for(int i = 1; i <= 4; ++i)
+		if(n == DecalMarkingName(i))
+			return i;
+	return n == "flag" ? 1 : 0;
+}
+
+QString DecalLabel(const DecalOptions& decal)
+{
+	switch(decal.marking)
+	{
+	case 1: return "Empire flag";
+	case 2: return "Empire name";
+	case 3: return "Ship name";
+	case 4: return "Captain's name";
+	default: return QFileInfo(decal.image).fileName();
+	}
 }
 
 QString DecalSidesName(DecalSides sides)
@@ -553,7 +730,10 @@ bool DecalFromDirection(const QString& text, double& x, double& y, double& z)
 QJsonObject DecalOptions::ToJson() const
 {
 	QJsonObject o;
-	o["image"] = image;
+	if(marking)
+		o["marking"] = DecalMarkingName(marking);
+	else
+		o["image"] = image;
 	o["projection"] = DecalProjectionName(projection);
 	o["from"] = QJsonArray{ fromX, fromY, fromZ };
 	if(haveAim)
@@ -578,6 +758,7 @@ DecalOptions DecalOptions::FromJson(const QJsonObject& o)
 {
 	DecalOptions d;
 	d.image = o.value("image").toString();
+	d.marking = DecalMarkingFromName(o.value("marking").toString());
 	DecalProjectionFromName(o.value("projection").toString("flat"), d.projection);
 	const QJsonArray from = o.value("from").toArray();
 	if(from.size() == 3)
@@ -625,6 +806,8 @@ double DesignSizePercent(const AuDesign& design)
 
 bool AddDecal(AuDesign& design, const DecalOptions& opts, DecalResult& result, QString& error)
 {
+	if(opts.marking)
+		return AddMarking(design, opts, result, error);
 	if(opts.image.trimmed().startsWith('#'))
 	{
 		error = "a decal needs an image file, not a colour";
@@ -791,7 +974,7 @@ DecalsApplied ApplyDecals(AuDesign& design, const QList<DecalOptions>& decals)
 			out.notes << r.notes;
 		}
 		else
-			out.warnings << QString("Decal %1 was left out: %2.").arg(QFileInfo(d.image).fileName(), error);
+			out.warnings << QString("%1 %2 was left out: %3.").arg(d.marking ? "The marking" : "Decal", DecalLabel(d), error);
 	}
 	return out;
 }
@@ -800,7 +983,8 @@ int RemoveDecals(AuDesign& design)
 {
 	QList<quint16> ids;
 	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
-		if(it.value() && it.value()->IsDecal() && it.value()->GroupName().startsWith("Decal "))
+		if(it.value() && (it.value()->IsDecal() || dynamic_cast<const AuScScreen*>(it.value()))
+				&& it.value()->GroupName().startsWith("Decal "))
 			ids << it.key();
 	for(quint16 id : ids)
 	{

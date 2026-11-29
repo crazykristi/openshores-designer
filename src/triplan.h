@@ -409,6 +409,10 @@ struct PlanPaint
 	float	reflect = 0.f;		// Specular intensity, 0 to 1.
 	QColor	glow;				// Added light at every corner; invalid or black for none.
 	int		effect = 0;			// SURFACE_EFFECT (aumath/auscface.h); 0 for none.
+	// How dense the effect is, 0 to 1: the game's Effect Density, stored as
+	// the effect intensity of every vertex of the face (issue #17; a
+	// blueprint saved by the game at 0.5 has 0.5 at every vertex).
+	float	effectDensity = 1.f;
 	// A texture instead of plain paint (the user, 2026-11-17): one of the
 	// game's library textures (texLib, an id as in TEXTURE_LIBRARY.md) or an
 	// image file of one's own (texFile; the game holds at most 256 pixels a

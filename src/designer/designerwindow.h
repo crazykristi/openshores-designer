@@ -356,6 +356,7 @@ private:
 	QSpinBox*		m_reflect = 0;			// Percent.
 	QPushButton*	m_glow = 0;
 	QComboBox*		m_effect = 0;
+	QSpinBox*		m_effectDensity = 0;	// Percent; the effect's density.
 	// The texture of the colour picked (PlanPaint::texLib, texFile, wrap, ...).
 	QComboBox*		m_texKind = 0;		// Plain paint, a game texture, an image of one's own.
 	QComboBox*		m_texLib = 0;

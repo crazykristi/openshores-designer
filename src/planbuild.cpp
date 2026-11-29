@@ -1828,6 +1828,9 @@ void ApplyPaint(AuScFace& face, const TriPlan& plan, int paint)
 	// Where on the face the effect's picture goes: without it every point
 	// of the face showed the same corner pixel of it.
 	ProjectEffect(face);
+	if(face.Effect() != EFF_None && p.effectDensity < 1.f)
+		for(int v = 0; v < face.VertexCount(); ++v)
+			face.SetVertexEffectIntensity(v, qBound(0.f, p.effectDensity, 1.f));
 	if(p.HasGlow())
 		for(int v = 0; v < face.VertexCount(); ++v)
 			face.SetVertexGlow(v, p.glow);

@@ -2621,6 +2621,26 @@ PYEOF
 			grep -E 'Decal|Errors' "$WORK/plan/mark.txt"; grep -E 'Decal' "$WORK/plan/mark-parts.txt"; cat "$WORK/plan/mark2.txt"
 		fi
 	fi
+	# Effect density (#17): the game stores it as the effect intensity of
+	# every vertex. A base coat with Life Support at density 0.5 gives 0.5 at
+	# every vertex of every face with the effect, and a name the game does not
+	# have is refused.
+	cp "$WORK/plan/example.json" "$WORK/plan/density.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/density.json" set_paint '{"index":0,"effect":"Life Support","effectDensity":0.5}' > "$WORK/plan/density-tool.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/density.json" --out "$WORK/plan/density.SoH" > "$WORK/plan/density.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/plan/density.SoH" --where > "$WORK/plan/density-faces.txt" 2>&1
+	if grep -q 'at density 0.5' "$WORK/plan/density-tool.txt" && grep -q '"effectDensity": 0.5' "$WORK/plan/density.json" &&
+			grep -q 'effect Life Support .* intensity 0.50..0.50' "$WORK/plan/density-faces.txt" &&
+			! grep 'effect Life Support' "$WORK/plan/density-faces.txt" | grep -v -q 'intensity 0.50..0.50' &&
+			! "$SHIPGEN" plan-tool "$WORK/plan/density.json" set_paint '{"index":0,"effect":"Warp Core"}' > /dev/null 2>&1; then
+		pass=$((pass+1))
+		echo "  ok    effect density 0.5 on every vertex of the effect's faces"
+		check "effect density" "$WORK/plan/density.SoH"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  effect density"
+		cat "$WORK/plan/density-tool.txt"; grep -i 'effect' "$WORK/plan/density-faces.txt" | head
+	fi
 	# A turbolift: a "Turbo Lift" room on the same 2 by 2 cells of both decks,
 	# with a wide door into the hall on deck 1 and a door into the bridge on
 	# deck 2, is one lift car with a stop and a lift door on each deck. A car

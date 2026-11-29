@@ -224,7 +224,8 @@ QString FinishSummary(const PlanPaint& p)
 	if(p.HasGlow())
 		parts << "glows";
 	if(p.effect > 0 && p.effect < EFF_Count)
-		parts << SurfaceEffectName(SURFACE_EFFECT(p.effect));
+		parts << SurfaceEffectName(SURFACE_EFFECT(p.effect)) +
+				(p.effectDensity < 1.f ? QString(" %1 %").arg(qRound(p.effectDensity * 100.f)) : QString());
 	return parts.join(", ");
 }
 
@@ -2181,6 +2182,9 @@ QWidget* DesignerWindow::MakePaintPage()
 	m_effect->setToolTip("One of the game's animated surfaces. They move when the system they are named after "
 						 "works (the shield effect when the shields are up, for instance).");
 	form->addRow("Effect:", m_effect);
+	m_effectDensity = percent("Effect density, as in the game's designer: how much of the effect shows, from 0 % "
+							  "to all of it at 100 %.");
+	form->addRow("Effect density:", m_effectDensity);
 	m_finishNote = new QLabel;
 	m_finishNote->setWordWrap(true);
 	m_finishNote->setStyleSheet("color: #c08000;");
@@ -2432,6 +2436,9 @@ QWidget* DesignerWindow::MakePaintPage()
 	});
 	connect(m_effect, QOverload<int>::of(&QComboBox::activated), this, [this](int v) {
 		EditFinish([v](PlanPaint& p) { p.effect = v; });
+	});
+	connect(m_effectDensity, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+		EditFinish([v](PlanPaint& p) { p.effectDensity = float(v) / 100.f; });
 	});
 	connect(m_glow, &QPushButton::clicked, this, [this]() {
 		const int row = m_palette->currentRow();
@@ -4775,6 +4782,8 @@ void DesignerWindow::RefreshFinish()
 	controls << m_finishPreset << m_transparency << m_selfLit << m_shine << m_reflect << m_glow << m_effect;
 	for(QWidget* w : controls)
 		w->setEnabled(valid);
+	m_effectDensity->setEnabled(valid && p.effect > 0);
+	m_effectDensity->setValue(qRound(p.effectDensity * 100.f));
 	m_transparency->setValue(qRound((1.f - p.opacity) * 100.f));
 	m_selfLit->setValue(qRound(p.selfLit * 100.f));
 	m_shine->setValue(p.shine);
@@ -4878,7 +4887,7 @@ void DesignerWindow::EditFinish(const std::function<void(PlanPaint&)>& change)
 	change(p);
 	const PlanPaint& old = m_plan.palette.at(row);
 	if(p.opacity == old.opacity && p.selfLit == old.selfLit && p.shine == old.shine && p.reflect == old.reflect &&
-			p.glow == old.glow && p.effect == old.effect)
+			p.glow == old.glow && p.effect == old.effect && p.effectDensity == old.effectDensity)
 		return;
 	OnAboutToChange();
 	m_plan.palette[row] = p;

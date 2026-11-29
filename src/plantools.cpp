@@ -25,6 +25,7 @@
 #include "shipgen.h"
 #include "triplan.h"
 #include "augleffects.h"
+#include "auscface.h"
 
 QColor RoomColour(int index)
 {
@@ -71,6 +72,7 @@ namespace
 {
 
 QString PaintSummary(const PlanPaint& p);
+QString EffectNameList();
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // The schemas.
@@ -475,6 +477,9 @@ QJsonArray PlanToolDefinitions()
 		p["reflect"] = Prop("number", "Specular intensity, 0 to 1.");
 		p["selfLit"] = Prop("number", "0 lit by the world, 1 lit by itself (shows in the dark).");
 		p["glow"] = Prop("string", "A glow colour as #rrggbb, or none.");
+		p["effect"] = Prop("string", "One of the game's animated surfaces, by name or number: " + EffectNameList() +
+						   "; none for no effect.");
+		p["effectDensity"] = Prop("number", "How dense the effect is, 0 to 1 (the game's Effect Density); 1 if left out.");
 		p["livery"] = Prop("boolean", "Keep this colour's edges sharp where they are drawn (a painted pattern, a stripe); "
 						   "costs hull faces.");
 		tools << Tool("set_paint", "Adds or changes a paint in the plan's palette: a colour, an empire colour or a library "
@@ -1966,6 +1971,31 @@ int PaintArg(const TriPlan& plan, const QJsonObject& args)
 	throw Fail{ QString("There is no paint \"%1\". The palette: %2.").arg(name, names.join(", ")) };
 }
 
+// The surface effects by name, for set_paint.
+QString EffectNameList()
+{
+	QStringList names;
+	for(int e = 1; e < EFF_Count; ++e)
+		names << SurfaceEffectName(SURFACE_EFFECT(e));
+	return names.join(", ");
+}
+
+// A surface effect from its name (any case, spaces optional) or number.
+int EffectArg(const QString& text)
+{
+	bool isNumber = false;
+	const int n = text.toInt(&isNumber);
+	if(isNumber && n >= 0 && n < EFF_Count)
+		return n;
+	const QString want = text.simplified().remove(' ').toLower();
+	if(want == "none" || want == "noeffect" || want.isEmpty())
+		return 0;
+	for(int e = 1; e < EFF_Count; ++e)
+		if(SurfaceEffectName(SURFACE_EFFECT(e)).remove(' ').toLower() == want)
+			return e;
+	throw Fail{ QString("There is no effect \"%1\". The effects: %2.").arg(text, EffectNameList()) };
+}
+
 QString PaintSummary(const PlanPaint& p)
 {
 	QStringList what;
@@ -1984,6 +2014,9 @@ QString PaintSummary(const PlanPaint& p)
 		what << QString("self-lit %1").arg(p.selfLit);
 	if(p.HasGlow())
 		what << "glow " + p.glow.name();
+	if(p.effect > 0 && p.effect < EFF_Count)
+		what << QString("effect %1%2").arg(SurfaceEffectName(SURFACE_EFFECT(p.effect)))
+				.arg(p.effectDensity < 1.f ? QString(" at density %1").arg(p.effectDensity) : QString());
 	if(p.livery)
 		what << "livery";
 	return what.join(", ");
@@ -2090,6 +2123,10 @@ PlanToolResult SetPaint(TriPlan& plan, const QJsonObject& args)
 		p.selfLit = float(qBound(0.0, NumArg(args, "selfLit", 0), 1.0));
 	if(Has(args, "glow"))
 		p.glow = StrArg(args, "glow") == "none" ? QColor() : ColourArg(args, "glow");
+	if(Has(args, "effect"))
+		p.effect = EffectArg(StrArg(args, "effect"));
+	if(Has(args, "effectDensity"))
+		p.effectDensity = float(qBound(0.0, NumArg(args, "effectDensity", 1), 1.0));
 	if(Has(args, "livery"))
 		p.livery = BoolArg(args, "livery", false);
 	if(index < 0)

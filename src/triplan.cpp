@@ -2564,6 +2564,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["glow"] = ColourName(p.glow);
 		if(p.effect != 0)
 			o["effect"] = p.effect;
+		if(p.effect != 0 && p.effectDensity < 1.f)
+			o["effectDensity"] = Rounded(p.effectDensity);
 		if(p.HasTexture())
 		{
 			if(p.texLib >= 0)
@@ -3063,6 +3065,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			if(o.contains("glow"))
 				p.glow = QColor(o["glow"].toString());
 			p.effect = qMax(0, o["effect"].toInt(0));		// Checked against the engine when built.
+			p.effectDensity = float(qBound(0.0, o["effectDensity"].toDouble(1.0), 1.0));
 			p.texLib = o["texture"].toInt(-1);
 			p.texFile = p.texLib >= 0 ? QString() : o["textureFile"].toString();
 			p.wrap = o["wrap"].toString("face");

@@ -45,6 +45,11 @@
 #include "names.h"
 #include "shipgen.h"
 
+#ifdef SHIPGEN_HAVE_MANIFOLD
+// The Manifold library's C interface (Apache-2.0): its C++ one needs C++17.
+#include <manifold/manifoldc.h>
+#endif
+
 namespace {
 
 // A triangle mesh with shared vertices and a paint index per face.
@@ -65,6 +70,88 @@ struct IndexedMesh
 		return len > 1e-12 ? n / len : AuPoint(0, 0, 0);
 	}
 };
+
+// One closed surface round two closed meshes that overlap: their union, by
+// the Manifold library (a hull drawn or walled in beside a model's own faces,
+// PlanModel::hullFrom "joined"). Each must be closed and its faces turned
+// outwards (counter-clockwise seen from outside). The paint is left 0 for
+// the caller to paint again. False, with why, if it cannot be done.
+bool JoinMeshes(const IndexedMesh& a, const IndexedMesh& b, IndexedMesh& out, QString& why)
+{
+#ifdef SHIPGEN_HAVE_MANIFOLD
+	auto toManifold = [](const IndexedMesh& m) {
+		std::vector<double> verts;
+		verts.reserve(m.v.size() * 3);
+		for(const AuPoint& p : m.v)
+		{
+			verts.push_back(p.x);
+			verts.push_back(p.y);
+			verts.push_back(p.z);
+		}
+		std::vector<uint64_t> tris(m.f.begin(), m.f.end());
+		ManifoldMeshGL64* gl = manifold_meshgl64(manifold_alloc_meshgl64(), verts.data(), m.v.size(), 3,
+				tris.data(), m.Faces());
+		// Corners at the same place are one (the meshes may repeat them).
+		ManifoldMeshGL64* merged = manifold_meshgl64_merge(manifold_alloc_meshgl64(), gl);
+		ManifoldManifold* solid = manifold_of_meshgl64(manifold_alloc_manifold(), merged);
+		manifold_delete_meshgl64(gl);
+		manifold_delete_meshgl64(merged);
+		return solid;
+	};
+	auto failed = [](ManifoldManifold* s) {
+		switch(manifold_status(s))
+		{
+		case MANIFOLD_NO_ERROR: return QString();
+		case MANIFOLD_NOT_MANIFOLD: return QString("it is not one closed surface");
+		case MANIFOLD_NON_FINITE_VERTEX: return QString("it has a corner at no real place");
+		default: return QString("Manifold error %1").arg(int(manifold_status(s)));
+		}
+	};
+	ManifoldManifold* sa = toManifold(a);
+	ManifoldManifold* sb = toManifold(b);
+	QString problem = failed(sa);
+	if(!problem.isEmpty())
+		problem = "the model's faces: " + problem;
+	else if(!(problem = failed(sb)).isEmpty())
+		problem = "what stands out of it: " + problem;
+	ManifoldManifold* joined = 0;
+	if(problem.isEmpty())
+	{
+		joined = manifold_union(manifold_alloc_manifold(), sa, sb);
+		problem = failed(joined);
+		if(problem.isEmpty() && manifold_num_tri(joined) == 0)
+			problem = "nothing was left";
+	}
+	if(problem.isEmpty())
+	{
+		ManifoldMeshGL64* gl = manifold_get_meshgl64(manifold_alloc_meshgl64(), joined);
+		const size_t nProps = manifold_meshgl64_num_prop(gl);
+		std::vector<double> props(manifold_meshgl64_vert_properties_length(gl));
+		std::vector<uint64_t> tris(manifold_meshgl64_tri_length(gl));
+		manifold_meshgl64_vert_properties(props.data(), gl);
+		manifold_meshgl64_tri_verts(tris.data(), gl);
+		manifold_delete_meshgl64(gl);
+		out = IndexedMesh();
+		for(size_t i = 0; nProps >= 3 && i + 2 < props.size(); i += nProps)
+			out.v << AuPoint(props[i], props[i + 1], props[i + 2]);
+		for(uint64_t t : tris)
+			out.f << int(t);
+		out.paint.fill(0, out.Faces());
+	}
+	manifold_delete_manifold(sa);
+	manifold_delete_manifold(sb);
+	if(joined)
+		manifold_delete_manifold(joined);
+	why = problem;
+	return problem.isEmpty();
+#else
+	Q_UNUSED(a);
+	Q_UNUSED(b);
+	Q_UNUSED(out);
+	why = "this build has no Manifold library";
+	return false;
+#endif
+}
 
 // The vertices of the plan: grid corners and cell middles, on levels. A
 // corner (ix, iy) is at half-cell (2ix, 2iy), a middle at (2cx+1, 2cy+1).
@@ -6044,6 +6131,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	IndexedMesh mesh;
 	bool directModel = false;		// The model's own faces (DirectModelMesh), not a grid copy.
 	bool extraParts = false;		// And separate closed surfaces beside it (PlanHull::shell).
+	bool joinedParts = false;		// Or joined to it in one surface ("joined").
 	int modelFaces = 0;				// The model's own faces, when they are the hull.
 	tell(modelSolid ? "Shaping the hull from the model" : "Building the hull from the drawn triangles");
 	if(modelSolid)
@@ -6055,7 +6143,8 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		// where they can be, with what stands out as parts of their own
 		// ("parts"), or the grid.
 		const QString from = plan.model.hullFrom;
-		const bool withParts = from == "parts";
+		const bool joining = from == "joined";
+		const bool withParts = from == "parts" || joining;
 		QString why;
 		QVector<char> standOut;
 		if(tris && from != "grid" && DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0))
@@ -6070,15 +6159,36 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 			{
 				tell("Building what stands out of the model");
 				IndexedMesh extra = ModelHullMesh(plan, *modelSolid, tris.get(), progress, &standOut);
-				const int base = mesh.v.size();
-				mesh.v << extra.v;
-				for(int i : extra.f)
-					mesh.f << base + i;
-				mesh.paint << extra.paint;
-				extraParts = true;
-				out.notes << QString("Standing out of the model, built as hull parts of their own: %1 hull triangle(s) drawn "
-									 "by hand and %2 room triangle(s) poking out (%3 faces before simplifying).")
-						.arg(hand).arg(rooms).arg(extra.Faces());
+				// "joined": one surface round both (the paint is put back
+				// everywhere below, as on the model's own faces); else, or if
+				// that fails, beside it as parts of their own.
+				IndexedMesh joined;
+				QString whyNot;
+				if(joining)
+					tell("Joining it to the model");
+				if(joining && JoinMeshes(mesh, extra, joined, whyNot))
+				{
+					mesh = joined;
+					joinedParts = true;
+					out.notes << QString("Standing out of the model, joined to it in one surface (experimental): %1 hull "
+										 "triangle(s) drawn by hand and %2 room triangle(s) poking out; %3 faces before "
+										 "simplifying.").arg(hand).arg(rooms).arg(mesh.Faces());
+				}
+				else
+				{
+					if(joining)
+						out.notes << QString("What stands out of the model could not be joined to it (%1), so it is built "
+											 "beside it as hull parts of their own.").arg(whyNot);
+					const int base = mesh.v.size();
+					mesh.v << extra.v;
+					for(int i : extra.f)
+						mesh.f << base + i;
+					mesh.paint << extra.paint;
+					extraParts = true;
+					out.notes << QString("Standing out of the model, built as hull parts of their own: %1 hull triangle(s) drawn "
+										 "by hand and %2 room triangle(s) poking out (%3 faces before simplifying).")
+							.arg(hand).arg(rooms).arg(extra.Faces());
+				}
 			}
 		}
 		else
@@ -6111,7 +6221,9 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	if(directModel)
 		out.notes << QString("The hull is the model %1, its own faces (%2)%3.")
 				.arg(QFileInfo(plan.model.file).fileName()).arg(modelFaces)
-				.arg(extraParts ? QString(", with what stands out of it beside it") : QString(": the rooms fit inside it"));
+				.arg(extraParts ? QString(", with what stands out of it beside it")
+						: joinedParts ? QString(", joined with what stands out of it in one surface")
+						: QString(": the rooms fit inside it"));
 	else if(modelSolid)
 		out.notes << QString("The hull is the model %1 (with a wall round the rooms): %2 faces before shaping.")
 				.arg(QFileInfo(plan.model.file).fileName()).arg(mesh.Faces());

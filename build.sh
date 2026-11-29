@@ -225,6 +225,29 @@ else
 	echo "==> No Assimp (pkg-config assimp): only stl, obj and 3ds models can be read"
 fi
 
+# The Manifold library (Apache-2.0), when it is installed, joins what stands
+# out of a model hull to the model in one surface (hullFrom "joined"). Its C
+# interface is used, so the C++11 build stays as it is. SHIPGEN_MANIFOLD=0
+# builds without it; MANIFOLD_LIBS overrides the libraries (a static build).
+if [ "${SHIPGEN_MANIFOLD:-1}" != "0" ] && "${PKG_CONFIG:-pkg-config}" --exists manifold 2>/dev/null; then
+	MANIFOLD_CFLAGS="-DSHIPGEN_HAVE_MANIFOLD $("${PKG_CONFIG:-pkg-config}" --cflags-only-I manifold)"
+	CXXFLAGS="$CXXFLAGS $MANIFOLD_CFLAGS"
+	CXXFLAGS_TOOL="$CXXFLAGS_TOOL $MANIFOLD_CFLAGS"
+	if [ -z "${MANIFOLD_LIBS:-}" ]; then
+		MANIFOLD_LIBS="$("${PKG_CONFIG:-pkg-config}" --libs-only-L manifold) -lmanifoldc -lmanifold"
+		# Built static (the release containers): Clipper2 is linked in too.
+		manifold_libdir="$("${PKG_CONFIG:-pkg-config}" --variable=libdir manifold)"
+		if [ -f "$manifold_libdir/libmanifold.a" ] && [ ! -e "$manifold_libdir/libmanifold.so" ] &&
+				[ ! -e "$manifold_libdir/libmanifold.dll.a" ]; then
+			MANIFOLD_LIBS="$MANIFOLD_LIBS -lClipper2"
+		fi
+	fi
+	QLIBS="$QLIBS $MANIFOLD_LIBS"
+	echo "==> Manifold $("${PKG_CONFIG:-pkg-config}" --modversion manifold): model hulls can be joined in one surface"
+else
+	echo "==> No Manifold (pkg-config manifold): model hulls cannot be joined in one surface"
+fi
+
 # Compile every .cpp in a directory into objects under $OBJ/<tag>/
 #   compile_tree <tag> <srcdir> <defines...> -- <extra include dirs...>
 compile_tree() {

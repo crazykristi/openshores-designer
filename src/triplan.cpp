@@ -2665,7 +2665,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.model.asHull = m["asHull"].toBool();
 		plan.model.sharp = m["sharp"].toBool();
 		plan.model.hullFrom = m["hullFrom"].toString("fit");
-		if(plan.model.hullFrom != "grid" && plan.model.hullFrom != "parts")
+		if(plan.model.hullFrom != "grid" && plan.model.hullFrom != "parts" && plan.model.hullFrom != "joined")
 			plan.model.hullFrom = "fit";
 		const QJsonArray mirror = m["mirror"].toArray();
 		plan.model.mirrorX = mirror.size() > 0 && mirror.at(0).toBool();

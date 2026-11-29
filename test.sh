@@ -2233,6 +2233,11 @@ PY
 	"$SHIPGEN" build-plan "$WORK/plan/over.json" --out "$WORK/plan/over-fit.SoH" --no-furnish > "$WORK/plan/over-fit.txt" 2>&1
 	"$SHIPGEN" plan-tool "$WORK/plan/over.json" set_settings '{"modelHullFrom":"parts"}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/plan/over.json" --out "$WORK/plan/over-parts.SoH" --no-furnish > "$WORK/plan/over-parts.txt" 2>&1
+	# Joined (the Manifold library): what stands out is one closed surface with the model.
+	"$SHIPGEN" plan-tool "$WORK/plan/over.json" set_settings '{"modelHullFrom":"joined"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/over.json" --out "$WORK/plan/over-joined.SoH" --no-furnish > "$WORK/plan/over-joined.txt" 2>&1
+	joinedHulls=$("$SHIPGEN" parts "$WORK/plan/over-joined.SoH" 2>&1 | grep -cE '^ +[0-9]+  Hull  [0-9]+ tris')
+	"$SHIPGEN" plan-tool "$WORK/plan/over.json" set_settings '{"modelHullFrom":"parts"}' > /dev/null 2>&1
 	sed 's/"sharp": true/"sharp": true, "hullFrom": "grid"/' "$WORK/plan/frommodel.json" > "$WORK/plan/grid.json"
 	"$SHIPGEN" build-plan "$WORK/plan/grid.json" --out "$WORK/plan/grid.SoH" --no-furnish > "$WORK/plan/grid.txt" 2>&1
 	if grep -q 'its own faces' "$WORK/plan/own.txt" && "$SHIPGEN" inspect "$WORK/plan/own.SoH" 2>&1 | qgrep 'closed solid' &&
@@ -2241,9 +2246,12 @@ PY
 			grep -q 'The hull is 2 parts' "$WORK/plan/over-parts.txt" &&
 			! grep -q 'not inside the shaped hull' "$WORK/plan/over-parts.txt" &&
 			grep -q '"hullFrom": "parts"' "$WORK/plan/over.json" &&
-			grep -q 'faces before shaping' "$WORK/plan/grid.txt" && ! grep -q 'its own faces' "$WORK/plan/grid.txt"; then
+			grep -q 'faces before shaping' "$WORK/plan/grid.txt" && ! grep -q 'its own faces' "$WORK/plan/grid.txt" &&
+			grep -q 'joined to it in one surface' "$WORK/plan/over-joined.txt" && [ "$joinedHulls" -eq 1 ] &&
+			"$SHIPGEN" inspect "$WORK/plan/over-joined.SoH" 2>&1 | qgrep 'closed solid' &&
+			! grep -q 'not inside the shaped hull' "$WORK/plan/over-joined.txt"; then
 		pass=$((pass+1))
-		echo "  ok    a sharp model hull from its own faces, with extra parts, or from the grid, as chosen"
+		echo "  ok    a sharp model hull from its own faces, with extra parts, joined, or from the grid, as chosen"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  the model hull is not built from what was chosen"

@@ -5,5 +5,14 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential git file ca-certificates desktop-file-utils \
         qtbase5-dev qtbase5-dev-tools libqt5opengl5-dev libqt5sql5-sqlite \
-        qtwayland5 libqt5svg5 libopenal-dev libgl1-mesa-dev libassimp-dev pkg-config \
+        qtwayland5 libqt5svg5 libopenal-dev libgl1-mesa-dev libassimp-dev pkg-config cmake \
     && rm -rf /var/lib/apt/lists/*
+# The Manifold library (Apache-2.0; joins model hulls in one surface), which
+# Ubuntu 22.04 does not have: built from source as static libraries, with its
+# C interface (which needs its 2D part and Clipper2, downloaded by its build).
+RUN git clone --depth 1 --branch v3.5.3 https://github.com/elalish/manifold.git /tmp/manifold \
+    && cmake -S /tmp/manifold -B /tmp/manifold/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DMANIFOLD_TEST=OFF -DMANIFOLD_PAR=OFF -DMANIFOLD_CBIND=ON \
+        -DMANIFOLD_CROSS_SECTION=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
+    && cmake --build /tmp/manifold/build -j"$(nproc)" && cmake --install /tmp/manifold/build \
+    && rm -rf /tmp/manifold

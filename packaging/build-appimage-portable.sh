@@ -11,7 +11,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="${CONTAINER_ENGINE:-$(command -v podman || command -v docker)}"
-IMAGE=shipgen-ubuntu22
+# Tagged with its Containerfile's hash: a changed Containerfile (a new
+# library, say) makes a new image instead of using the old one.
+IMAGE=shipgen-ubuntu22:$(sha256sum "$HERE/packaging/containers/Containerfile.linux" | cut -c1-12)
 OUTDIR="$HERE/build/ubuntu-22.04"
 
 if ! "$ENGINE" image exists "$IMAGE" 2>/dev/null && ! "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then

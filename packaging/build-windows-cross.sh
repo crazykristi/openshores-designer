@@ -12,7 +12,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="${CONTAINER_ENGINE:-$(command -v podman || command -v docker)}"
-IMAGE=shipgen-windows
+# Tagged with its Containerfile's hash: a changed Containerfile (a new
+# library, say) makes a new image instead of using the old one.
+IMAGE=shipgen-windows:$(sha256sum "$HERE/packaging/containers/Containerfile.windows" | cut -c1-12)
 VERSION="$(sed -n 's/^#define SHIPGEN_VERSION "\(.*\)"$/\1/p' "$HERE/src/version.h")"
 
 if ! "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then

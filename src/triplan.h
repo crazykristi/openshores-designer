@@ -442,6 +442,8 @@ struct PlanModel
 	//             a little; works for any model),
 	//  "fit"    - the model's own faces when it is closed and nothing drawn
 	//             stands out of it, else the grid (the default),
+	//  "joined" - as "parts", but joined to the model in one surface (the
+	//             Manifold library; "parts" in a build without it),
 	//  "parts"  - the model's own faces, and what stands out of it (hull drawn
 	//             by hand, rooms poking out) as hull parts of their own.
 	QString	hullFrom = "fit";

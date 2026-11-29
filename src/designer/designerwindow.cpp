@@ -1064,8 +1064,12 @@ QWidget* DesignerWindow::MakeHullPage()
 	m_modelHullFrom->setItemData(1, "The model's own faces, and what stands out of it (hull drawn by hand, the walls of "
 								 "rooms poking out) as hull parts of their own, overlapping the model. The face "
 								 "budget is shared between them.", Qt::ToolTipRole);
+	m_modelHullFrom->addItem("Model's faces + extra, joined", "joined");
+	m_modelHullFrom->setItemData(2, "As with extra parts, but what stands out of the model is joined to it in one "
+								 "surface, one hull part (experimental). If they cannot be joined, the notes say why "
+								 "and it is built as extra parts.", Qt::ToolTipRole);
 	m_modelHullFrom->addItem("Grid of cubes", "grid");
-	m_modelHullFrom->setItemData(2, "The model rebuilt from cubes a quarter of a cell across, with the rooms' walls: "
+	m_modelHullFrom->setItemData(3, "The model rebuilt from cubes a quarter of a cell across, with the rooms' walls: "
 								 "works for any model (open ones too), but rounds the edges a little and fills "
 								 "hollows.", Qt::ToolTipRole);
 	m_modelHullFrom->setToolTip("What a sharp model hull is built from. Hover over a choice in the list for how it works.");

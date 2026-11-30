@@ -393,7 +393,9 @@ void StyleCruiser(Canvas& cv, const StyleInput& in)
 	{
 		const double h = qMax(3.0, h0 - d);
 		const double xa = d * rng.Int(1, 2), xb = cv.W - d * rng.Int(2, 4);
-		const double tip = 1;
+		// The top deck ends in a flat nose, a straight wall for the
+		// bridge's windows (they need a straight cell edge to the outside).
+		const double tip = d == decks - 1 ? qMin(h, 3.0) : 1;
 		QPolygonF p;
 		p << QPointF(xa + 1, yc - h) << QPointF(taper, yc - h) << QPointF(xb, yc - tip) << QPointF(xb, yc + tip)
 		  << QPointF(taper, yc + h) << QPointF(xa + 1, yc + h) << QPointF(xa, yc + h - 1) << QPointF(xa, yc - h + 1);
@@ -468,12 +470,16 @@ void StyleWedge(Canvas& cv, const StyleInput& in)
 			cv.bandDecks << d;
 	}
 	// The tower over the aft part: the bridge on top.
-	const double tw = qBound(6.0, std::round(cv.D * rng.Range(.22, .3)), h0 * 2 - 6);
-	const double tx0 = cv.W * rng.Range(.05, .09) + (layers - 1) * 2, tx1 = tx0 + qMax(14.0, cv.W * rng.Range(.18, .24));
-	cv.Box(layers, tx0, yc - tw / 2, tx1, yc + tw / 2, 1.5);
+	// On whole cells, so that its walls are straight cell edges the bridge's
+	// windows can go in.
+	const int tw = 2 * int(qBound(3.0, std::round(cv.D * rng.Range(.15, .2)), h0 - 3));
+	const double tx0 = std::round(cv.W * rng.Range(.05, .09)) + (layers - 1) * 2;
+	const double tx1 = tx0 + std::round(qMax(14.0, cv.W * rng.Range(.18, .24)));
+	const double ty0 = std::floor(yc) - tw / 2;
+	cv.Box(layers, tx0, ty0, tx1, ty0 + tw, 1);
 	const int r = int(yc) - 1;
 	cv.Corridor(layers, int(tx0) + 1, r, int(tx1) - 6, r + 1);
-	cv.accent << qMakePair(layers, QPolygonF(QRectF(tx0, yc - tw / 2, tx1 - tx0, tw)));
+	cv.accent << qMakePair(layers, QPolygonF(QRectF(tx0, ty0, tx1 - tx0, tw)));
 	Core c;
 	c.deckLo = 0;
 	c.deckHi = layers;
@@ -554,7 +560,7 @@ const QList<StyleDef>& Styles()
 		add("building", "stepped", "Stepped tiers", "Tiers that step in every few floors, ending in a spire; "
 				"symmetrical.", "office_block", "Art_Deco_Streamline", StyleStepped);
 		add("building", "courtyard", "Courtyard wings", "Wings round a courtyard: closed, a U or an L; corner "
-				"pavilions.", "residential", "Brutalist_Neo-brutalist", StyleCourtyard);
+				"pavilions.", "barracks", "Brutalist_Neo-brutalist", StyleCourtyard);
 		add("ship", "cruiser", "Cruiser with pods", "A long hull tapering to the bow, the decks narrower upwards, "
 				"engine pods on pylons aft.", "military_frigate", "", StyleCruiser);
 		add("ship", "wedge", "Wedge with a tower", "A wedge narrowing to a point, each deck smaller, a tower aft "

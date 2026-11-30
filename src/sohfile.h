@@ -54,6 +54,7 @@ struct VehicleSpotSave
 	double		rotation = 0;	// The vehicle's turn on the spot, in radians.
 };
 const quint8 kPartTypeVehicleSpot = 93;
+const quint8 kPartTypeItemSpot = 92;		// AuScItemSpot: an icon, commodity, rotation and switch.
 
 // The group name of the placeholder that holds an opaque part's id.
 const char* OpaquePlaceholderGroup();

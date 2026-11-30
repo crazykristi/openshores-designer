@@ -2579,7 +2579,7 @@ PY
 	"$SHIPGEN" build-plan "$WORK/plan/vehicle-bad.json" --out "$WORK/plan/vehicle-bad.SoH" > "$WORK/plan/vehicle-bad.txt" 2>&1
 	"$SHIPGEN" parts "$WORK/plan/vehicle.SoH" > "$WORK/plan/vehicle-parts.txt" 2>&1
 	if grep -q '^Vehicle spots: 1' "$WORK/plan/vehicle.txt" && grep -q 'Errors (0)' "$WORK/plan/vehicle.txt" &&
-			grep -q 'has type 93' "$WORK/plan/vehicle-parts.txt" &&
+			grep -q 'vehicle spot (type 93)' "$WORK/plan/vehicle-parts.txt" &&
 			! grep -q 'Ground Vehicle Parking Spot' "$WORK/plan/vehicle-parts.txt" &&
 			grep -q 'Hovercar.*left out' "$WORK/plan/vehicle-bad.txt" && grep -q '^Parking      : 0$' "$WORK/plan/vehicle-bad.txt"; then
 		pass=$((pass+1))

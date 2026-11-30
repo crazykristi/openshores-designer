@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QHash>
 
+#include <new>
+
 #include "aubddesign.h"
 #include "aubdmodules.h"
 #include "aucrypt.h"
@@ -38,6 +40,9 @@ struct PartRecord
 	quint16	id = 0;
 	quint8	type = 0;
 	bool	known = false;
+	bool	sized = false;	// Not known, but its length is: a newer type whose layout we know.
+	qint16	commodity = 0;	// A vehicle or item spot's.
+	double	rotation = 0;
 	QString	group;
 };
 
@@ -64,15 +69,43 @@ PartRecord ReadPart(const QByteArray& ba, int pos)
 	in.device()->seek(pos);
 	in >> r.id;
 	in >> r.type;
-	if(r.type == AuScPart::Part_Invalid || r.type >= AuScPart::PART_Count)
+	// The game's item spot (92) and vehicle spot (93) are an icon followed by
+	// a commodity and a rotation (AuScItemSpot / AuScVehicleSpot::operator>>),
+	// the item spot with a switch byte after that. Read the icon as a parking
+	// spot, which is an icon and nothing more, and step over the rest.
+	const bool itemSpot = r.type == kPartTypeItemSpot, vehicleSpot = r.type == kPartTypeVehicleSpot;
+	if(!itemSpot && !vehicleSpot && (r.type == AuScPart::Part_Invalid || r.type >= AuScPart::PART_Count))
 		return r;
-	AuScPart* part = AuScPart::Create((AuScPart::PART_TYPE)r.type);
+	AuScPart* part = AuScPart::Create(itemSpot || vehicleSpot ? AuScPart::Part_GroundVehicleParkingSpot
+			: (AuScPart::PART_TYPE)r.type);
 	if(!part)
 		return r;
-	in >> *part;
+	// Bytes that are not a part of this type can ask for a list of any length.
+	try
+	{
+		in >> *part;
+		if(itemSpot || vehicleSpot)
+		{
+			qint16 commodity;
+			double rotation;
+			in >> commodity >> rotation;
+			r.commodity = commodity;
+			r.rotation = rotation;
+			if(itemSpot)
+			{
+				qint8 sw;
+				in >> sw;
+			}
+		}
+	}
+	catch(const std::bad_alloc&)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+	}
 	if(in.status() == QDataStream::Ok)
 	{
-		r.known = true;
+		r.known = !itemSpot && !vehicleSpot;
+		r.sized = !r.known;
 		r.end = (int)in.device()->pos();
 		r.group = part->GroupName();
 	}
@@ -89,7 +122,8 @@ bool LooksLikePart(const QByteArray& ba, int pos)
 	const quint8 type = (quint8)ba[pos + 2];
 	const quint8 bits = (quint8)ba[pos + 3];
 	const quint8 ver = (quint8)ba[pos + 4];
-	return type > AuScPart::Part_Invalid && type < AuScPart::PART_Count
+	return ((type > AuScPart::Part_Invalid && type < AuScPart::PART_Count) || type == kPartTypeItemSpot
+				|| type == kPartTypeVehicleSpot)
 		&& (bits >> 4) == 0x0f && ver >= 0x10 && ver <= kPartSerializeVer;
 }
 
@@ -161,7 +195,7 @@ PartList WalkParts(const QByteArray& ba)
 	while(left > 0)
 	{
 		PartRecord r = ReadPart(ba, pos);
-		if(!r.known)
+		if(!r.known && !r.sized)
 		{
 			// Unknown: look for the next record that holds up.
 			int next = -1;
@@ -170,7 +204,7 @@ PartList WalkParts(const QByteArray& ba)
 				if(!LooksLikePart(ba, q))
 					continue;
 				PartRecord candidate = ReadPart(ba, q);
-				if(!candidate.known)
+				if(!candidate.known && !candidate.sized)
 					continue;
 				if(left - 1 == 1 || LooksLikePart(ba, candidate.end))
 				{
@@ -214,7 +248,17 @@ AuDesign* UnpackChecked(const QByteArray& ba, bool* clean)
 	AuDesign* design = AuDesign::Create((AuDesign::BLUEPRINT_TYPE)designType);
 	if(!design)
 		return 0;
-	in >> *design;
+	// The engine reads on past a part type it does not know, taking what
+	// follows for parts, which can ask for a list of any length.
+	try
+	{
+		in >> *design;
+	}
+	catch(const std::bad_alloc&)
+	{
+		delete design;
+		return 0;
+	}
 	*clean = in.status() == QDataStream::Ok && in.atEnd();
 	return design;
 }
@@ -259,20 +303,29 @@ AuDesign* LoadDesign(const QString& fileName, DesignLoadReport* report)
 	if(ba.isEmpty() || fileType != SOH_FILE_TYPE)
 		return AuDesign::LoadFromFile(fileName, SOH_FILE_TYPE);	// Let the engine have a go.
 
-	bool clean = false;
-	AuDesign* design = UnpackChecked(ba, &clean);
-	if(!design || clean)
-		return design;
-
-	// The engine stopped early. Find out where and step over what it could not read.
+	// Walk the part list first: the engine cannot be trusted with a part
+	// type it does not know, as it reads on past it.
 	PartList list = WalkParts(ba);
+	bool allKnown = list.complete;
+	for(const PartRecord& r : list.records)
+		allKnown = allKnown && r.known;
+	bool clean = false;
+	AuDesign* design = 0;
+	if(allKnown || !list.complete)
+	{
+		design = UnpackChecked(ba, &clean);
+		if(clean || (design && allKnown))
+			return design;
+	}
+
+	// The engine stopped early. Step over what it could not read.
 	rep.partsInFile = list.count;
 	if(!list.complete)
 	{
 		rep.truncated = true;
 		rep.notes << QString("The part list could not be read to the end: the file states %1 parts and "
 							 "only %2 could be read. The design is incomplete.")
-						 .arg(list.count).arg(design->Parts().size());
+						 .arg(list.count).arg(design ? design->Parts().size() : 0);
 		return design;
 	}
 
@@ -289,9 +342,15 @@ AuDesign* LoadDesign(const QString& fileName, DesignLoadReport* report)
 		op.type = r.type;
 		op.record = ba.mid(r.start, r.end - r.start);
 		rep.opaque.append(op);
-		rep.notes << QString("Part %1 has type %2, which this engine build does not know (it knows up to %3). "
-							 "Its %4 bytes are kept as they are and written back on save.")
-						 .arg(r.id).arg(r.type).arg(AuScPart::PART_Count - 1).arg(op.record.size());
+		if(r.sized)
+			rep.notes << QString("Part %1 is a %2 (type %3) for commodity %4, turned %5 degrees, kept as it is and "
+								 "written back on save.")
+							 .arg(r.id).arg(r.type == kPartTypeVehicleSpot ? "vehicle spot" : "item spot").arg(r.type)
+							 .arg(r.commodity).arg(qRound(r.rotation * 180.0 / 3.14159265358979));
+		else
+			rep.notes << QString("Part %1 has type %2, which this engine build does not know (it knows up to %3). "
+								 "Its %4 bytes are kept as they are and written back on save.")
+							 .arg(r.id).arg(r.type).arg(AuScPart::PART_Count - 1).arg(op.record.size());
 	}
 	delete design;
 

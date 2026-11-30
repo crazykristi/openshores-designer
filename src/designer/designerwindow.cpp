@@ -5,6 +5,7 @@
 #include "mesh.h"
 #include "designerwindow.h"
 #include "effects.h"
+#include "folders.h"
 #include "texturepreview.h"
 #include "updater.h"
 #include "interior.h"
@@ -48,6 +49,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QDir>
 #include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
@@ -543,6 +545,8 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 	file->addAction("Save plan &as...", this, SLOT(OnSaveAs()), QKeySequence::SaveAs);
 	file->addSeparator();
 	file->addAction("&Export blueprint (.SoH)...", this, SLOT(OnExport()), QKeySequence("Ctrl+E"));
+	file->addSeparator();
+	file->addAction("&Library folders...", this, [this]() { EditLibraryFolders(this); });
 	file->addSeparator();
 	file->addAction("&Quit", this, SLOT(close()), QKeySequence::Quit);
 	QMenu* edit = menuBar()->addMenu("&Edit");
@@ -2446,13 +2450,14 @@ QWidget* DesignerWindow::MakePaintPage()
 		}
 		if(kind == "file")
 		{
-			const QString file = QFileDialog::getOpenFileName(this, "An image for the texture", QString(),
+			const QString file = QFileDialog::getOpenFileName(this, "An image for the texture", StartFolder(Folder_Image),
 					"Images (*.png *.jpg *.jpeg *.bmp *.gif *.tga *.webp);;All files (*)");
 			if(file.isEmpty())
 			{
 				RefreshTexture();
 				return;
 			}
+			RememberFolder(Folder_Image, file);
 			EditTexture([file](PlanPaint& p) { p.texLib = -1; p.texFile = file; });
 			return;
 		}
@@ -2467,10 +2472,12 @@ QWidget* DesignerWindow::MakePaintPage()
 		EditTexture([lib](PlanPaint& p) { p.texFile.clear(); p.texLib = lib; });
 	});
 	connect(m_texFile, &QPushButton::clicked, this, [this]() {
-		const QString file = QFileDialog::getOpenFileName(this, "An image for the texture", QString(),
+		const QString file = QFileDialog::getOpenFileName(this, "An image for the texture", StartFolder(Folder_Image),
 				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.tga *.webp);;All files (*)");
-		if(!file.isEmpty())
-			EditTexture([file](PlanPaint& p) { p.texLib = -1; p.texFile = file; });
+		if(file.isEmpty())
+			return;
+		RememberFolder(Folder_Image, file);
+		EditTexture([file](PlanPaint& p) { p.texLib = -1; p.texFile = file; });
 	});
 	connect(m_texWrap, QOverload<int>::of(&QComboBox::activated), this, [this]() {
 		const QString wrap = m_texWrap->currentData().toString();
@@ -2881,10 +2888,12 @@ QWidget* DesignerWindow::MakeDecalBox()
 			RefreshDecals();
 	});
 	connect(add, &QPushButton::clicked, this, [this]() {
-		const QString file = QFileDialog::getOpenFileName(this, "A decal image", QString(),
+		const QString file = QFileDialog::getOpenFileName(this, "A decal image", StartFolder(Folder_Image),
 				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)");
-		if(!file.isEmpty())
-			AddDecalImage(file);
+		if(file.isEmpty())
+			return;
+		RememberFolder(Folder_Image, file);
+		AddDecalImage(file);
 	});
 	connect(remove, &QPushButton::clicked, this, [this]() {
 		const int i = m_decalList->currentRow();
@@ -3216,6 +3225,7 @@ bool DesignerWindow::OpenPlan(const QString& fileName)
 	}
 	SetPlan(plan);
 	m_planFile = fileName;
+	RememberFolder(Folder_Plan, fileName);
 	m_dirty = false;
 	RefreshTitle();
 	return true;
@@ -4060,9 +4070,10 @@ void DesignerWindow::OnNewFromModel()
 void DesignerWindow::NewFromModel(bool fighter)
 {
 	const QString modelFile = QFileDialog::getOpenFileName(this, fighter ? "A fighter from a 3D model" : "Fill the hull from a 3D model",
-			QString(), ModelFileFilter() + ";;All files (*)");
+			StartFolder(Folder_Model), ModelFileFilter() + ";;All files (*)");
 	if(modelFile.isEmpty())
 		return;
+	RememberFolder(Folder_Model, modelFile);
 	QDialog dialog(this);
 	dialog.setWindowTitle(fighter ? "New fighter from a 3D model (experimental)" : "New spaceship from a 3D model");
 	QFormLayout* form = new QFormLayout(&dialog);
@@ -4375,7 +4386,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 
 void DesignerWindow::OnOpen()
 {
-	const QString fileName = QFileDialog::getOpenFileName(this, "Open a plan", QString(),
+	const QString fileName = QFileDialog::getOpenFileName(this, "Open a plan", StartFolder(Folder_Plan),
 			"Triangle plans and blueprints (*.json *.SoH *.soh);;Triangle plans (*.json);;Blueprints (*.SoH *.soh)");
 	if(fileName.isEmpty())
 		return;
@@ -4387,7 +4398,8 @@ void DesignerWindow::OnOpen()
 
 void DesignerWindow::OnOpenBlueprint()
 {
-	const QString fileName = QFileDialog::getOpenFileName(this, "Open a blueprint", QString(), "Blueprints (*.SoH *.soh)");
+	const QString fileName = QFileDialog::getOpenFileName(this, "Open a blueprint", StartFolder(Folder_Blueprint),
+			"Blueprints (*.SoH *.soh)");
 	if(!fileName.isEmpty())
 		OpenBlueprint(fileName);
 }
@@ -4396,6 +4408,7 @@ void DesignerWindow::OnOpenBlueprint()
 // the template furnishes it again when it is built.
 void DesignerWindow::OpenBlueprint(const QString& fileName)
 {
+	RememberFolder(Folder_Blueprint, fileName);
 	m_importBuilding.clear();
 	PlanFromModelOptions blueprintOptions;
 	blueprintOptions.cellFeet = 0;		// The open plan's.
@@ -4415,6 +4428,7 @@ void DesignerWindow::OnSave()
 		QMessageBox::warning(this, "Shipgen designer", error);
 		return;
 	}
+	RememberFolder(Folder_Plan, m_planFile);
 	m_dirty = false;
 	RefreshTitle();
 	m_status->setText("Saved " + m_planFile);
@@ -4445,8 +4459,12 @@ void DesignerWindow::CheckForUpdatesAtStart()
 
 void DesignerWindow::OnSaveAs()
 {
-	QString fileName = QFileDialog::getSaveFileName(this, "Save the plan", SanitiseName(m_plan.name) + ".json",
-			"Triangle plans (*.json)");
+	// A plan saved before starts next to itself; a new one in the plan library.
+	QString folder = m_planFile.isEmpty() ? LibraryFolder(Folder_Plan) : QFileInfo(m_planFile).absolutePath();
+	if(folder.isEmpty())
+		folder = StartFolder(Folder_Plan);
+	QString fileName = QFileDialog::getSaveFileName(this, "Save the plan",
+			QDir(folder).filePath(SanitiseName(m_plan.name) + ".json"), "Triangle plans (*.json)");
 	if(fileName.isEmpty())
 		return;
 	if(!fileName.endsWith(".json", Qt::CaseInsensitive))
@@ -4457,13 +4475,14 @@ void DesignerWindow::OnSaveAs()
 
 void DesignerWindow::OnExport()
 {
-	QString fileName = QFileDialog::getSaveFileName(this, "Save the blueprint", SanitiseName(m_plan.name) + ".SoH",
-			"Blueprints (*.SoH)");
+	QString fileName = QFileDialog::getSaveFileName(this, "Save the blueprint",
+			QDir(StartFolder(Folder_Blueprint)).filePath(SanitiseName(m_plan.name) + ".SoH"), "Blueprints (*.SoH)");
 	if(fileName.isEmpty())
 		return;
 	if(!fileName.endsWith(".SoH", Qt::CaseInsensitive))
 		fileName += ".SoH";
-	SaveBlueprint(fileName);
+	if(SaveBlueprint(fileName))
+		RememberFolder(Folder_Blueprint, fileName);
 }
 
 bool DesignerWindow::SaveBlueprint(const QString& fileName, bool ask)

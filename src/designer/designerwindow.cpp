@@ -1481,6 +1481,15 @@ QWidget* DesignerWindow::MakeRoomPage()
 		lay->addStretch();
 		form->addRow("Who may enter", row);
 	}
+	m_roomLabel = new QLineEdit;
+	m_roomLabel->setToolTip("The name of the room picked in the list, as the blueprint has it. Every room needs "
+							"its own.");
+	form->addRow("Name", m_roomLabel);
+	layout->addWidget(selected);
+	// What the door, floor door and stairs tools place: not the room's own
+	// (the user took them for the room's, 2026-11-30).
+	QGroupBox* placing = new QGroupBox("Doors and stairs placed from now on (all rooms)");
+	form = new QFormLayout(placing);
 	m_doorTex = textureBox("The texture for doors you place from now on. With the door tool, a right click on a door "
 			"gives it and the rest of its row this texture, and the way down below.");
 	form->addRow("Door texture", m_doorTex);
@@ -1605,11 +1614,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 		connect(m_stairSlope, QOverload<int>::of(&QComboBox::activated), this, [this]() { UpdateStairStyle(); });
 		connect(m_stairWidth, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() { UpdateStairStyle(); });
 	}
-	m_roomLabel = new QLineEdit;
-	m_roomLabel->setToolTip("The name of the room picked in the list, as the blueprint has it. Every room needs "
-							"its own.");
-	form->addRow("Name", m_roomLabel);
-	layout->addWidget(selected);
+	layout->addWidget(placing);
 	QGroupBox* windowBox = new QGroupBox("Windows (all rooms)");
 	QFormLayout* windowForm = new QFormLayout(windowBox);
 	m_windowSill = new QDoubleSpinBox;
@@ -4717,11 +4722,22 @@ void DesignerWindow::OnRoomSelected(int row)
 		return;
 	const bool was = m_updating;
 	m_updating = true;
+	// Every field from this room, with the list entry for a value the list
+	// does not have added rather than another one shown.
+	auto pickTexture = [](QComboBox* box, int tex) {
+		int i = box->findData(tex);
+		if(i < 0)
+		{
+			box->addItem(QString("Texture %1").arg(tex), tex);
+			i = box->count() - 1;
+		}
+		box->setCurrentIndex(i);
+	};
 	PickRoomType(m_roomType, m_plan.rooms.at(row).type);
 	m_roomLabel->setText(m_plan.rooms.at(row).label);
-	m_roomWallTex->setCurrentIndex(qMax(0, m_roomWallTex->findData(m_plan.rooms.at(row).wallTex)));
-	m_roomFloorTex->setCurrentIndex(qMax(0, m_roomFloorTex->findData(m_plan.rooms.at(row).floorTex)));
-	m_roomCeilingTex->setCurrentIndex(qMax(0, m_roomCeilingTex->findData(m_plan.rooms.at(row).ceilingTex)));
+	pickTexture(m_roomWallTex, m_plan.rooms.at(row).wallTex);
+	pickTexture(m_roomFloorTex, m_plan.rooms.at(row).floorTex);
+	pickTexture(m_roomCeilingTex, m_plan.rooms.at(row).ceilingTex);
 	const bool lift = IsLiftRoomType(m_plan.rooms.at(row).type);
 	m_carHeight->setVisible(lift);
 	m_carHeightLabel->setVisible(lift);
@@ -4741,31 +4757,57 @@ void DesignerWindow::OnRoomEdited()
 	const int row = m_rooms->currentRow();
 	if(row < 0 || row >= m_plan.rooms.size())
 		return;
-	const QString label = m_roomLabel->text().trimmed();
-	for(int i = 0; i < m_plan.rooms.size(); ++i)
-		if(i != row && m_plan.rooms.at(i).label == label)
-		{
-			m_status->setText("Another room already has that name; every room needs its own.");
-			return;
-		}
-	OnAboutToChange();
-	m_plan.rooms[row].type = m_roomType->currentData().toString();
-	m_plan.rooms[row].wallTex = m_roomWallTex->currentData().toInt();
-	m_plan.rooms[row].floorTex = m_roomFloorTex->currentData().toInt();
-	m_plan.rooms[row].ceilingTex = m_roomCeilingTex->currentData().toInt();
-	m_plan.rooms[row].carFeet = m_metric ? m_carHeight->value() / 0.3048 : m_carHeight->value();
-	int access = 0;
+	// Only the field that was changed is taken into the room: the others may
+	// still show what they showed before (a name being typed, say), and must
+	// not overwrite this room's own.
+	QObject* from = sender();
+	auto changed = [from](QObject* field) { return !from || from == field; };
+	bool accessChanged = !from;
 	for(int i = 0; i < 4; ++i)
-		if(m_access[i]->isChecked())
-			access |= 1 << i;
-	if(!access)
+		accessChanged = accessChanged || from == m_access[i];
+	const QString label = m_roomLabel->text().trimmed();
+	if(changed(m_roomLabel))
 	{
-		m_status->setText("A room has to let someone in; it is open to everyone again.");
-		access = 15;
+		if(label == m_plan.rooms.at(row).label)
+		{
+			if(from)
+				return;
+		}
+		else
+			for(int i = 0; i < m_plan.rooms.size(); ++i)
+				if(i != row && m_plan.rooms.at(i).label == label)
+				{
+					m_status->setText("Another room already has that name; every room needs its own.");
+					return;
+				}
 	}
-	m_plan.rooms[row].access = access;
-	if(!label.isEmpty())
-		m_plan.rooms[row].label = label;
+	OnAboutToChange();
+	PlanRoom& room = m_plan.rooms[row];
+	if(changed(m_roomType))
+		room.type = m_roomType->currentData().toString();
+	if(changed(m_roomWallTex))
+		room.wallTex = m_roomWallTex->currentData().toInt();
+	if(changed(m_roomFloorTex))
+		room.floorTex = m_roomFloorTex->currentData().toInt();
+	if(changed(m_roomCeilingTex))
+		room.ceilingTex = m_roomCeilingTex->currentData().toInt();
+	if(changed(m_carHeight))
+		room.carFeet = m_metric ? m_carHeight->value() / 0.3048 : m_carHeight->value();
+	if(accessChanged)
+	{
+		int access = 0;
+		for(int i = 0; i < 4; ++i)
+			if(m_access[i]->isChecked())
+				access |= 1 << i;
+		if(!access)
+		{
+			m_status->setText("A room has to let someone in; it is open to everyone again.");
+			access = 15;
+		}
+		room.access = access;
+	}
+	if(changed(m_roomLabel) && !label.isEmpty())
+		room.label = label;
 	RefreshRooms();
 	OnRoomSelected(row);		// A lift shows its car height.
 	m_view->update();

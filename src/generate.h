@@ -33,6 +33,7 @@ struct LayoutOptions
 	// becomes +Y) when it is centred.
 	bool	foreAlongLongAxis = true;
 	bool	placeServicePanels = true;
+	bool	placeStatusDisplays = true;	// The game's status displays on the bridge walls (#10).
 	bool	placeBerths = true;
 	bool	placeWalkPaths = true;		// Connect the rooms with walk paths.
 	bool	placeWindows = true;		// Windows where a room's outer wall is against the hull.

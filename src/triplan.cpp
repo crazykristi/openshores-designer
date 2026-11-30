@@ -2295,6 +2295,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["bridgeStyle"] = bridgeStyle;
 	if(deskStanding)
 		root["deskStanding"] = true;
+	if(!statusDisplays)
+		root["statusDisplays"] = false;
 	if(deskHeightFeet > 0)
 		root["deskHeight"] = deskHeightFeet;
 	{
@@ -2819,6 +2821,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.roofsWalkable = root["roofsWalkable"].toBool(true);
 	plan.bridgeStyle = root["bridgeStyle"].toString("hazeron");
 	plan.deskStanding = root["deskStanding"].toBool(false);
+	plan.statusDisplays = root["statusDisplays"].toBool(true);
 	plan.deskHeightFeet = root["deskHeight"].toDouble(0);
 	{
 		const QJsonObject hand = root["handModules"].toObject();

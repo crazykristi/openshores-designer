@@ -2056,6 +2056,42 @@ PY
 		echo "  FAIL  the desk style"
 		grep -E 'Stations|desk' "$WORK/plan/desks.txt"
 	fi
+	# Console styles (#10): each desk shows its style's controls from one image in
+	# one slot of its own, the screens stay the right way round, and the bridge
+	# gets the game's status displays, framed, unless the plan turns them off.
+	python3 - "$WORK/plan/desks.json" "$WORK/plan" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for style in ('curved', 'angular', 'slab', 'upright'):
+    d['bridgeStyle'] = style
+    json.dump(d, open(sys.argv[2] + '/console-' + style + '.json', 'w'))
+d['statusDisplays'] = False
+json.dump(d, open(sys.argv[2] + '/console-nostatus.json', 'w'))
+PY
+	consoleOk=ok
+	for style in curved angular slab upright nostatus; do
+		"$SHIPGEN" build-plan "$WORK/plan/console-$style.json" --out "$WORK/plan/console-$style.SoH" > "$WORK/plan/console-$style.txt" 2>&1 || consoleOk="$style did not build"
+	done
+	statusCount() { "$SHIPGEN" parts "$1" 2>&1 | grep -cE ' (Alert Status|Mission Status|World Map|Room Life Support Status) '; }
+	doorSlot="$(sed -n 's/^Note: Door pictures (texture slot \([0-9]*\)).*/\1/p' "$WORK/plan/console-curved.txt")"
+	consoleSlot="$(sed -n 's/^Note: Console pictures (texture slot \([0-9]*\)): \([0-9]*\) desk.*/\1 \2/p' "$WORK/plan/console-curved.txt")"
+	for style in curved angular slab upright; do
+		grep -q '^Note: Console pictures (texture slot [0-9]*): [1-9][0-9]* desk' "$WORK/plan/console-$style.txt" || consoleOk="no console pictures in $style"
+		grep -q '^Errors (0)' "$WORK/plan/console-$style.txt" || consoleOk="engine errors in $style"
+		"$SHIPGEN" crew-check "$WORK/plan/console-$style.SoH" | qgrep '^Mirrored screens: 0$' || consoleOk="mirrored screens in $style"
+	done
+	if [ "$consoleOk" = ok ] && [ -n "$consoleSlot" ] && [ "${consoleSlot%% *}" != "$doorSlot" ] &&
+			[ "$(statusCount "$WORK/plan/console-curved.SoH")" = 4 ] &&
+			[ "$(statusCount "$WORK/plan/console-nostatus.SoH")" = 0 ] &&
+			! grep -q 'Console pictures' "$WORK/plan/desks.txt"; then
+		pass=$((pass+1))
+		echo "  ok    console styles show their controls round the screen; status displays on the bridge"
+		check "the curved console plan" "$WORK/plan/console-curved.SoH"
+		check "the upright console plan" "$WORK/plan/console-upright.SoH"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  console styles: $consoleOk; slots: console $consoleSlot, doors $doorSlot; status displays $(statusCount "$WORK/plan/console-curved.SoH"), off $(statusCount "$WORK/plan/console-nostatus.SoH")"
+	fi
 
 	if [ "$twice" = ok ]; then
 		pass=$((pass+1))

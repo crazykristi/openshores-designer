@@ -1608,8 +1608,17 @@ static AuScPart::PART_TYPE DeskStationType(AuScPart::PART_TYPE console)
 	case AuScPart::Part_ConsoleSensor:		return AuScPart::Part_StationSensor;
 	case AuScPart::Part_ConsoleShield:		return AuScPart::Part_StationShield;
 	case AuScPart::Part_ConsolePowerRelay:	return AuScPart::Part_StationPowerRelay;
+	case AuScPart::Part_ConsoleMedic:		return AuScPart::Part_StationMedic;
+	case AuScPart::Part_ConsoleTransporter:	return AuScPart::Part_StationTransporter;
 	default:								return console;
 	}
+}
+
+// The look of the desks: the plan's style, or the first integrated desk for a
+// desk placed by hand on a ship whose stations are the game's chairs.
+static const ConsoleStyle& DeskStyleFor(const QString& bridgeStyle)
+{
+	return FindConsoleStyle(IsDeskBridgeStyle(bridgeStyle) ? bridgeStyle : QString("desks"));
 }
 
 struct DeskSpot
@@ -1934,10 +1943,23 @@ static bool IsEngineRoomType(const QString& type)
 	return type.compare(QStringLiteral("Engine Room"), Qt::CaseInsensitive) == 0;
 }
 
-static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, const LayoutOptions& opts,
-		LayoutResult& result, const QList<AuScPart::PART_TYPE>& panelTypes)
+// Where screens go on walls, and how big they are.
+struct WallScreens
 {
-	const double gap = .1, inset = .05, maxW = 8.0, minW = 2.5, maxH = 6.0, minH = 2.5, step = .25;
+	bool	bridge = false;				// On the bridges; otherwise in the engine rooms.
+	double	maxW = 8.0, minW = 2.5, maxH = 6.0, minH = 2.5;
+	double	lift = .1;					// Their bottom above the floor, as far as the room's height allows.
+	bool	frame = false;				// A frame round each, behind the screen.
+	QColor	frameColour = QColor(60, 62, 66);
+	QString	missing;					// "%1 of %2 ... found no free wall": what did not fit.
+};
+
+static void PlaceWallScreens(AuScDesign& design, const LayoutOptions& opts, LayoutResult& result,
+		const QList<AuScPart::PART_TYPE>& panelTypes, const WallScreens& ws)
+{
+	const double gap = .1, inset = .05, step = .25;
+	const double maxW = ws.maxW, minW = ws.minW, maxH = ws.maxH, minH = ws.minH;
+	const double fw = ws.frame ? .2 : 0;		// The frame's width round the screen.
 	struct WallTri { AuPoint v[3]; };
 	struct Wall
 	{
@@ -1952,7 +1974,6 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 
 	// The hull with its windows, as the audit tests rooms against it (the
 	// closed solids of the analysis leave out a hull with doors cut into it).
-	Q_UNUSED(hull);
 	const SolidMesh hullSolid = HullSolidOf(design.Parts());
 	auto insideHull = [&](const AuPoint& p) { return hullSolid.Contains(p); };
 	// Furniture: everything small that stands in a room.
@@ -1976,7 +1997,7 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 	QList<Spot> spots;
 	for(const PlacedRoom& r : result.rooms)
 	{
-		if(!IsEngineRoomType(r.type) || !r.meshId || !r.voidId)
+		if(!(ws.bridge ? r.type == "Bridge" : IsEngineRoomType(r.type)) || !r.meshId || !r.voidId)
 			continue;
 		const AuScPart* mesh = design.Parts().value(r.meshId);
 		const AuScPart* room = design.Parts().value(r.voidId);
@@ -2119,8 +2140,10 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 			{
 				if(done)
 					break;
-				const double z0 = spot.floor + gap;
-				const double h = qMin(maxH, spot.top - spot.floor - 2 * gap);
+				// As high as asked, lower in a low room, never below the floor.
+				const double lift = qMax(gap + fw, qMin(ws.lift, spot.top - spot.floor - gap - fw - minH));
+				const double z0 = spot.floor + lift;
+				const double h = qMin(maxH, spot.top - spot.floor - lift - gap - fw);
 				if(h < minH)
 					continue;
 				for(Wall& wall : spot.walls)
@@ -2129,7 +2152,7 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 						break;
 					for(double u = wall.u0 + gap; u + w <= wall.u1 - gap + 1e-9 && !done; u += step)
 					{
-						if(!fits(spot, wall, u, w, z0, h))
+						if(!fits(spot, wall, u - fw, w + 2 * fw, z0 - fw, h + 2 * fw))
 							continue;
 						AuScPart* part = AuScPart::Create(type);
 						AuScScreen* screen = dynamic_cast<AuScScreen*>(part);
@@ -2144,9 +2167,48 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 							if(screen->IsValid())
 							{
 								design.Parts().AddPart(*screen);
-								wall.used << qMakePair(u, u + w);
+								wall.used << qMakePair(u - fw, u + w + fw);
 								++placed;
 								done = true;
+								if(ws.frame)
+								{
+									// Four bars round it, from the wall to just behind the
+									// screen, so nothing is ever between the screen and
+									// whoever looks at it.
+									AuScFaceList frame;
+									const double depth = inset - .01;
+									auto bar = [&](double ua, double ub, double za, double zb) {
+										AuPointArray outline;
+										for(const AuPoint& q : { AuPoint(0, 0, 0), AuPoint(ub - ua, 0, 0), AuPoint(ub - ua, zb - za, 0), AuPoint(0, zb - za, 0) })
+											outline.append(q);
+										AuScFaceList piece;
+										// x along the wall and y up; z = x cross y is into the
+										// wall (wall.t is n cross up), so it goes out by -z.
+										piece.MakeExtrusion(outline, AuPoint(0, 0, -depth), AuMatrix4x4::IdentityMatrix(), 1, true);
+										piece.Transform(AuMatrix4x4(point(wall, ua, za, 0), wall.t, AuPoint(0, 0, 1)));
+										frame.AddFaces(piece);
+									};
+									bar(u - fw, u + w + fw, z0 - fw, z0);
+									bar(u - fw, u + w + fw, z0 + h, z0 + h + fw);
+									bar(u - fw, u, z0, z0 + h);
+									bar(u + w, u + w + fw, z0, z0 + h);
+									OrientAsHull(frame);
+									AuScSelectInfo all;
+									for(int i = 0; i < frame.size(); ++i)
+										all.m_Faces.insert(i);
+									frame.TextureUnwrap(all, 0, 6.0, AuScFaceList::UNWRAP_ByFace, 45.f, true, 0,
+											AuMatrix4x4::IdentityMatrix());
+									for(AuScFace* f : frame)
+									{
+										f->SetTextureIndex(0);
+										f->SetPaint(ws.frameColour);
+									}
+									AuScMesh mesh;
+									mesh.AddFaces(frame);
+									mesh.SetGroupName(spot.room->label);
+									if(mesh.IsValid())
+										design.Parts().AddPart(mesh);
+								}
 							}
 						}
 						delete part;
@@ -2155,8 +2217,43 @@ static void PlaceServicePanels(AuScDesign& design, const HullAnalysis& hull, con
 			}
 	}
 	if(placed < panelTypes.size())
-		result.warnings << QString("%1 of %2 maintenance consoles found no free wall in the engine room.")
-				.arg(panelTypes.size() - placed).arg(panelTypes.size());
+		result.warnings << ws.missing.arg(panelTypes.size() - placed).arg(panelTypes.size());
+}
+
+static void PlaceServicePanels(AuScDesign& design, const LayoutOptions& opts, LayoutResult& result,
+		const QList<AuScPart::PART_TYPE>& panelTypes)
+{
+	WallScreens ws;
+	ws.missing = "%1 of %2 maintenance consoles found no free wall in the engine room.";
+	PlaceWallScreens(design, opts, result, panelTypes, ws);
+}
+
+// The game's status displays on the bridge walls, above the desks (#10):
+// the alert state, the mission, the world map and life support.
+static void PlaceStatusDisplays(AuScDesign& design, LayoutResult& result, const LayoutOptions& opts)
+{
+	WallScreens ws;
+	ws.bridge = true;
+	ws.maxW = 5.0;
+	ws.minW = 2.5;
+	ws.maxH = 3.5;
+	ws.minH = 2.0;
+	ws.lift = 4.6;
+	ws.frame = true;
+	const ConsoleStyle& style = FindConsoleStyle(opts.bridgeStyle);
+	if(IsDeskBridgeStyle(opts.bridgeStyle) && style.ownColours)
+		ws.frameColour = style.trim;
+	else
+		ws.frameColour = opts.deskSeatPaint;
+	ws.missing = "%1 of %2 status displays found no free wall on the bridge.";
+	QList<AuScPart::PART_TYPE> types;
+	types << AuScPart::Part_StatusAlert << AuScPart::Part_StatusMission << AuScPart::Part_StatusWorldMap
+		  << AuScPart::Part_StatusLifeSupport;
+	bool bridge = false;
+	for(const PlacedRoom& r : result.rooms)
+		bridge = bridge || r.type == "Bridge";
+	if(bridge)
+		PlaceWallScreens(design, opts, result, types, ws);
 }
 
 static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnalysis& hull, const LayoutOptions& opts,
@@ -2230,7 +2327,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				module = drive;
 		}
 		const AuScPart::PART_TYPE deskType = DeskStationType(partType);
-		const bool desk = deskType != partType && (f.seat == "desk" || (f.seat.isEmpty() && opts.bridgeStyle == "desks"));
+		const bool desk = deskType != partType && (f.seat == "desk" || (f.seat.isEmpty() && IsDeskBridgeStyle(opts.bridgeStyle)));
 		quint16 partId = 0;
 		if(desk)
 		{
@@ -2241,7 +2338,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			AuScPart* part = AuScPart::Create(deskType);
 			AuScStation* station = dynamic_cast<AuScStation*>(part);
 			if(station && AddStationDesk(design, f.floor, yaw, f.room, screenPlane, corner1, corner2, opts.deskPaint,
-					opts.deskSeatPaint, opts.deskTopFeet, !opts.deskStanding))
+					opts.deskSeatPaint, opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle)))
 			{
 				const AuPoint seat = opts.deskStanding ? f.floor : f.floor + AuPoint(0, 0, AuStation::SeatHeight());
 				station->MakeStation(opts.deskStanding ? AuScStation::Operator_StandStationary : AuScStation::Operator_SitStationary,
@@ -2365,7 +2462,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 		}
 		// With desks, a station with no room of its own goes on the bridge
 		// rather than in whatever room has the fewest.
-		if(!found && opts.bridgeStyle == "desks" && DeskStationType(partType) != partType)
+		if(!found && IsDeskBridgeStyle(opts.bridgeStyle) && DeskStationType(partType) != partType)
 		{
 			for(const PlacedRoom& r : result.rooms)
 				if(r.type == "Bridge" && (!found || stationCount[r.type] < bestCount))
@@ -2403,7 +2500,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 		// As an integrated station on a desk, where the style asks for it and
 		// this station has one; otherwise it is a chair below.
 		const AuScPart::PART_TYPE deskType = DeskStationType(partType);
-		if(opts.bridgeStyle == "desks" && deskType != partType)
+		if(IsDeskBridgeStyle(opts.bridgeStyle) && deskType != partType)
 		{
 			const QString deskKey = QString("%1,%2,%3").arg(target.min.x).arg(target.min.y).arg(target.min.z);
 			if(!deskLayouts.contains(deskKey))
@@ -2449,7 +2546,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				AuScPart* part = AuScPart::Create(deskType);
 				AuScStation* station = dynamic_cast<AuScStation*>(part);
 				if(station && AddStationDesk(design, floorLoc, spot.yaw, target.label, screenPlane, corner1, corner2, opts.deskPaint, opts.deskSeatPaint,
-						opts.deskTopFeet, !opts.deskStanding))
+						opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle)))
 				{
 					// Someone standing is placed by their feet, as in the Atlantis and the
 					// Arnesh; someone sitting by the seat.
@@ -2825,8 +2922,10 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			if(partType != AuScPart::Part_Invalid)
 				panelTypes << partType;
 		}
-		PlaceServicePanels(design, hull, opts, result, panelTypes);
+		PlaceServicePanels(design, opts, result, panelTypes);
 	}
+	if(opts.placeStatusDisplays)
+		PlaceStatusDisplays(design, result, opts);
 
 	if(opts.placeSystems)
 		AllocateVolumes(design, brief, ftlParts, weaponParts, placedStationTypes, result.warnings);

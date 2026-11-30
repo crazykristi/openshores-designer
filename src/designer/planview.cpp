@@ -2608,7 +2608,7 @@ QPolygonF PlanView::ItemOutline(int kind, const QPointF& world, double yawDegree
 	// integrated desk 4 ft wide, 3.4 ft deep in front and 1.2 ft behind plus
 	// the seat; a berth about 1 by 2 m; a pad 3 ft square.
 	double halfAcross = 1.64, behind = 1.97, ahead = 3.61;
-	const bool desk = seat == "desk" || (seat.isEmpty() && m_plan->bridgeStyle == "desks");
+	const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(m_plan->bridgeStyle));
 	if(kind == 0 && desk)
 	{
 		halfAcross = 2.0;

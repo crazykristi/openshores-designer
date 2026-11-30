@@ -207,7 +207,20 @@ QJsonArray PlanToolDefinitions()
 		p["autoBerths"] = Prop("boolean", "The build puts in the template's berths. Off: only the berths placed by hand.");
 		p["autoPads"] = Prop("boolean", "Transporter pads for transporters whose room has none placed by hand.");
 		p["autoPaths"] = Prop("boolean", "Walk paths through every door, ladder and stairs.");
-		p["bridgeStyle"] = Choice({ "hazeron", "desks" }, "How stations look: swivel chairs, or integrated desks.");
+		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
+								   "framed on the bridge walls above the desks (true, the default).");
+		{
+			QStringList keys;
+			QStringList what;
+			for(const QPair<QString, QString>& style : BridgeStyles())
+			{
+				keys << style.first;
+				what << QString("%1: %2").arg(style.first, style.second);
+			}
+			p["bridgeStyle"] = Choice(keys, "How stations look: the game's swivel chairs, or integrated desks in a "
+									  "console style (the desk's shape, colours and controls round the game's screen). "
+									  + what.join("; ") + ".");
+		}
 		p["hullDoorExit"] = Choice({ "auto", "ladder", "none" }, "The way down from the hull doors.");
 		p["leaveOut"] = Prop("array", "Ships: stations left out, with what goes with them: shield, firecontrol, transporter. "
 							 "An empty list puts them all back.");
@@ -1690,7 +1703,7 @@ PlanToolResult ConnectDecks(TriPlan& plan, const QJsonObject& args)
 QPolygonF ItemOutline(const TriPlan& plan, int kind, const QPointF& world, double yawDegrees, const QString& seat, double grow = 0)
 {
 	double halfAcross = 1.64, behind = 1.97, ahead = 3.61;
-	const bool desk = seat == "desk" || (seat.isEmpty() && plan.bridgeStyle == "desks");
+	const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.bridgeStyle));
 	if(kind == 0 && desk)
 	{
 		halfAcross = 2.0;
@@ -1839,7 +1852,7 @@ bool FindSpot(const TriPlan& plan, int room, int kind, const QString& stationTyp
 					double score = 0;
 					if(kind == 0)
 					{
-						const bool desk = seat == "desk" || (seat.isEmpty() && plan.bridgeStyle == "desks");
+						const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.bridgeStyle));
 						if(stationType != "command" && wall(at + f * ((desk ? 3.4 : 3.61) + 1.0)))
 							score += 2;
 						if((stationType == "helm" || stationType == "navigator" || stationType == "command") && yi == 0)
@@ -2845,11 +2858,16 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.autoPads = BoolArg(args, "autoPads", plan.autoPads);
 		else if(key == "autoPaths")
 			plan.autoPaths = BoolArg(args, "autoPaths", plan.autoPaths);
+		else if(key == "statusDisplays")
+			plan.statusDisplays = BoolArg(args, "statusDisplays", plan.statusDisplays);
 		else if(key == "bridgeStyle")
 		{
 			const QString s = StrArg(args, "bridgeStyle");
-			if(s != "hazeron" && s != "desks")
-				throw Fail{ "bridgeStyle is hazeron or desks." };
+			QStringList keys;
+			for(const QPair<QString, QString>& style : BridgeStyles())
+				keys << style.first;
+			if(!keys.contains(s))
+				throw Fail{ "bridgeStyle is one of: " + keys.join(", ") + "." };
 			plan.bridgeStyle = s;
 		}
 		else if(key == "hullDoorExit")

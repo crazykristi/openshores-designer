@@ -7,6 +7,7 @@
 #include "names.h"
 #include "audit.h"
 #include "proctex.h"
+#include "auglsl.h"
 
 #include <QMap>
 #include <QSet>
@@ -1870,37 +1871,110 @@ const double kDeskWidth = 4.0, kDeskReach = 3.4, kDeskBehind = 1.2;
 
 bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const QString& groupName,
 		AuMatrix4x4& plane, AuPoint& corner1, AuPoint& corner2, const QColor& deskPaint, const QColor& stoolPaint,
-		double topFeet, bool withStool)
+		double topFeet, bool withStool, const ConsoleStyle& style)
 {
-	// From the side: a sloping panel on a post, out of the way of the knees. In
-	// proportion to the stations of the Atlantis: its screen 1.4 ft to 4 ft ahead
-	// of the seat, 5.25 ft wide, half as high as wide (this one is narrower, to
-	// fit a bridge's rows). That one lies almost flat,
-	// and from a seat is seen at a slant; this one leans back to face the seated
-	// eye, and stays below it.
-	const double gap = 1.7, depth = 1.5, rise = 1.4, low = topFeet - rise, thick = .12, knee = .7;
+	// Each shape is a side profile (x ahead of the operator, y up), stretched
+	// kDeskWidth across. The screen lies on the profile's edge from 'screenA'
+	// to 'screenB' (near and low to far and high), a little clear of it.
+	const double t = topFeet;
 	AuPointArray profile;
-	profile.append(AuPoint(gap + knee, 0, 0));
-	profile.append(AuPoint(gap + depth, 0, 0));
-	profile.append(AuPoint(gap + depth, low - thick * .6 + rise * (depth - thick) / depth, 0));
-	profile.append(AuPoint(gap + depth + thick, low - thick * .6 + rise, 0));
-	profile.append(AuPoint(gap + depth, low + rise, 0));
-	profile.append(AuPoint(gap, low, 0));
-	profile.append(AuPoint(gap + thick, low - thick * .6, 0));
-	profile.append(AuPoint(gap + knee, low - thick * .6 + rise * (knee - thick) / depth, 0));
+	AuPoint screenA, screenB;
+	bool deckFace = false;				// An upright screen: the desk top before it shows the deck picture.
+	AuPoint deckA, deckB;
+	AuScFaceList extra;					// Pieces that are not the profile: a post, in the profile's frame.
+	switch(style.shape)
+	{
+	case CONSOLE_Curved:
+	{
+		// A wide low slope with a rounded front lip, on a plinth to the floor.
+		const double gap = 1.5, depth = 1.8, rise = .9, low = t - rise;
+		screenA = AuPoint(gap, low, 0);
+		screenB = AuPoint(gap + depth - .2, t, 0);
+		for(const AuPoint& q : { AuPoint(gap + .6, 0, 0), AuPoint(gap + depth + .1, 0, 0),
+				AuPoint(gap + depth + .1, t - .3, 0), AuPoint(gap + depth - .05, t - .06, 0), screenB, screenA,
+				AuPoint(gap + .04, low - .15, 0), AuPoint(gap + .2, low - .3, 0), AuPoint(gap + .6, low - .5, 0) })
+			profile.append(q);
+		break;
+	}
+	case CONSOLE_Angular:
+	{
+		// A steep slope under a raised hood at the back, the body deep and square.
+		const double gap = 1.5, low = t - 1.1;
+		screenA = AuPoint(gap, low, 0);
+		screenB = AuPoint(gap + 1.25, t, 0);
+		for(const AuPoint& q : { AuPoint(gap + .7, 0, 0), AuPoint(gap + 1.9, 0, 0), AuPoint(gap + 1.9, t + .4, 0),
+				AuPoint(gap + 1.25, t + .4, 0), screenB, screenA, AuPoint(gap + .1, low - .25, 0),
+				AuPoint(gap + .7, low - .8, 0) })
+			profile.append(q);
+		break;
+	}
+	case CONSOLE_Slab:
+	{
+		// A thin panel, nearly flat, on one post in the middle.
+		const double gap = 1.6, thick = .1;
+		screenA = AuPoint(gap, t - .55, 0);
+		screenB = AuPoint(gap + 1.7, t, 0);
+		for(const AuPoint& q : { AuPoint(screenA.x, screenA.y - thick, 0),
+				AuPoint(screenB.x, screenB.y - thick, 0), screenB, screenA })
+			profile.append(q);
+		const double postX = gap + .8, under = screenA.y - thick + (screenB.y - screenA.y) * (.8 / 1.7);
+		extra = BoxFaces(AuPoint(postX, 0, kDeskWidth / 2 - .25), AuPoint(postX + .3, under + .02, kDeskWidth / 2 + .25));
+		break;
+	}
+	case CONSOLE_Upright:
+	{
+		// A flat desk, the screen standing at its back, leaning back a little.
+		const double gap = 1.5;
+		deckFace = true;
+		deckA = AuPoint(gap, t, 0);
+		deckB = AuPoint(gap + 1.2, t, 0);
+		screenA = deckB;
+		screenB = AuPoint(gap + 1.4, t + 1.7, 0);
+		for(const AuPoint& q : { AuPoint(gap + .6, 0, 0), AuPoint(gap + 1.6, 0, 0), AuPoint(gap + 1.6, t + 1.7, 0),
+				screenB, screenA, deckA, AuPoint(gap, t - .15, 0), AuPoint(gap + .6, t - .15, 0) })
+			profile.append(q);
+		break;
+	}
+	default:
+	{
+		// From the side: a sloping panel on a post, out of the way of the knees. In
+		// proportion to the stations of the Atlantis: its screen 1.4 ft to 4 ft ahead
+		// of the seat, 5.25 ft wide, half as high as wide (this one is narrower, to
+		// fit a bridge's rows). That one lies almost flat,
+		// and from a seat is seen at a slant; this one leans back to face the seated
+		// eye, and stays below it.
+		const double gap = 1.7, depth = 1.5, rise = 1.4, low = t - rise, thick = .12, knee = .7;
+		profile.append(AuPoint(gap + knee, 0, 0));
+		profile.append(AuPoint(gap + depth, 0, 0));
+		profile.append(AuPoint(gap + depth, low - thick * .6 + rise * (depth - thick) / depth, 0));
+		profile.append(AuPoint(gap + depth + thick, low - thick * .6 + rise, 0));
+		profile.append(AuPoint(gap + depth, low + rise, 0));
+		profile.append(AuPoint(gap, low, 0));
+		profile.append(AuPoint(gap + thick, low - thick * .6, 0));
+		profile.append(AuPoint(gap + knee, low - thick * .6 + rise * (knee - thick) / depth, 0));
+		screenA = AuPoint(gap, low, 0);
+		screenB = AuPoint(gap + depth, low + rise, 0);
+		break;
+	}
+	}
 	AuScFaceList desk;
 	desk.MakeExtrusion(profile, AuPoint(0, 0, kDeskWidth), AuMatrix4x4::IdentityMatrix(), 1, true);
-	AuMatrix4x4 t;
-	t.LoadIdentity();
-	t.Translate(floorLoc);
-	t.RotateAxis(yaw, 0, 0, 1);
-	AuMatrix4x4 standUp(t);
+	AuMatrix4x4 tm;
+	tm.LoadIdentity();
+	tm.Translate(floorLoc);
+	tm.RotateAxis(yaw, 0, 0, 1);
+	AuMatrix4x4 standUp(tm);
 	standUp.RotateAxis(M_PI/2, 1, 0, 0);
 	standUp.Translate(AuPoint(0, 0, -kDeskWidth / 2));
 	desk.Transform(standUp);
+	extra.Transform(standUp);
 	AuScFaceList stool = BoxFaces(AuPoint(-.3, -.3, 0), AuPoint(.3, .3, AuStation::SeatHeight() - .1));
-	stool.Transform(t);
+	if(style.shape == CONSOLE_Slab)
+		// A couch with a high back, for a ship under thrust.
+		stool.AddFaces(BoxFaces(AuPoint(-.5, -.35, AuStation::SeatHeight() - .1), AuPoint(-.3, .35, AuStation::SeatHeight() + 2.2)));
+	stool.Transform(tm);
 	OrientAsHull(desk);
+	OrientAsHull(extra);
 	OrientAsHull(stool);
 	auto paint = [](AuScFaceList& faces, const QColor& colour) {
 		AuScSelectInfo all;
@@ -1913,10 +1987,73 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 			f->SetPaint(colour);
 		}
 	};
-	paint(desk, deskPaint);
-	paint(stool, stoolPaint);
+	paint(desk, style.ownColours ? style.body : deskPaint);
+	paint(extra, style.ownColours ? style.trim : deskPaint);
+	paint(stool, style.ownColours ? style.seat : stoolPaint);
+
+	// The operator's frame: ahead, to the right, and a profile point in the world.
+	const AuPoint f(cos(yaw), sin(yaw), 0);
+	const AuPoint right(f.y, -f.x, 0);
+	auto world = [&](const AuPoint& q) { return floorLoc + f * q.x + AuPoint(0, 0, q.y); };
+
+	// The undersides in the trim colour.
+	if(style.ownColours)
+		for(AuScFace* face : desk)
+			if(face->VertexCount() >= 3)
+			{
+				AuPoint n = (AuPoint(face->Vertex(1)) - AuPoint(face->Vertex(0))).Cross(AuPoint(face->Vertex(2)) - AuPoint(face->Vertex(0)));
+				if(n.Length() > 1e-9 && fabs(n.z / n.Length()) > .5 && n.z < 0)
+					face->SetPaint(style.trim);
+			}
+
+	// The pictures: the faces on the screen's edge (and the deck before an
+	// upright screen) show the style's controls, across the whole desk.
+	if(style.picture >= 0)
+	{
+		auto picture = [&](const AuPoint& a, const AuPoint& b, ConsolePicture which) {
+			const AuPoint wa = world(a), wb = world(b);
+			AuPoint along = wb - wa;
+			const double length = along.Length();
+			if(length < 1e-6)
+				return;
+			along = along * (1.0 / length);
+			AuPoint normal = right.Cross(along);
+			normal.Unit();
+			double u0, v0, u1, v1;
+			ConsolePictureArea(style.picture, which, u0, v0, u1, v1);
+			for(AuScFace* face : desk)
+			{
+				if(face->VertexCount() < 3)
+					continue;
+				bool on = true;
+				for(int v = 0; v < face->VertexCount() && on; ++v)
+				{
+					const AuPoint p(face->Vertex(v));
+					const double up = along.Dot(p - wa);
+					on = fabs(normal.Dot(p - wa)) < .01 && up > -.01 && up < length + .01;
+				}
+				if(!on)
+					continue;
+				face->SetTextureIndex(quint8(SCTEXI_Material));
+				face->SetPaint(QColor(0, 0, 0, 0));
+				for(int v = 0; v < face->VertexCount(); ++v)
+				{
+					const AuPoint p(face->Vertex(v));
+					const double su = qBound(0.0, .5 + right.Dot(p - floorLoc) / kDeskWidth, 1.0);
+					const double sv = qBound(0.0, along.Dot(p - wa) / length, 1.0);
+					const QPointF now = face->Vertex(v).TexCoord();
+					face->TextureMove(v, QPointF(u0 + (u1 - u0) * su - now.x(), v0 + (v1 - v0) * sv - now.y()));
+				}
+			}
+		};
+		picture(screenA, screenB, CONSOLEPIC_Panel);
+		if(deckFace)
+			picture(deckA, deckB, CONSOLEPIC_Deck);
+	}
+
 	AuScFaceList faces;
 	faces.AddFaces(desk);
+	faces.AddFaces(extra);
 	if(withStool)
 		faces.AddFaces(stool);
 	AuScMesh mesh;
@@ -1930,16 +2067,42 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 	// lower left at the lowest x and y, so that way it reads the right way round.
 	// (Every station of the Atlantis has its lower left corner on the operator's
 	// left. This had it on the right, and showed the image mirrored.)
-	const AuPoint f(cos(yaw), sin(yaw), 0);
-	const double slope = atan2(rise, depth), along = sqrt(rise * rise + depth * depth);
-	const AuPoint right(f.y, -f.x, 0);
+	const double dx = screenB.x - screenA.x, dy = screenB.y - screenA.y;
+	const double slope = atan2(dy, dx), along = sqrt(dx * dx + dy * dy);
 	const AuPoint up = f * cos(slope) + AuPoint(0, 0, 1) * sin(slope);
-	const AuPoint middle = floorLoc + f * (gap + depth / 2) + AuPoint(0, 0, low + rise / 2)
-			+ right.Cross(up) * .08;
+	const AuPoint middle = world((screenA + screenB) * .5) + right.Cross(up) * .08;
 	plane = AuMatrix4x4(middle, right, up);
-	corner1 = plane.Project(AuPoint(-1.7, -(along / 2 - .08), 0));
-	corner2 = plane.Project(AuPoint(1.7, along / 2 - .08, 0));
+	const double halfW = style.screenWidth / 2, halfH = qMax(.3, along / 2 - style.screenMargin);
+	corner1 = plane.Project(AuPoint(-halfW, -halfH, 0));
+	corner2 = plane.Project(AuPoint(halfW, halfH, 0));
 	return true;
+}
+
+int SetConsolePictureSlot(AuDesign& design, int slot)
+{
+	int desks = 0;
+	for(AuScParts::iterator it = design.Parts().begin(); it != design.Parts().end(); ++it)
+	{
+		AuScMesh* mesh = dynamic_cast<AuScMesh*>(it.value());
+		if(!mesh || mesh->IsHullMesh())
+			continue;
+		AuScFaceList faces;
+		mesh->Faces(faces);
+		bool any = false;
+		for(AuScFace* face : faces)
+			if(face->TextureIndex() == quint8(SCTEXI_Material) && face->Paint().alpha() == 0)
+			{
+				if(slot >= 0)
+					face->SetTextureIndex(quint8(slot));
+				any = true;
+			}
+		if(!any)
+			continue;
+		++desks;
+		if(slot >= 0)
+			mesh->SetFaces(faces);
+	}
+	return desks;
 }
 
 bool AddRail(AuDesign& design, const AuPoint& from, const AuPoint& to, const QString& groupName)

@@ -28,6 +28,7 @@
 #include <QColor>
 #include <QtNumeric>
 #include <QString>
+#include "consolestyle.h"
 
 #include "auscface.h"
 #include "aupoint.h"
@@ -331,8 +332,8 @@ bool AddStairFlight(AuDesign& design, const AuPoint& foot, const AuPoint& dir, d
 // A rail on a floor from 'from' to 'to' (along X or Y, at the floor's
 // height): an invisible Barrier that nobody walks through, and a rail on
 // posts to see, 3.5 ft high. Round the opening of a flight of stairs.
-// A desk with a sloping top, and a stool if 'withStool', for an integrated
-// station. The operator is at 'floorLoc' (on the floor) and faces along 'yaw',
+// A desk in the console style 'style', and a stool if 'withStool', for an
+// integrated station. The operator is at 'floorLoc' (on the floor) and faces along 'yaw',
 // radians from +x about z. 'topFeet' is the desk's top edge above the floor.
 // 'plane', 'corner1' and 'corner2' are the station's screen on the desk top, for
 // AuScStation::MakeStation.
@@ -340,7 +341,11 @@ extern const double kDeskWidth, kDeskReach, kDeskBehind;	// Feet: across, operat
 bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const QString& groupName,
 		AuMatrix4x4& plane, AuPoint& corner1, AuPoint& corner2,
 		const QColor& deskPaint = QColor(150, 155, 160), const QColor& stoolPaint = QColor(90, 95, 100),
-		double topFeet = 3.0, bool withStool = true);
+		double topFeet = 3.0, bool withStool = true, const ConsoleStyle& style = ConsoleStyles().first());
+// The faces of console desks that show the console pictures (texture slot
+// SCTEXI_Material and no paint until then) are given this slot. Returns how
+// many desks have them; a slot of -1 only counts them.
+int SetConsolePictureSlot(AuDesign& design, int slot);
 
 bool AddRail(AuDesign& design, const AuPoint& from, const AuPoint& to, const QString& groupName);
 

@@ -2613,8 +2613,10 @@ QWidget* DesignerWindow::MakeBuildPage()
 	m_bridgeStyle = new QComboBox;
 	for(const QPair<QString, QString>& style : BridgeStyles())
 		m_bridgeStyle->addItem(style.second, style.first);
-	m_bridgeStyle->setToolTip("How the stations look. Hazeron default: the game's swivel chairs. Integrated desks: "
-			"curved rows of desks with built-in screens and the captain behind them; try it in the game first.");
+	m_bridgeStyle->setToolTip("How the stations look. Hazeron default: the game's swivel chairs. The others are "
+			"integrated desks in curved rows with the captain behind them, the game's own screen built into each: "
+			"plain desks, or a console style with its own desk shape, colours and controls round the screen. "
+			"Try them in the game first.");
 	bridgeRow->addWidget(m_bridgeStyle, 1);
 	layout->addLayout(bridgeRow);
 	connect(m_bridgeStyle, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
@@ -2633,6 +2635,11 @@ QWidget* DesignerWindow::MakeBuildPage()
 	layout->addLayout(deskRow);
 	connect(m_deskPosture, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	connect(m_deskHeight, &QDoubleSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
+	m_statusDisplays = new QCheckBox("Status displays on the bridge");
+	m_statusDisplays->setToolTip("The game's alert, mission, world map and life support displays, framed on the "
+			"bridge walls above the desks, where there is free wall.");
+	layout->addWidget(m_statusDisplays);
+	connect(m_statusDisplays, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3291,9 +3298,10 @@ void DesignerWindow::RefreshAll()
 	m_windowLining->setChecked(m_plan.windowLining);
 	m_bridgeStyle->setCurrentIndex(qMax(0, m_bridgeStyle->findData(m_plan.bridgeStyle)));
 	m_deskPosture->setCurrentIndex(m_plan.deskStanding ? 1 : 0);
+	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
-	m_deskPosture->setEnabled(m_plan.bridgeStyle == "desks");
-	m_deskHeight->setEnabled(m_plan.bridgeStyle == "desks");
+	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
+	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_fighter->setChecked(m_plan.IsFighter());
 	m_planKind->setCurrentIndex(qMax(0, m_planKind->findData(m_plan.IsBuilding() ? "building" : m_plan.IsFighter()
 			? "fighter" : m_plan.station ? "station" : "ship")));
@@ -4674,9 +4682,10 @@ void DesignerWindow::OnSettingsChanged()
 	if(fabs(m_deskHeight->value() - Shown(m_plan.DeskTopFeet())) > 1e-9)
 		m_plan.deskHeightFeet = Feet(m_deskHeight->value());
 	m_plan.deskStanding = m_deskPosture->currentData().toBool();
+	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
-	m_deskPosture->setEnabled(m_plan.bridgeStyle == "desks");
-	m_deskHeight->setEnabled(m_plan.bridgeStyle == "desks");
+	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
+	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	if(m_plan.deckFeet - m_plan.floorFeet < 7.0)
 		m_status->setText(m_metric ? "A room needs 2.1 m of headroom: the deck height less the floor is less than that."
 				: "A room needs 7 feet of headroom: the deck height less the floor is less than that.");

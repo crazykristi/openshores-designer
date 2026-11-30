@@ -11341,6 +11341,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				report.warnings << QString("Fire control module %1 is not one a station can run; it has an Energy Weapon Bay instead.").arg(plan.fireControlModule);
 		}
 		layout.deskStanding = plan.deskStanding;
+		layout.placeStatusDisplays = plan.statusDisplays;
 		layout.deskTopFeet = plan.DeskTopFeet();
 		// The desks in the ship's own colours.
 		if(!plan.palette.isEmpty())
@@ -11443,6 +11444,48 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 		report.berths = furnished.berthsPlaced;
 		report.notes << furnished.warnings;
+	}
+
+	// Console desks in a style with controls round the screen (#10): the
+	// pictures of every style are one image in one slot, which no face and no
+	// textured colour of the plan uses.
+	if(SetConsolePictureSlot(*design, -1))
+	{
+		AuDesignTex palette[SCTEXI_Count];
+		design->TexturePalette(palette);
+		QSet<int> busy;
+		busy << SCTEXI_Material << 0 << 1 << 2 << 5;
+		for(const PlanPaint& p : plan.palette)
+			if(p.slot >= 0)
+				busy << p.slot;
+		// A door lists only the faces of the state it is in, so a slot with an
+		// image (the door pictures) is taken whatever the faces say.
+		for(int i = 0; i < SCTEXI_Count; ++i)
+			if(!palette[i].Image().isNull())
+				busy << i;
+		for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
+		{
+			if(!it.value())
+				continue;
+			AuScFaceList faces;
+			it.value()->Faces(faces);
+			for(const AuScFace* f : faces)
+				busy << int(f->TextureIndex());
+		}
+		int slot = -1;
+		for(int i = 0; i < SCTEXI_Count && slot < 0; ++i)
+			if(!busy.contains(i))
+				slot = i;
+		if(slot < 0)
+			report.warnings << "Every texture slot is in use, so the console desks show the material texture where "
+					"their controls would be.";
+		else
+		{
+			palette[slot].SetImage(ConsolePictureImageName(), MakeConsolePictures());
+			design->SetTexturePalette(palette);
+			const int desks = SetConsolePictureSlot(*design, slot);
+			report.notes << QString("Console pictures (texture slot %1): %2 desk(s).").arg(slot).arg(desks);
+		}
 	}
 
 	// The cuts for doors and windows add faces to the hull.

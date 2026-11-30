@@ -14,6 +14,8 @@
 #include <QList>
 #include <QPair>
 
+#include "consolestyle.h"
+
 // The room types a spacecraft may have. This is the engine's own list.
 // A room without gravity: people float in it and can move up and down. The
 // engine calls it a "Gravity Well" (ROOM_GravityWell, room gravity G_Zero);
@@ -40,12 +42,15 @@ inline bool IsLiftRoomType(const QString& type)
 		type.compare(QStringLiteral("Public Lift"), Qt::CaseInsensitive) == 0;
 }
 
-// How a plan's stations look: its key in the plan, and its name. More to come.
+// How a plan's stations look: its key in the plan, and its name. The game's
+// own swivel chairs, then the integrated desk styles (consolestyle.h).
 inline QList<QPair<QString, QString> > BridgeStyles()
 {
-	return QList<QPair<QString, QString> >()
-			<< qMakePair(QStringLiteral("hazeron"), QStringLiteral("Hazeron default (swivel chairs)"))
-			<< qMakePair(QStringLiteral("desks"), QStringLiteral("Integrated desks (experimental)"));
+	QList<QPair<QString, QString> > styles;
+	styles << qMakePair(QStringLiteral("hazeron"), QStringLiteral("Hazeron default (swivel chairs)"));
+	for(const ConsoleStyle& s : ConsoleStyles())
+		styles << qMakePair(s.key, s.label);
+	return styles;
 }
 
 // What a fire control station can run, as the game's own station dialog offers

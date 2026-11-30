@@ -1,0 +1,83 @@
+/*
+ * plangen.h
+ *
+ * Generating a design from a seed, a style and a purpose (#11 buildings,
+ * #12 ships). The generator writes a normal triangle plan (triplan.h), which
+ * opens in the designer and is changed like anything drawn by hand; the
+ * build, furnishing and checks after it are the usual ones.
+ *
+ * A style says, deck by deck, where the hull is (outlines in cells), where
+ * the corridors run, where the stairs or ladders go and where the way in is.
+ * The rest is the same for every style: rooms are cut off the corridors,
+ * each with a door onto one, windows go on the outside walls, the decks are
+ * joined, and the hull is painted from a look of the style guide
+ * (styleguide.h). Several seeds are tried: each plan is scored on its own,
+ * and the best few are built and checked with the engine's report.
+ *
+ * The same seed and settings always give the same plan. The styles are
+ * written against a small set of calls (StyleCanvas in plangen.cpp), the
+ * ones a Lua style will get (#20).
+ */
+#ifndef SHIPGEN_PLANGEN_H
+#define SHIPGEN_PLANGEN_H
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <functional>
+
+#include "triplan.h"
+
+struct PlanGenSettings
+{
+	QString	kind = "building";	// "building" or "ship".
+	QString	style;				// PlanGenStyles(kind); empty: the kind's first.
+	// What it is for: a building template (AllBuildingTemplates) or a ship
+	// template (AllTemplates); empty: the style's own.
+	QString	purpose;
+	quint32	seed = 1;
+	double	lengthFeet = 0;		// Along x (fore and aft); 0: the style's.
+	double	widthFeet = 0;		// Along y; 0: the style's.
+	int		decks = 0;			// Floors or decks; 0: the style's.
+	// How many of a style's elements: towers on a building's base, wings of
+	// a courtyard building (2 to 4), a ship's engine pods or wings. -1: the
+	// style picks from the seed.
+	int		towers = -1;
+	int		wings = -1;
+	// A look from the style guide (StyleGuideStyles) for the paint; empty:
+	// the style's own.
+	QString	look;
+	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
+	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
+};
+
+struct PlanGenStyle
+{
+	QString	kind;
+	QString	key;
+	QString	label;
+	QString	description;
+	QString	purpose;			// The purpose it suits best.
+	QString	look;				// Its paint (StyleGuideStyles), or empty for plain ship paint.
+};
+// The styles of a kind ("building" or "ship"), or of both.
+QList<PlanGenStyle>	PlanGenStyles(const QString& kind = QString());
+
+struct PlanGenResult
+{
+	bool		ok = false;
+	QString		error;			// When not ok.
+	TriPlan		plan;
+	quint32		seed = 0;		// The seed the plan came from.
+	double		score = 0;		// Lower is better.
+	QStringList	notes;			// How it was made and how each try scored.
+	QStringList	warnings;		// From the build check of the chosen plan.
+};
+
+// Makes the plan. 'progress', if given, is told how far it is (step, steps)
+// and what it is doing; it may return false to stop early (the best plan so
+// far is kept).
+PlanGenResult	GeneratePlan(const PlanGenSettings& settings,
+		const std::function<bool(int, int, const QString&)>& progress = std::function<bool(int, int, const QString&)>());
+
+#endif

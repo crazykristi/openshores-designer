@@ -119,6 +119,7 @@ private slots:
 	void	OnNewFromModel();
 	void	OnNewFighter();
 	void	OnNewBuilding();
+	void	OnGenerate();
 	void	OnNewFighterFromModel();
 	void	OnMetric(bool metric);
 	void	ApplyTextUnits();

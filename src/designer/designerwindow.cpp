@@ -9,6 +9,7 @@
 #include "texturepreview.h"
 #include "updater.h"
 #include "interior.h"
+#include "plangen.h"
 #include "auscface.h"
 #include <QStandardItemModel>
 
@@ -49,6 +50,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QDateTime>
 #include <QDir>
 #include <QSettings>
 #include <QSlider>
@@ -539,6 +541,7 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		NewFromModel(false);
 		m_importBuilding.clear();
 	});
+	file->addAction("&Generate a building or ship...", this, SLOT(OnGenerate()));
 	file->addAction("&Open plan...", this, SLOT(OnOpen()), QKeySequence::Open);
 	file->addAction("Open &blueprint (.SoH)...", this, SLOT(OnOpenBlueprint()));
 	file->addAction("&Save plan", this, SLOT(OnSave()), QKeySequence::Save);
@@ -3759,6 +3762,143 @@ void DesignerWindow::OnNewFighter()
 	ShowStep(StepHull);
 	RefreshTitle();
 	m_status->setText("A new fighter (experimental): draw the hull, then the cockpit (Rooms), its door and canopy.");
+}
+
+// A whole plan from a style, a purpose and a seed (plangen.h), in place of
+// the one open; undo brings that back.
+void DesignerWindow::OnGenerate()
+{
+	QDialog dialog(this);
+	dialog.setWindowTitle("Generate a building or ship");
+	QFormLayout* form = new QFormLayout(&dialog);
+	QLabel* intro = new QLabel("Makes a whole plan: the hull, corridors, rooms with doors, windows, stairs or ladders "
+			"and paint. It replaces the plan that is open (Edit > Undo brings that back) and can be changed like "
+			"any plan afterwards. The same seed and settings always give the same plan.");
+	intro->setWordWrap(true);
+	form->addRow(intro);
+	QComboBox* kind = new QComboBox;
+	kind->addItem("A building", "building");
+	kind->addItem("A ship", "ship");
+	QComboBox* style = new QComboBox;
+	QLabel* about = new QLabel;
+	about->setWordWrap(true);
+	QComboBox* purpose = new QComboBox;
+	QComboBox* look = new QComboBox;
+	QSpinBox* seed = new QSpinBox;
+	seed->setRange(0, 999999);
+	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
+	auto feet = [](const QString& none) {
+		QDoubleSpinBox* b = new QDoubleSpinBox;
+		b->setRange(0, 2000);
+		b->setDecimals(0);
+		b->setSingleStep(10);
+		b->setSuffix(" ft");
+		b->setSpecialValueText(none);
+		return b;
+	};
+	QDoubleSpinBox* length = feet("The style's");
+	QDoubleSpinBox* width = feet("The style's");
+	QSpinBox* decks = new QSpinBox;
+	decks->setRange(0, 30);
+	decks->setSpecialValueText("The style's");
+	QSpinBox* tries = new QSpinBox;
+	tries->setRange(1, 30);
+	tries->setValue(6);
+	QSpinBox* builds = new QSpinBox;
+	builds->setRange(0, 5);
+	builds->setValue(1);
+	builds->setToolTip("The best tries are built and checked with the game's report (10 to 20 seconds each); the "
+			"one with the fewest problems is kept.");
+	auto fill = [=]() {
+		const QString k = kind->currentData().toString();
+		style->clear();
+		for(const PlanGenStyle& st : PlanGenStyles(k))
+			style->addItem(st.label, st.key);
+		purpose->clear();
+		purpose->addItem("The style's own", QString());
+		if(k == "building")
+			for(const BuildingTemplate& t : AllBuildingTemplates())
+				purpose->addItem(t.label, t.key);
+		else
+			for(const ShipTemplate& t : AllTemplates())
+				purpose->addItem(t.label, t.key);
+	};
+	auto describe = [=]() {
+		for(const PlanGenStyle& st : PlanGenStyles(kind->currentData().toString()))
+			if(st.key == style->currentData().toString())
+				about->setText(st.description);
+	};
+	look->addItem("The style's own", QString());
+	for(const QString& l : StyleGuideStyles())
+		look->addItem(QString(l).replace('_', ' '), l);
+	connect(kind, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { fill(); describe(); });
+	connect(style, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { describe(); });
+	if(m_plan.IsBuilding())
+		kind->setCurrentIndex(0);
+	else
+		kind->setCurrentIndex(1);
+	fill();
+	describe();
+	form->addRow("Make", kind);
+	form->addRow("Style", style);
+	form->addRow("", about);
+	form->addRow("For", purpose);
+	form->addRow("Paint", look);
+	form->addRow("Seed", seed);
+	form->addRow("Length", length);
+	form->addRow("Width", width);
+	form->addRow("Floors or decks", decks);
+	form->addRow("Seeds to try", tries);
+	form->addRow("Of those, build and check", builds);
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	buttons->button(QDialogButtonBox::Ok)->setText("Generate");
+	connect(buttons, SIGNAL(accepted()), &dialog, SLOT(accept()));
+	connect(buttons, SIGNAL(rejected()), &dialog, SLOT(reject()));
+	form->addRow(buttons);
+	if(dialog.exec() != QDialog::Accepted)
+		return;
+
+	PlanGenSettings settings;
+	settings.kind = kind->currentData().toString();
+	settings.style = style->currentData().toString();
+	settings.purpose = purpose->currentData().toString();
+	settings.look = look->currentData().toString();
+	settings.seed = quint32(seed->value());
+	settings.lengthFeet = length->value();
+	settings.widthFeet = width->value();
+	settings.decks = decks->value();
+	settings.tries = tries->value();
+	settings.builds = builds->value();
+	QProgressDialog progress("Generating...", "Stop", 0, settings.tries + settings.builds, this);
+	progress.setWindowModality(Qt::WindowModal);
+	progress.setMinimumDuration(0);
+	const PlanGenResult res = GeneratePlan(settings, [&](int step, int steps, const QString& what) {
+		progress.setMaximum(steps);
+		progress.setValue(step);
+		progress.setLabelText(what + "...");
+		QApplication::processEvents();
+		return !progress.wasCanceled();
+	});
+	progress.close();
+	if(!res.ok)
+	{
+		QMessageBox::warning(this, "Generate", res.error);
+		return;
+	}
+	OnAboutToChange();
+	m_plan = res.plan;
+	m_planFile.clear();
+	m_hullShaped = false;
+	m_view->SetDeck(0);
+	RefreshAll();
+	m_dirty = true;
+	RefreshTitle();
+	m_view->FitToWindow();
+	m_frameAfterShape = true;
+	PlanEdited();
+	m_status->setText(QString("Generated from seed %1: %2").arg(res.seed).arg(res.notes.value(0)));
+	m_reportText->setPlainText("How the plan was generated:\n" + res.notes.join("\n")
+			+ (res.warnings.isEmpty() ? QString() : "\n\nThe build check of the chosen plan:\n" + res.warnings.join("\n")));
 }
 
 void DesignerWindow::OnNewBuilding()

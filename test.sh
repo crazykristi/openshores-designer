@@ -3124,6 +3124,34 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  FTL drive shortfalls"
 		grep -h 'FTL drive (part' "$WORK/plan/ftl-warp2.txt" "$WORK/plan/ftl-warp9.txt" "$WORK/plan/build.txt" | head -4
 	fi
+	# The building generator (#11): each style makes a plan with every floor
+	# cell in a room, the same plan again from the same seed, and the built
+	# blueprint has no errors, stairs between its floors and one network of
+	# walk paths (every room reachable from the way in).
+	mkdir -p "$WORK/gen"
+	genok=1
+	for st in modern stepped courtyard; do
+		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --style $st --seed 3 --tries 2 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || genok=0
+		"$SHIPGEN" generate-plan "$WORK/gen/$st-again.json" --style $st --seed 3 --tries 2 --builds 0 > /dev/null 2>&1
+		cmp -s "$WORK/gen/$st.json" "$WORK/gen/$st-again.json" || genok=0
+		grep -q '100 % of the floor in rooms\.$' "$WORK/gen/$st.txt" || genok=0
+		grep -q 'do not fit\|no way in' "$WORK/gen/$st.txt" && genok=0
+	done
+	for st in modern courtyard; do
+		"$SHIPGEN" build-plan "$WORK/gen/$st.json" --out "$WORK/gen/$st.SoH" > "$WORK/gen/$st-build.txt" 2>&1
+		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || genok=0
+		grep -qE '^Stairs +: [1-9]' "$WORK/gen/$st-build.txt" || genok=0
+		grep -q 'wide through the hull' "$WORK/gen/$st-build.txt" || genok=0
+		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || genok=0
+	done
+	if [ $genok = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated buildings: rooms off corridors, stairs, a way in, the same from the same seed"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated buildings"
+		head -2 "$WORK"/gen/{modern,stepped,courtyard}.txt; grep -hE 'Errors|^Stairs' "$WORK"/gen/*-build.txt | head -4
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

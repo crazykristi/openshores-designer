@@ -47,6 +47,7 @@
 #include "shape.h"
 #include "shipgen.h"
 #include "planbuild.h"
+#include "plangen.h"
 #include "sohfile.h"
 #include "version.h"
 #include "triplan.h"
@@ -1623,6 +1624,73 @@ int cmdPlanFromModel(const QStringList& args)
 		return 1;
 	}
 	out() << "wrote " << planFile << "\n";
+	return 0;
+}
+
+// A plan made from a seed, a style and a purpose (plangen.h).
+int cmdGeneratePlan(const QStringList& args)
+{
+	PlanGenSettings settings;
+	QString outFile;
+	bool list = false;
+	for(int i = 0; i < args.size(); ++i)
+	{
+		const QString& a = args.at(i);
+		const bool hasNext = i + 1 < args.size();
+		if(a == "--list")							list = true;
+		else if(a == "--kind" && hasNext)			settings.kind = args.at(++i);
+		else if(a == "--style" && hasNext)			settings.style = args.at(++i);
+		else if(a == "--purpose" && hasNext)		settings.purpose = args.at(++i);
+		else if(a == "--seed" && hasNext)			settings.seed = args.at(++i).toUInt();
+		else if(a == "--length" && hasNext)			settings.lengthFeet = args.at(++i).toDouble();
+		else if(a == "--width" && hasNext)			settings.widthFeet = args.at(++i).toDouble();
+		else if(a == "--decks" && hasNext)			settings.decks = args.at(++i).toInt();
+		else if(a == "--towers" && hasNext)			settings.towers = args.at(++i).toInt();
+		else if(a == "--wings" && hasNext)			settings.wings = args.at(++i).toInt();
+		else if(a == "--look" && hasNext)			settings.look = args.at(++i);
+		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
+		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
+		else if(!a.startsWith("--") && outFile.isEmpty())	outFile = a;
+		else
+		{
+			err() << "generate-plan: what is " << a << "?\n";
+			return 2;
+		}
+	}
+	if(list)
+	{
+		for(const PlanGenStyle& st : PlanGenStyles())
+			out() << st.kind << " " << st.key << ": " << st.label << ". " << st.description << " (for "
+				  << st.purpose << (st.look.isEmpty() ? QString() : ", look " + st.look) << ")\n";
+		return 0;
+	}
+	if(outFile.isEmpty())
+	{
+		err() << "usage: shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>]\n"
+				 "         [--seed <n>] [--length <ft>] [--width <ft>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
+				 "         [--look <style guide look>] [--tries <n>] [--builds <n>]   or: shipgen generate-plan --list\n";
+		return 2;
+	}
+	const PlanGenResult res = GeneratePlan(settings, [](int step, int steps, const QString& what) {
+		err() << "[" << step << "/" << steps << "] " << what << "\n";
+		return true;
+	});
+	if(!res.ok)
+	{
+		err() << res.error << "\n";
+		return 1;
+	}
+	for(const QString& n : res.notes)
+		out() << n << "\n";
+	for(const QString& w : res.warnings)
+		out() << "Build check: " << w << "\n";
+	QString error;
+	if(!res.plan.Save(outFile, error))
+	{
+		err() << error << "\n";
+		return 1;
+	}
+	out() << "saved as " << outFile << "\n";
 	return 0;
 }
 
@@ -3365,6 +3433,9 @@ void usage()
 	out() << "                     [--keep-axes]  do not turn a hull that is longer along X (the game's fore is +Y)\n";
 	out() << "                     [--station]  a space station: built in space, no FTL drive (experimental)\n";
 	out() << "  shipgen generate-building --brief <file.json> [--out <dir>] [--name <name>]\n";
+	out() << "  shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>] [--seed <n>]\n"
+			 "                    [--length <ft>] [--width <ft>] [--decks <n>] [--towers <n>] [--wings <n>] [--look <look>]\n"
+			 "                    [--tries <n>] [--builds <n>]  a plan from a seed, a style and a purpose; --list: the styles\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
 	out() << "                     [--texture <file.png|#rrggbb>]... [--paint <mode>] [--paint-scale <feet>]\n";
 	out() << "                     [--scale <n>] [--faces <n>]\n";
@@ -3717,6 +3788,7 @@ int main(int argc, char* argv[])
 	if(command == "building-brief")	return cmdBuildingBrief(rest);
 	if(command == "generate")			return cmdGenerate(rest);
 	if(command == "generate-building")	return cmdGenerateBuilding(rest);
+	if(command == "generate-plan")		return cmdGeneratePlan(rest);
 	if(command == "generate-set")		return cmdGenerateSet(rest);
 	if(command == "reduce")			return cmdReduce(rest);
 	if(command == "mesh-info")		return cmdMeshInfo(rest);

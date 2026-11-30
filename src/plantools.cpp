@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "plantools.h"
+#include "plangen.h"
 #include "styleguide.h"
 #include "proctex.h"
 
@@ -177,6 +178,27 @@ QJsonArray PlanToolDefinitions()
 		p["deckFeet"] = Prop("number", "Feet from one deck floor to the next (10 for a ship).");
 		tools << Tool("new_plan", "Starts a new, empty plan in place of the one open (the designer can undo it). Then draw the "
 					  "hull with draw_hull and the rooms with add_room.", p);
+	}
+	{
+		QJsonObject p;
+		QStringList styles;
+		for(const PlanGenStyle& st : PlanGenStyles())
+			styles << QString("%1 %2 (%3)").arg(st.kind, st.key, st.description);
+		p["kind"] = Choice({ "building", "ship" }, "What to make.");
+		p["style"] = Prop("string", "The style, by kind: " + styles.join("; ") + ". Empty: the kind's first.");
+		p["purpose"] = Prop("string", "A building template or a ship template (list_choices); empty: the style's own.");
+		p["seed"] = Prop("integer", "The seed: the same seed and settings give the same plan.");
+		p["lengthFeet"] = Prop("number", "Length along x in feet; leave out for the style's.");
+		p["widthFeet"] = Prop("number", "Width along y in feet; leave out for the style's.");
+		p["decks"] = Prop("integer", "Floors or decks; leave out for the style's.");
+		p["towers"] = Prop("integer", "Modern buildings: towers on the base (0 to 3).");
+		p["wings"] = Prop("integer", "Courtyard buildings: wings (2 to 4); cruisers: engine pods (0, 2 or 4).");
+		p["look"] = Prop("string", "A look from the style guide for the paint (style_guide); empty: the style's own.");
+		p["tries"] = Prop("integer", "Seeds tried, from 'seed' up (default 6); the best is kept.");
+		p["builds"] = Prop("integer", "How many of the best tries are built and checked (default 2, about 10 to 20 s each; 0: none).");
+		tools << Tool("generate_plan", "Makes a whole plan from a style, a purpose and a seed, in place of the one open (the "
+					  "designer can undo it): hull, corridors, rooms with doors, windows, stairs or ladders, paint. "
+					  "Change it afterwards like any plan.", p);
 	}
 	{
 		QJsonObject p;
@@ -2791,6 +2813,35 @@ PlanToolResult NewPlan(TriPlan& plan, const QJsonObject& args)
 	return res;
 }
 
+PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
+{
+	PlanGenSettings st;
+	st.kind = StrArg(args, "kind", st.kind);
+	st.style = StrArg(args, "style");
+	st.purpose = StrArg(args, "purpose");
+	st.seed = quint32(qMax(0, IntArg(args, "seed", 1)));
+	st.lengthFeet = NumArg(args, "lengthFeet", 0);
+	st.widthFeet = NumArg(args, "widthFeet", 0);
+	st.decks = IntArg(args, "decks", 0);
+	st.towers = IntArg(args, "towers", -1);
+	st.wings = IntArg(args, "wings", -1);
+	st.look = StrArg(args, "look");
+	st.tries = IntArg(args, "tries", st.tries);
+	st.builds = IntArg(args, "builds", st.builds);
+	const PlanGenResult gen = GeneratePlan(st);
+	if(!gen.ok)
+		throw Fail{ gen.error };
+	plan = gen.plan;
+	PlanToolResult res;
+	res.changed = res.hullChanged = res.newPlan = true;
+	res.deck = 0;
+	res.text = "Generated a plan.\n" + gen.notes.join("\n");
+	if(!gen.warnings.isEmpty())
+		res.text += "\nThe build check:\n" + gen.warnings.join("\n");
+	res.text += "\n" + PlanSummary(plan);
+	return res;
+}
+
 PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 {
 	QStringList done;
@@ -3212,6 +3263,8 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res.text = Choices(plan, StrArg(args, "what"));
 		else if(name == "new_plan")
 			res = NewPlan(plan, args);
+		else if(name == "generate_plan")
+			res = GeneratePlanTool(plan, args);
 		else if(name == "set_settings")
 			res = SetSettings(plan, args);
 		else if(name == "resize_grid")

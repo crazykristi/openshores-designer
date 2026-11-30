@@ -40,6 +40,10 @@ struct DesignStats
 	int		officerBerths = 0;
 	int		passengerBerths = 0;
 	bool	needsCaptainAndOfficer = true;	// Not on a small spaceship (the game's SC_Spaceship).
+
+	// The FTL drives (FtlShortfalls): those that fall short, and the rest.
+	QStringList	ftlShort;
+	QStringList	ftlFine;
 };
 
 // The report of 'design' with every system at quality 'q' (1 and up).
@@ -48,6 +52,14 @@ DesignStats WorkOutStats(const AuDesign& design, int q);
 // Plain warnings about the berths: too few for the stations, or none.
 // Empty when all is well.
 QStringList BerthWarnings(const DesignStats& stats);
+
+// The FTL drives against the game's rules (AuScDesign::MaxCapacitorFTLSetting,
+// AuScReport::OkForAssembly) with every system at quality 'q': why a drive
+// cannot engage, or reaches a lower warp factor than its module allows, and
+// what would put it right. The game itself only says "inadequate". The
+// lines for drives that fall short; 'fine' gets one line for each drive
+// that reaches all it can. Empty for a building or a ship without FTL.
+QStringList FtlShortfalls(const AuDesign& design, int q, QStringList* fine = 0);
 
 // The materials and tools as plain text lines.
 QStringList MaterialLines(const DesignStats& stats);

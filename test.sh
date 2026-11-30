@@ -3103,6 +3103,27 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  camouflage procedural texture"
 		cat "$WORK/plan/camo.txt" | head -3; grep -E 'slot 14|Errors' "$WORK/plan/camo-faces.txt" "$WORK/plan/camo-build.txt" | head -3
 	fi
+	# The FTL drive against the game's rules, which the game only calls
+	# "inadequate": a Warp 2 drive on the example ship engages but reaches
+	# warp 1, and the build says how big the capacitor has to be; a Warp 9
+	# drive cannot reach warp 9 in this hull at all. The wormhole drive is fine.
+	for w in warp2 warp9; do
+		python3 -c "import json,sys; d=json.load(open(sys.argv[1])); d['ftl']=sys.argv[3]; json.dump(d,open(sys.argv[2],'w'))" \
+			"$WORK/plan/example.json" "$WORK/plan/ftl-$w.json" "$w" 2>/dev/null
+		"$SHIPGEN" build-plan "$WORK/plan/ftl-$w.json" --out "$WORK/plan/ftl-$w.SoH" > "$WORK/plan/ftl-$w.txt" 2>&1
+	done
+	if grep -q 'Warning: FTL drive (part [0-9]*, Warp 2 FTL Drive Module) reaches warp 1 of the 2 .*make the capacitor at least [0-9]* m3' "$WORK/plan/ftl-warp2.txt" &&
+			! grep -q 'more than the hull holds' "$WORK/plan/ftl-warp2.txt" &&
+			grep -q 'Warp 9 FTL Drive Module) reaches warp 1 of the 9 .*more than the hull holds besides the drive .*reaches warp [2-8]\.' "$WORK/plan/ftl-warp9.txt" &&
+			grep -q 'Note: FTL drive (part [0-9]*, Wormhole .*) can engage' "$WORK/plan/build.txt" &&
+			! grep -q 'Warning: FTL' "$WORK/plan/build.txt"; then
+		pass=$((pass+1))
+		echo "  ok    the build says why an FTL drive falls short of its warp factor, and what would reach it"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  FTL drive shortfalls"
+		grep -h 'FTL drive (part' "$WORK/plan/ftl-warp2.txt" "$WORK/plan/ftl-warp9.txt" "$WORK/plan/build.txt" | head -4
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

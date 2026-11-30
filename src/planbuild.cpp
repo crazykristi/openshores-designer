@@ -4,6 +4,7 @@
 
 #include "effects.h"
 #include "planbuild.h"
+#include "stats.h"
 #include "proctex.h"
 #include "paint.h"
 #include "decal.h"
@@ -11678,6 +11679,13 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				.arg(st.worst, 0, 'f', 1).arg(st.outside).arg(st.corners);
 
 	ValidateDesign(*design, report.errors, report.engineWarnings);
+	// Why an FTL drive falls short, which the game does not say: at the
+	// quality the Stats page shows.
+	{
+		QStringList fine;
+		report.warnings << FtlShortfalls(*design, plan.statsQuality, &fine);
+		report.notes << fine;
+	}
 	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 	{
 		QMap<AuPoint, float> contrails;

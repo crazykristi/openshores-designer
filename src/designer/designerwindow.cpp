@@ -1951,6 +1951,15 @@ void DesignerWindow::RefreshStats()
 			html += w.toHtmlEscaped() + "<br>";
 		html += "</p>";
 	}
+	if(!stats.ftlShort.isEmpty())
+	{
+		html += "<p style=\"color:#b06000;\"><b>The FTL drive falls short:</b><br>";
+		for(const QString& w : stats.ftlShort)
+			html += w.toHtmlEscaped() + "<br>";
+		html += "</p>";
+	}
+	for(const QString& f : stats.ftlFine)
+		html += "<p>" + f.toHtmlEscaped() + "</p>";
 	html += QString("<p><b>MATERIALS</b> (used up, at Q%1 or better)<br>").arg(stats.quality);
 	for(const QPair<QString, int>& m : stats.materials)
 		html += QString("%L1 &times; %2<br>").arg(m.second).arg(m.first.toHtmlEscaped());

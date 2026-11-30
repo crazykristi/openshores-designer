@@ -744,19 +744,75 @@ void PlanView::paintEvent(QPaintEvent*)
 			p.setBrush(Qt::NoBrush);
 			p.drawLine(ToScreen(front + side * across), ToScreen(front - side * across));
 		};
+		// A recovery runway: 20 m wide and 500 m long from its corner the way
+		// it faces (AuScSpaceVehicleLandingSystem), most of it past the hull.
+		// A launcher: an arrow out of its pad the way it launches.
+		auto drawRunway = [&](const PlanParking& spot, const QColor& colour, bool hover) {
+			static const QPointF dirs[4] = { QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0), QPointF(0, -1) };
+			const QPointF dir = dirs[ParkingFacing(spot)], side(-dir.y(), dir.x());
+			const QPointF o = m_plan->Corner(spot.cx, spot.cy);
+			const double length = 500 * 3.2808399, half = 10 * 3.2808399;
+			QPolygonF strip;
+			strip << ToScreen(o + side * half) << ToScreen(o + side * half + dir * length)
+				  << ToScreen(o - side * half + dir * length) << ToScreen(o - side * half);
+			QColor fill = colour;
+			fill.setAlpha(hover ? 45 : 30);
+			p.setPen(QPen(colour, qMax(1.5, cellPixels / 12), Qt::DashLine));
+			p.setBrush(fill);
+			p.drawPolygon(strip);
+			p.setBrush(Qt::NoBrush);
+			// Chevrons along the middle, pointing out.
+			p.setPen(QPen(colour, qMax(1.5, cellPixels / 10)));
+			for(double t = half; t < length; t += half * 3)
+			{
+				const QPointF m = o + dir * t;
+				p.drawLine(ToScreen(m - dir * half * .5 + side * half * .5), ToScreen(m));
+				p.drawLine(ToScreen(m - dir * half * .5 - side * half * .5), ToScreen(m));
+			}
+			const double r = qMax(4.0, cellPixels * .25);
+			p.setBrush(colour);
+			p.drawEllipse(ToScreen(o), r, r);
+			p.setBrush(Qt::NoBrush);
+			if(!hover)
+				p.drawText(QRectF(ToScreen(o + dir * half * 3) - QPointF(150, 30), QSizeF(300, 20)), Qt::AlignCenter,
+						"recovery runway, 500 m");
+		};
+		auto drawLaunchWay = [&](const PlanParking& spot, const QColor& colour) {
+			static const QPointF dirs[4] = { QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0), QPointF(0, -1) };
+			const QPointF dir = dirs[ParkingFacing(spot)], side(-dir.y(), dir.x());
+			const QPointF c = m_plan->Corner(spot.cx, spot.cy), size = m_plan->ParkingSize(spot);
+			const double along = qAbs(dir.x()) * size.x() / 2 + qAbs(dir.y()) * size.y() / 2;
+			const QPointF from = c + dir * along, to = from + dir * along * 1.5;
+			p.setPen(QPen(colour, qMax(1.5, cellPixels / 10), Qt::DashLine));
+			p.drawLine(ToScreen(from), ToScreen(to));
+			const double head = along * .3;
+			QPolygonF tip;
+			tip << ToScreen(to + dir * head) << ToScreen(to + side * head * .6) << ToScreen(to - side * head * .6);
+			p.setPen(Qt::NoPen);
+			p.setBrush(colour);
+			p.drawPolygon(tip);
+			p.setBrush(Qt::NoBrush);
+		};
 		for(const PlanParking& spot : m_plan->parking)
 		{
 			if(spot.deck != m_deck)
 				continue;
+			if(spot.recovery)
+			{
+				drawRunway(spot, QColor(120, 230, 255), false);
+				continue;
+			}
 			const QPointF centre = m_plan->Corner(spot.cx, spot.cy), half = m_plan->ParkingSize(spot) / 2.0;
 			const QRectF r = QRectF(ToScreen(centre - half), ToScreen(centre + half)).normalized();
+			if(spot.launcher)
+				drawLaunchWay(spot, QColor(255, 210, 60));
 			p.setPen(QPen(QColor(255, 210, 60), qMax(1.5, cellPixels / 12), Qt::DashDotLine));
 			p.setBrush(Qt::NoBrush);
 			p.drawRect(r);
 			const PlanVehicle* vehicle = spot.vehicle.isEmpty() ? 0 : FindPlanVehicle(spot.vehicle);
 			p.drawText(r, Qt::AlignCenter, !spot.vehicle.isEmpty() ? (vehicle ? QString(vehicle->name) : spot.vehicle)
 					: spot.spacecraft ? "spacecraft landing" : spot.rocket ? "rocket" : spot.water ? "boat"
-					: spot.space ? "space vehicle" : "vehicle");
+					: spot.launcher ? "launcher" : spot.space ? "space vehicle" : "vehicle");
 			drawFront(spot, QColor(255, 210, 60));	// Over the name, which may reach it on a short spot.
 		}
 		// Stairs: the steps on the deck they start from, the opening on the
@@ -1018,6 +1074,8 @@ void PlanView::paintEvent(QPaintEvent*)
 			spot.spacecraft = m_mode == SpacecraftParkingMode;
 			spot.rocket = m_mode == RocketParkingMode;
 			spot.water = m_mode == WaterParkingMode;
+			spot.launcher = m_mode == LauncherMode;
+			spot.recovery = m_mode == RecoveryMode;
 			if(m_mode == VehicleParkingMode)
 				spot.vehicle = m_parkingVehicle;
 			if(!spot.spacecraft)
@@ -1031,12 +1089,20 @@ void PlanView::paintEvent(QPaintEvent*)
 			QColor fill = colour;
 			fill.setAlpha(45);
 			p.setBrush(fill);
-			p.drawRect(r);
-			drawFront(spot, colour);
+			if(spot.recovery)
+				drawRunway(spot, colour, true);
+			else
+			{
+				p.drawRect(r);
+				drawFront(spot, colour);
+				if(spot.launcher)
+					drawLaunchWay(spot, colour);
+			}
 			p.setPen(QPen(colour, qMax(1.5, cellPixels / 10)));
 			p.setBrush(Qt::NoBrush);
 			p.drawText(QRectF(r.center().x() - 300, r.bottom() + 2, 600, 40), Qt::AlignHCenter | Qt::AlignTop,
-					taken ? "click takes this spot away" : fits ? QString("click to place facing %1, R turns it").arg(ParkingFacingName(m_parkingFacing))
+					taken ? "click takes this spot away" : fits ? QString("click to place %1 %2, R turns it")
+						.arg(spot.recovery ? "running" : spot.launcher ? "launching" : "facing").arg(ParkingFacingName(m_parkingFacing))
 					: m_plan->IsBuilding() ? "not on one room's floor nor all outside, R turns it"
 					: "does not fit on one room's floor, R turns it");
 		}
@@ -1463,6 +1529,8 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 			spot.space = (m_mode == SpaceParkingMode);
 			spot.rocket = (m_mode == RocketParkingMode);
 			spot.water = (m_mode == WaterParkingMode);
+			spot.launcher = (m_mode == LauncherMode);
+			spot.recovery = (m_mode == RecoveryMode);
 			if(m_mode == VehicleParkingMode)
 				spot.vehicle = m_parkingVehicle;
 			spot.spacecraft = spacecraft;
@@ -1482,8 +1550,8 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 			Notice(t, QString("A %1 parking spot (%2) has to lie on the floor of one room%3, centred on the grid corner "
 					"nearest the mouse. Press R to turn it, make the room bigger, or click nearer its middle.")
 					.arg(m_plan->IsBuilding() ? ", or all outside the hull (on the ground, or on a roof)" : "")
-					.arg(m_mode == SpaceParkingMode ? "space vehicle" : "ground vehicle")
-					.arg(m_mode == SpaceParkingMode ? "12 by 17 m, about 40 by 56 ft" : "6 by 12 m, about 20 by 40 ft"));
+					.arg(m_mode == LauncherMode ? "space vehicle launcher" : m_mode == SpaceParkingMode ? "space vehicle" : "ground vehicle")
+					.arg(m_mode == SpaceParkingMode || m_mode == LauncherMode ? "12 by 17 m, about 40 by 56 ft" : "6 by 12 m, about 20 by 40 ft"));
 		else if(m_mirror)
 		{
 			const int my = m_plan->Depth() - iy;

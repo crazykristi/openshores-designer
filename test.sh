@@ -2670,6 +2670,32 @@ PY
 		echo "  FAIL  the spacecraft landing spot is wrong"
 		grep -E '^Parking|Errors|landing|Spacecraft' "$WORK/plan/landing.txt" "$WORK/plan/landing-parts.txt" | head -5
 	fi
+	# A space vehicle launcher launches the way it faces, through a bay door
+	# (its exit just past the hull there; without the door the build warns),
+	# and a recovery runway runs 500 m out the way it faces (0.3.9).
+	P="$WORK/plan/launch.json"
+	"$SHIPGEN" plan-tool "$P" new_plan '{"sizeX":40,"sizeY":30,"decks":1,"cellFeet":5,"deckFeet":12}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_room '{"type":"Vehicle Bay","label":"Bay","deck":1,"x":4,"y":4,"sizeX":24,"sizeY":22}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_parking '{"kind":"launcher","room":"Bay","deck":1,"facing":"aft"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_parking '{"kind":"space_vehicle","room":"Bay","deck":1}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$P" add_parking '{"kind":"recovery","room":"Bay","deck":1,"facing":"aft"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$P" --out "$WORK/plan/launch-nodoor.SoH" > "$WORK/plan/launch-nodoor.txt" 2>&1
+	"$SHIPGEN" plan-tool "$P" add_door '{"from":"Bay","to":"outside","side":"aft","width":10}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$P" --out "$WORK/plan/launch.SoH" > "$WORK/plan/launch.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/plan/launch.SoH" > "$WORK/plan/launch-parts.txt" 2>&1
+	if qgrep 'launcher on deck 1 launches aft, but its room has no door' "$WORK/plan/launch-nodoor.txt" &&
+			! grep -q 'launcher on deck 1' "$WORK/plan/launch.txt" && grep -q '^Launchers    : 1$' "$WORK/plan/launch.txt" &&
+			grep -q '^Recovery     : 1$' "$WORK/plan/launch.txt" && grep -q 'Errors (0)' "$WORK/plan/launch.txt" &&
+			grep -q 'Space Vehicle Launcher .*launches toward -0.0 -9[0-9]\.[0-9] ' "$WORK/plan/launch-parts.txt" &&
+			grep -q 'Space Vehicle Recovery System .* y -16[0-9][0-9]\.[0-9]\.\.' "$WORK/plan/launch-parts.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a launcher launches out through its bay door; a recovery runway runs 500 m out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  launcher or recovery runway"
+		grep -E '^(Launchers|Recovery)|launcher|Errors' "$WORK/plan/launch-nodoor.txt" "$WORK/plan/launch.txt" | head -5
+		grep -E 'Launcher|Recovery' "$WORK/plan/launch-parts.txt" | head -3
+	fi
 	# The owner's flag and the empire's name on the hull: upright screens on
 	# the side walls (they stand vertical: no extent in x on the sides).
 	python3 - "$WORK/plan/example.json" "$WORK/plan/flag.json" <<'PYEOF' 2>/dev/null

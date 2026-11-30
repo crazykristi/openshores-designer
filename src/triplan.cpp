@@ -1066,6 +1066,10 @@ QPointF TriPlan::ParkingSize(const PlanParking& p) const
 		return p.across ? QPointF(v->width, v->length) : QPointF(v->length, v->width);
 	if(p.spacecraft)
 		return QPointF(238., 238.);	// AuScSpacecraftParkingSpot: GroundSpawnSizeLimit each way.
+	if(p.recovery)
+		return QPointF(0, 0);		// A point: its runway runs out from it (RecoveryRunway).
+	if(p.launcher)
+		return p.across ? QPointF(12 * feet, 17 * feet) : QPointF(17 * feet, 12 * feet);	// AuScSpaceVehicleLauncher::Icon*.
 	const QPointF size = p.rocket ? QPointF(10 * feet, 10 * feet) : p.water ? QPointF(24 * feet, 12 * feet)
 			: p.space ? QPointF(17 * feet, 12 * feet) : QPointF(12 * feet, 6 * feet);
 	return p.across ? QPointF(size.y(), size.x()) : size;
@@ -1074,6 +1078,8 @@ QPointF TriPlan::ParkingSize(const PlanParking& p) const
 bool TriPlan::ParkingFits(const PlanParking& p) const
 {
 	const QPointF centre = Corner(p.cx, p.cy), half = ParkingSize(p) / 2.0;
+	if(p.recovery)
+		return p.deck >= 0 && p.deck < Decks() && p.cx >= 0 && p.cx <= m_width && p.cy >= 0 && p.cy <= m_depth;
 	if(p.spacecraft)
 	{
 		// Anywhere on the grid, as long as it keeps clear of the other
@@ -2477,7 +2483,7 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		o["x"] = p.cx;
 		o["y"] = p.cy;
 		o["kind"] = !p.vehicle.isEmpty() ? "vehicle" : p.spacecraft ? "spacecraft" : p.rocket ? "rocket" : p.water ? "water"
-				: p.space ? "space" : "ground";
+				: p.launcher ? "launcher" : p.recovery ? "recovery" : p.space ? "space" : "ground";
 		if(!p.vehicle.isEmpty())
 			o["vehicle"] = p.vehicle;
 		o["across"] = p.across;
@@ -2979,6 +2985,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		p.spacecraft = o["kind"].toString() == "spacecraft";
 		p.rocket = o["kind"].toString() == "rocket";
 		p.water = o["kind"].toString() == "water";
+		p.launcher = o["kind"].toString() == "launcher";
+		p.recovery = o["kind"].toString() == "recovery";
 		if(o["kind"].toString() == "vehicle")
 		{
 			const PlanVehicle* v = FindPlanVehicle(o["vehicle"].toString());

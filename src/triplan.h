@@ -278,6 +278,17 @@ struct PlanParking
 	bool	rocket = false;		// A space rocket spot (10 by 10 m), buildings only.
 	bool	water = false;		// A water vehicle spot (24 by 12 m), buildings only.
 	bool	skip = false;		// Kept in the plan but left out of the build (Build page).
+	// A space vehicle launcher (AuScSpaceVehicleLauncher): a pad the size of
+	// a space vehicle spot on a room's floor, launching the way it faces.
+	// The build puts its exit where that way leaves the hull, which has to
+	// be through a door: the game opens the doors in the way (launch tube
+	// doors) and shoots the vehicle out.
+	bool	launcher = false;
+	// A space vehicle recovery system (AuScSpaceVehicleLandingSystem): a
+	// runway 20 m wide and 500 m long, from its corner the way it faces. A
+	// space fighter, transport or rocket that asks to be recovered and flies
+	// within 10 m of it is taken aboard onto a free space vehicle spot.
+	bool	recovery = false;
 	// A generic vehicle spot (the game's "Vehicle Spot", part type 93) for
 	// one vehicle, by its key in PlanVehicles(): "SUV", "Helicopter", ...
 	// Empty for the typed spots above. The box follows the vehicle's size.

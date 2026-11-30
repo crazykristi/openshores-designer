@@ -181,6 +181,12 @@ int cmdParts(const QStringList& args)
 			line += QString("  fires from %1 %2 %3").arg(at.x, 0, 'f', 1).arg(at.y, 0, 'f', 1).arg(at.z, 0, 'f', 1);
 		}
 		{
+			AuMatrix4x4 pad;
+			AuPoint exit;
+			if(p->LaunchPosition(pad, exit))
+				line += QString("  launches toward %1 %2 %3").arg(exit.x, 0, 'f', 1).arg(exit.y, 0, 'f', 1).arg(exit.z, 0, 'f', 1);
+		}
+		{
 			// Transporter consoles and stations: their pads and which pad
 			// effect (Transporter Pad 1 to 10) the pads are drawn with.
 			AuPointArray pads;
@@ -1692,6 +1698,10 @@ int cmdBuildPlan(const QStringList& args)
 	out() << "\n";
 	out() << "Open to below: " << report.openJoins << "\n";
 	out() << "Parking      : " << report.parking << "\n";
+	if(report.launchers)
+		out() << "Launchers    : " << report.launchers << "\n";
+	if(report.recoveries)
+		out() << "Recovery     : " << report.recoveries << "\n";
 	out() << "Ramps        : " << report.ramps << "\n";
 	out() << "Stairs       : " << report.stairs << "\n";
 	out() << "Contrails    : " << report.contrails << "\n";

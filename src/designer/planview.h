@@ -61,6 +61,8 @@ public:
 			RocketParkingMode, WaterParkingMode, AreaMode, PropMode,
 			// A generic vehicle spot for the vehicle SetParkingVehicle picked.
 			VehicleParkingMode,
+			// Space vehicle launchers and recovery runways (PlanParking).
+			LauncherMode, RecoveryMode,
 			// Doors in the ceiling or the floor (SetHatchFloor).
 			HatchMode,
 			// Straight edges and slopes the hull follows (PlanLine): a click on a
@@ -157,7 +159,8 @@ private:
 	bool	IsParkingMode() const
 	{
 		return m_mode == GroundParkingMode || m_mode == SpaceParkingMode || m_mode == SpacecraftParkingMode
-				|| m_mode == RocketParkingMode || m_mode == WaterParkingMode || m_mode == VehicleParkingMode;
+				|| m_mode == RocketParkingMode || m_mode == WaterParkingMode || m_mode == VehicleParkingMode
+				|| m_mode == LauncherMode || m_mode == RecoveryMode;
 	}
 	int		AreaAt(const QPointF& world) const;		// Index in areas on this deck, -1 if none.
 	int		PropAt(const QPointF& world) const;		// Index in props on this deck, -1 if none.

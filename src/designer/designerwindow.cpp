@@ -1244,6 +1244,15 @@ QWidget* DesignerWindow::MakeRoomPage()
 								 "Spot: a vehicle from the road or air vehicle factory. The box is the vehicle's "
 								 "size. Centred on the grid corner nearest the click, on a room's floor (or, for a "
 								 "building, outside); R turns it a quarter turn (Shift+R the other way); the solid side with the wedge is where the vehicle's front goes. Click it again to take it away." },
+		{ "Space vehicle launchers", "Click to place a launcher pad (12 by 17 m) on a room's floor, centred on the grid "
+									 "corner nearest the click. It launches a space vehicle the way the arrow points; R "
+									 "turns it a quarter turn (Shift+R the other way). The room needs a bay door that way "
+									 "in front of it: the game opens it for the launch. Click it again to take it away." },
+		{ "Space vehicle recovery runways", "Click to place a recovery runway's starting point on a room's floor. The "
+											"runway is 20 m wide and runs 500 m the way the arrows point, mostly outside "
+											"the ship; R turns it (Shift+R the other way). A space fighter, transport or "
+											"rocket that asks to be recovered and flies along it is taken aboard onto a "
+											"free space vehicle spot, so place those too. Click its point again to take it away." },
 		{ "Place trees, lamps and posts (buildings)", "Click to put the thing picked below on the ground, a roof or a "
 													  "room's floor: a tree, a shrub, a street lamp, or a post for a "
 													  "citizen, a guard or livestock. Click one again to take it away." },
@@ -1251,7 +1260,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 	const QStringList toolKeys = { "rooms", "doors", "innerWindows", "balconies", "ladders", "ceilingHatches",
 			"floorHatches", "windows", "groundParking",
 			"spaceParking", "stairs", "contrails", "weapons", "skylights", "spacecraftParking",
-			"rocketParking", "waterParking", "areas", "vehicleParking", "props" };
+			"rocketParking", "waterParking", "areas", "vehicleParking", "launchers", "recoveries", "props" };
 	for(int i = 0; i < tools.size(); ++i)
 	{
 		m_roomTool->addItem(tools.at(i).first, toolKeys.at(i));
@@ -3377,6 +3386,7 @@ void DesignerWindow::ApplyDrawMode()
 			{ "rocketParking", PlanView::RocketParkingMode },
 			{ "waterParking", PlanView::WaterParkingMode }, { "areas", PlanView::AreaMode }, { "props", PlanView::PropMode },
 			{ "vehicleParking", PlanView::VehicleParkingMode },
+			{ "launchers", PlanView::LauncherMode }, { "recoveries", PlanView::RecoveryMode },
 			{ "ceilingHatches", PlanView::HatchMode }, { "floorHatches", PlanView::HatchMode } };
 		m_view->SetHatchFloor(tool == "floorHatches");
 		// The door tool puts in doors, windows between rooms or balconies.

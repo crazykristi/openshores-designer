@@ -112,6 +112,8 @@ struct PlanBuildReport
 	int				openJoins = 0;		// "Open to Deck Below" rooms opened into the room below.
 	int				stairs = 0;
 	int				parking = 0;			// Vehicle parking spots.
+	int				launchers = 0;			// Space vehicle launchers (of the parking spots).
+	int				recoveries = 0;			// Space vehicle recovery runways (of the parking spots).
 	// Generic vehicle spots: ground parking spots in the design that are to
 	// be saved as the game's vehicle spots (SaveDesign's `vehicles`).
 	QList<VehicleSpotSave>	vehicleSpots;

@@ -424,9 +424,12 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
-		p["kind"] = Choice({ "spacecraft", "space_vehicle", "ground_vehicle" }, "spacecraft: a landing spot for a whole "
+		p["kind"] = Choice({ "spacecraft", "space_vehicle", "ground_vehicle", "launcher", "recovery" }, "spacecraft: a landing spot for a whole "
 						   "spaceship (238 ft square), on a deck or on top of the hull; space_vehicle: a space fighter or "
-						   "shuttle (12 by 17 m); ground_vehicle: a ground vehicle (6 by 12 m).");
+						   "shuttle (12 by 17 m); ground_vehicle: a ground vehicle (6 by 12 m); launcher: a space vehicle "
+						   "launcher pad (12 by 17 m) that launches the way it faces, through a door; recovery: a space "
+						   "vehicle recovery runway (20 m wide, 500 m long, from its point the way it faces) that brings "
+						   "space vehicles aboard onto free space vehicle spots.");
 		p["deck"] = DeckProp("The deck. For a landing spot on top of the ship, add an empty deck on top (add_deck) "
 							 "and use it: the spot lies on the hull of the deck below.");
 		p["room"] = Prop("string", "Vehicles: the room it goes in (a Vehicle Bay, with a wide door to the outside).");
@@ -434,7 +437,8 @@ QJsonArray PlanToolDefinitions()
 		p["y"] = Prop("integer", "The cell corner its middle is on, if it matters (along y).");
 		p["across"] = Prop("boolean", "Vehicles: the long side across the ship (port to starboard) instead of fore and aft.");
 		p["facing"] = Choice({ "fore", "port", "aft", "starboard" }, "Vehicles: where the parked vehicle's front points "
-							 "(instead of across). Without it: aft, or port when across.");
+							 "(instead of across); launcher: the way it launches; recovery: the way its runway runs. "
+							 "Without it: aft, or port when across.");
 		tools << Tool("add_parking", "Puts in a parking spot: a landing spot for a spaceship, or a spot for a space or "
 					  "ground vehicle in a room. A vehicle bay needs a door to the outside wide enough for it (add_door "
 					  "with width).", p, { "kind", "deck" });
@@ -2232,13 +2236,15 @@ PlanToolResult PaintHull(TriPlan& plan, const QJsonObject& args)
 PlanToolResult AddParking(TriPlan& plan, const QJsonObject& args)
 {
 	const QString kind = StrArg(args, "kind");
-	if(kind != "spacecraft" && kind != "space_vehicle" && kind != "ground_vehicle")
-		throw Fail{ "kind is spacecraft, space_vehicle or ground_vehicle." };
+	if(kind != "spacecraft" && kind != "space_vehicle" && kind != "ground_vehicle" && kind != "launcher" && kind != "recovery")
+		throw Fail{ "kind is spacecraft, space_vehicle, ground_vehicle, launcher or recovery." };
 	const int deck = DeckArg(plan, args);
 	PlanParking spot;
 	spot.deck = deck;
 	spot.spacecraft = kind == "spacecraft";
 	spot.space = kind == "space_vehicle";
+	spot.launcher = kind == "launcher";
+	spot.recovery = kind == "recovery";
 	spot.across = BoolArg(args, "across", false);
 	if(Has(args, "facing") && !spot.spacecraft)
 	{
@@ -2303,10 +2309,12 @@ PlanToolResult AddParking(TriPlan& plan, const QJsonObject& args)
 		res.deck = deck;
 		const QPointF size = plan.ParkingSize(spot);
 		res.text = QString("Put a %1 spot (%2 x %3 ft) on deck %4, its middle on the corner of cell %5,%6%7.")
-				.arg(spot.spacecraft ? "spaceship landing" : spot.space ? "space vehicle" : "ground vehicle")
+				.arg(spot.spacecraft ? "spaceship landing" : spot.launcher ? "space vehicle launcher" : spot.recovery
+					? QString("recovery runway (running %1)").arg(ParkingFacingName(ParkingFacing(spot)))
+					: spot.space ? "space vehicle" : "ground vehicle")
 				.arg(qRound(size.x())).arg(qRound(size.y())).arg(deck + 1).arg(c.cx).arg(c.cy)
 				.arg(room >= 0 ? " in " + RoomName(plan, room) : QString());
-		if(!spot.spacecraft)
+		if(!spot.spacecraft && !spot.recovery)
 		{
 			// The widest door from the room straight to the outside, in cells.
 			QMap<int, int> rows;

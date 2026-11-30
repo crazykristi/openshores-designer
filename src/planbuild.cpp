@@ -6675,6 +6675,10 @@ static AuScPart::PART_TYPE ParkingPartType(const PlanParking& spot)
 {
 	if(!spot.vehicle.isEmpty())
 		return AuScPart::Part_GroundVehicleParkingSpot;
+	if(spot.launcher)
+		return AuScPart::Part_SpaceVehicleLauncher;
+	if(spot.recovery)
+		return AuScPart::Part_SpaceVehicleLandingSystem;
 	return spot.spacecraft ? AuScPart::Part_SpacecraftParkingSpot
 			: spot.rocket ? AuScPart::Part_RocketParkingSpot : spot.water ? AuScPart::Part_WaterVehicleParkingSpot
 			: spot.space ? AuScPart::Part_SpaceVehicleParkingSpot : AuScPart::Part_GroundVehicleParkingSpot;
@@ -6717,6 +6721,79 @@ static float ParkingTurn(const PlanParking& spot)
 {
 	const int facing = ParkingFacing(spot);
 	return float((facing == 0 ? -1 : facing - 1) * PI / 2);
+}
+
+// A launcher's way out (PlanParking::launcher): from the middle of its pad
+// the way it faces, along two lines a quarter cell to either side of the
+// grid line it starts on. Returns how far from the middle of the pad the
+// way leaves the hull, plus a little, where the game is to put its exit
+// (AuScSpaceVehicleLauncher::m_ExitLoc: "where the launcher exits the
+// hull"); 'throughDoor' tells whether it leaves its room through a door on
+// one of the lines (the game opens the doors in the way; a wall stops the
+// vehicle).
+static double LauncherWayOut(const TriPlan& plan, const PlanParking& spot, bool& throughDoor)
+{
+	static const int dx[4] = { 1, 0, -1, 0 }, dy[4] = { 0, 1, 0, -1 };
+	static const int sideOut[4] = { TRI_E, TRI_N, TRI_W, TRI_S };
+	const int facing = ParkingFacing(spot);
+	const QPointF c = plan.Corner(spot.cx, spot.cy), dir(dx[facing], dy[facing]), side(-dir.y(), dir.x());
+	const QPointF origin = plan.Corner(0, 0);
+	const double cell = plan.cellFeet;
+	const int room = plan.CellRoom(spot.deck, qBound(0, int(floor((c.x() + dir.x() * cell * .25 + side.x() * cell * .25 - origin.x()) / cell)),
+			plan.Width() - 1), qBound(0, int(floor((c.y() + dir.y() * cell * .25 + side.y() * cell * .25 - origin.y()) / cell)), plan.Depth() - 1));
+	double out = plan.ParkingSize(spot).x() > plan.ParkingSize(spot).y() ? plan.ParkingSize(spot).x() / 2 : plan.ParkingSize(spot).y() / 2;
+	throughDoor = false;
+	for(double offset : { .25, -.25 })
+	{
+		int px = -1, py = -1;
+		bool inRoom = true;
+		for(double t = 0; t < (plan.Width() + plan.Depth()) * cell; t += cell / 8)
+		{
+			const QPointF q = c + dir * t + side * (cell * offset);
+			const int ix = int(floor((q.x() - origin.x()) / cell)), iy = int(floor((q.y() - origin.y()) / cell));
+			if(ix < 0 || iy < 0 || ix >= plan.Width() || iy >= plan.Depth())
+				break;
+			if(ix == px && iy == py)
+				continue;
+			bool inside = false;
+			for(int k = 0; k < 4 && !inside; ++k)
+				inside = plan.Hull(TriRef(spot.deck, ix, iy, k)) || plan.Room(TriRef(spot.deck, ix, iy, k)) >= 0;
+			if(inRoom && px >= 0 && plan.CellRoom(spot.deck, ix, iy) != room)
+			{
+				inRoom = false;
+				if(plan.DoorAt(spot.deck, px, py, sideOut[facing]) >= 0)
+					throughDoor = true;
+			}
+			if(inside)
+			{
+				// To the far edge of this cell, the way out.
+				const QPointF lo = plan.Corner(ix, iy), hi = plan.Corner(ix + 1, iy + 1);
+				const double edge = dir.x() > 0 ? hi.x() - c.x() : dir.x() < 0 ? c.x() - lo.x()
+						: dir.y() > 0 ? hi.y() - c.y() : c.y() - lo.y();
+				out = qMax(out, edge);
+			}
+			px = ix;
+			py = iy;
+		}
+	}
+	return out + 10.0;		// Past the skin.
+}
+
+// Gives a launcher its exit, where its way out leaves the hull, level with
+// its pad at 'pad'; warns when the way out is not through a door.
+static void SetLauncherExit(AuScSpaceVehicleLauncher& launcher, const TriPlan& plan, const PlanParking& spot,
+		const AuPoint& pad, PlanBuildReport& report)
+{
+	static const double dx[4] = { 1, 0, -1, 0 }, dy[4] = { 0, 1, 0, -1 };
+	bool throughDoor = false;
+	const double out = LauncherWayOut(plan, spot, throughDoor);
+	const int facing = ParkingFacing(spot);
+	launcher.SetExitLoc(pad + AuPoint(dx[facing] * out, dy[facing] * out, 0));
+	const bool inRoom = plan.CellRoom(spot.deck, qMin(spot.cx, plan.Width() - 1), qMin(spot.cy, plan.Depth() - 1)) >= 0;
+	if(inRoom && !throughDoor)
+		report.warnings << QString("The space vehicle launcher on deck %1 launches %2, but its room has no door that "
+				"way in front of it: the vehicle would hit the wall. Put a bay door there, or turn the launcher (R).")
+				.arg(spot.deck + 1).arg(ParkingFacingName(facing));
 }
 
 // Whether a generic vehicle spot's vehicle is one the game takes; warns if not.
@@ -7311,10 +7388,14 @@ static void AddPlanGround(AuBdDesign& design, const TriPlan& plan, const Buildin
 		{
 			const double turn = MakeParkingIcon(*icon, spot, AuPoint(x, y, z), spot.spacecraft
 					|| (spot.rocket && spot.vehicle.isEmpty()) ? 0.f : ParkingTurn(spot), plane);
+			if(AuScSpaceVehicleLauncher* launcher = dynamic_cast<AuScSpaceVehicleLauncher*>(icon))
+				SetLauncherExit(*launcher, plan, spot, AuPoint(x, y, z), report);
 			const quint16 id = icon->IsValid() ? design.Parts().AddPart(*icon) : 0;
 			if(id)
 			{
 				++report.parking;
+				report.launchers += spot.launcher ? 1 : 0;
+				report.recoveries += spot.recovery ? 1 : 0;
 				if(!spot.vehicle.isEmpty())
 				{
 					VehicleSpotSave v;
@@ -11023,10 +11104,14 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			const DeckRoom* room = deckRoomOf(TriRef(spot.deck, qMin(spot.cx, plan.Width() - 1), qMin(spot.cy, plan.Depth() - 1), 0));
 			if(room && !spot.spacecraft)
 				icon->SetGroupName(room->group);
+			if(AuScSpaceVehicleLauncher* launcher = dynamic_cast<AuScSpaceVehicleLauncher*>(icon))
+				SetLauncherExit(*launcher, plan, spot, AuPoint(c.x(), c.y(), z0 + .3), report);
 			const quint16 id = icon->IsValid() ? design->Parts().AddPart(*icon) : 0;
 			if(id)
 			{
 				++report.parking;
+				report.launchers += spot.launcher ? 1 : 0;
+				report.recoveries += spot.recovery ? 1 : 0;
 				if(!spot.vehicle.isEmpty())
 				{
 					VehicleSpotSave v;
@@ -11043,6 +11128,22 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			}
 		}
 		delete part;
+	}
+
+	// A recovery runway brings space vehicles aboard onto a free space vehicle
+	// spot (a rocket also onto a rocket spot): DaSc::RequestRecovery.
+	{
+		int runways = 0, spots = 0;
+		for(const PlanParking& spot : plan.parking)
+			if(!spot.skip)
+			{
+				runways += spot.recovery ? 1 : 0;
+				spots += spot.vehicle.isEmpty() && !spot.launcher && !spot.recovery && (spot.space || spot.rocket) ? 1 : 0;
+			}
+		if(runways && !spots)
+			report.warnings << QString("The recovery runway%1 bring%2 space fighters, transports and rockets aboard onto "
+					"a free space vehicle spot, and there is none: place space vehicle parking.")
+					.arg(runways == 1 ? "" : "s").arg(runways == 1 ? "s" : "");
 	}
 
 	// Emitters, from a hull triangle at mid-deck height (PlanEmitter).

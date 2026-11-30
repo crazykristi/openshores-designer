@@ -6792,7 +6792,7 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 					for(int k = 0; k < 4; ++k)
 						if(hullAt(d - 1, cx, cy, k) && !hullAt(d, cx, cy, k) && !walk[d][index(cx, cy, k)])
 						{
-							walk[d][index(cx, cy, k)] = 1;
+							walk[d][index(cx, cy, k)] = 3;		// A roof by itself (roofsWalkable).
 							++roofs;
 						}
 	// Not over a door out through a ceiling (#22): the engine minds barriers
@@ -6856,7 +6856,51 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 					for(int level : { stair.deck, stair.deck + 1 })
 						flightCells.insert((qint64(level) * D + y) * W + x);
 				}
-	int regions = 0, balconyRegions = 0, rails = 0, slantedEdges = 0;
+	// The ways onto a roof (the user, 2026-11-30: roofs are walkways by
+	// themselves only where people can get onto them): the cells, per walk
+	// level, just outside a hull door on that deck, round a door out through
+	// a ceiling below that level, and where an outdoor flight starts or ends.
+	// A roof nobody reaches would only cost faces (a big stepped hull has
+	// a hundred of them, over the game's size limit).
+	QSet<qint64> ways = flightCells;
+	auto cellKey = [W, D](int level, int cx, int cy) { return (qint64(level) * D + cy) * W + cx; };
+	for(const PlanDoor& door : plan.doors)
+	{
+		if(door.deck < 0 || door.deck >= decks || !door.kind.isEmpty())
+			continue;
+		const int dx = door.side == TRI_E ? 1 : door.side == TRI_W ? -1 : 0;
+		const int dy = door.side == TRI_N ? 1 : door.side == TRI_S ? -1 : 0;
+		const int nx = door.cx + dx, ny = door.cy + dy;
+		if(nx < 0 || ny < 0 || nx >= W || ny >= D || plan.CellRoom(door.deck, nx, ny) >= 0)
+			continue;		// Between two rooms.
+		// Out through the hull of its deck: the first cell past it, a little
+		// along the wall either way too.
+		int cx = nx, cy = ny;
+		for(int step = 0; step < 24; ++step, cx += dx, cy += dy)
+		{
+			if(cx < 0 || cy < 0 || cx >= W || cy >= D)
+				break;
+			bool inside = false;
+			for(int k = 0; k < 4; ++k)
+				inside = inside || hullAt(door.deck, cx, cy, k);
+			if(!inside)
+				break;
+		}
+		for(int a = -1; a <= 1; ++a)
+			for(int b = -1; b <= 1; ++b)
+				ways.insert(cellKey(door.deck, cx + a, cy + b));
+	}
+	for(const PlanHatch& h : plan.hatches)
+	{
+		bool out = false;
+		if(h.skip || h.deck < 0 || h.deck + 1 >= levels || !plan.HatchFits(h.deck, h.cx, h.cy, &out) || !out
+				|| plan.CellRoom(h.deck, h.cx, h.cy) < 0)
+			continue;
+		for(int a = -1; a <= 1; ++a)
+			for(int b = -1; b <= 1; ++b)
+				ways.insert(cellKey(h.deck + 1, h.cx + a, h.cy + b));
+	}
+	int regions = 0, balconyRegions = 0, rails = 0, slantedEdges = 0, unreached = 0, unreachedRoof = 0;
 	double area = 0;
 	for(int d = 0; d < levels; ++d)
 	{
@@ -6890,6 +6934,26 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 				}
 			}
 			++regions;
+			// Only roofs by themselves (no walkway painted on it): left out
+			// when nobody can get onto it.
+			{
+				bool reached = false;
+				for(int i : tris)
+				{
+					const int cx = (i / 4) % W, cy = i / (4 * W);
+					if(walk[d][i] != 3 || ways.contains(cellKey(d, cx, cy)))
+					{
+						reached = true;
+						break;
+					}
+				}
+				if(!reached)
+				{
+					++unreached;
+					unreachedRoof += tris.size();
+					continue;
+				}
+			}
 			// The height people stand at, at each corner: the shaped hull's
 			// top under it (within half a deck of this level), else the
 			// ground or the deck's floor.
@@ -6954,9 +7018,11 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 						face(vertex(a, true), vertex(b, false), vertex(b, true));
 					}
 				}
-				// Merged where nearly flat (a smooth hull's roof is a little
-				// curved), moving nothing more than a quarter of a foot.
-				CollapseFlat(m);
+				// Merged where flat, along the straight runs of its edge too
+				// (each cell's edge was a face of its own), then where nearly
+				// flat (a smooth hull's roof is a little curved), moving
+				// nothing more than a quarter of a foot.
+				CollapseFlat(m, 0.0, 0.0, true);
 				CollapseFlat(m, 8.0, 0.25);
 				AuScFaceList faces;
 				for(const AuScTri& t : ToTris(m))
@@ -7163,10 +7229,14 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 	}
 	if(flights)
 		report.notes << QString("Outdoor stairs and ramps (experimental): %1.").arg(flights);
-	if(!regions)
+	if(unreached)
+		report.notes << QString("%1 roof(s) (%2 triangle(s) of the plan) are not walkways: nobody gets onto them. A hull "
+								"door, a door out through a ceiling, outdoor stairs or a walkway drawn there makes one.")
+				.arg(unreached).arg(unreachedRoof);
+	if(regions == unreached)
 		return;
 	report.notes << QString("Walkways (experimental): %1, %2 m² (%3 triangle(s) of roof, %4 drawn)%5%6.")
-			.arg(regions).arg(qRound(area * 0.09290304)).arg(roofs).arg(painted)
+			.arg(regions - unreached).arg(qRound(area * 0.09290304)).arg(roofs - unreachedRoof).arg(painted)
 			.arg(balconyRegions ? QString(", %1 with a floor of its own out in the air").arg(balconyRegions) : QString())
 			.arg(rails ? QString(", %1 railing(s)").arg(rails) : QString());
 	if(slantedEdges)
@@ -7739,13 +7809,42 @@ static void ApplyPlanDecals(AuDesign& design, const TriPlan& plan, PlanBuildRepo
 		if(report.decalFaces && plan.maxFaces > 0 && report.hullFaces + report.decalFaces > plan.maxFaces)
 			report.warnings << QString("The decals add %1 faces; with the hull's %2 that is over the face budget of %3.")
 					.arg(report.decalFaces).arg(report.hullFaces).arg(plan.maxFaces);
-		if(report.decals)
-		{
-			const double size = DesignSizePercent(design);
-			if(size >= 90)
-				report.warnings << QString("The blueprint is at %1 % of the game's size limit.").arg(size, 0, 'f', 0);
-		}
 	}
+}
+
+// Near or over the game's blueprint size limit (AuScReport::SizeLimit for
+// ships and stations, AuBdReport::SizeLimit for buildings, on the
+// uncompressed data): a warning saying what takes the room, so the cause is
+// plain (a big stepped hull's roof walkways went over it unseen, 30 Nov 2026).
+static void WarnNearSizeLimit(const AuDesign& design, const TriPlan& plan, PlanBuildReport& report)
+{
+	const double limit = plan.IsBuilding() ? 14000000.0 : 28000000.0;
+	const double used = double(design.MemoryUsage());
+	if(used < limit * 0.9)
+		return;
+	QMap<QString, double> byWhat;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		const AuScPart* p = it.value();
+		if(!p)
+			continue;
+		const QString group = p->GroupName();
+		const QString what = group == "Walkway" ? "walkways"
+				: group.startsWith("Decal") ? "decals"
+				: (p->Type() == AuScPart::Part_Hull && group.isEmpty()) ? "the hull"
+				: "the rest";
+		byWhat[what] += double(p->MemoryUsage());
+	}
+	QList<QPair<double, QString> > sorted;
+	for(auto it = byWhat.constBegin(); it != byWhat.constEnd(); ++it)
+		sorted << qMakePair(-it.value(), it.key());
+	std::sort(sorted.begin(), sorted.end());
+	QStringList parts;
+	for(const QPair<double, QString>& w : sorted)
+		parts << QString("%1 %2 %").arg(w.second).arg(qRound(-w.first * 100.0 / used));
+	report.warnings << QString("The blueprint is at %1 % of the game's size limit (%2 of %3 MB)%4. Of that: %5.")
+			.arg(qRound(used * 100.0 / limit)).arg(used / 1e6, 0, 'f', 1).arg(limit / 1e6, 0, 'f', 0)
+			.arg(used > limit ? "; the game will not take it" : "").arg(parts.join(", "));
 }
 
 // The weapon emitters (already where they go in the blueprint), one to each
@@ -11182,6 +11281,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			report.notes << QString("Walking room round the hull: %1 sq ft of the %2 sq ft the game would block at ground level "
 					"was opened up (%3 hull void boxes).").arg(cleared).arg(blocked).arg(boxes);
 	}
+
+	WarnNearSizeLimit(*design, plan, report);
 
 	if(options.walkPaths)
 	{

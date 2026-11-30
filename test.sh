@@ -821,30 +821,37 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 		echo "  FAIL  the example plan lost doors or the ladder"
 		sed -n 1,12p "$WORK/plan/build.txt"
 	fi
-	# Walkways (#19): the example plan's roofs are walkways by themselves, a
-	# Barrier to stand on and a hull void over it for each; a balcony with
-	# railings drawn out in the air gets a floor of its own and railings, and
-	# nothing of it counts as sticking out of the hull; with roofsWalkable off
-	# there are none.
+	# Walkways (#19): a balcony with railings drawn out in the air gets a
+	# floor of its own and railings, a Barrier to stand on and a hull void
+	# over it, and nothing of it counts as sticking out of the hull. The
+	# example plan's roof is a walkway by itself only once people can get onto
+	# it: not at first, then through a door out of the bridge's ceiling. With
+	# roofsWalkable off there are none.
 	cp "$WORK/plan/example.json" "$WORK/plan/walk.json"
 	"$SHIPGEN" plan-tool "$WORK/plan/walk.json" resize_grid '{"sizeX":36,"sizeY":20}' > /dev/null 2>&1
 	"$SHIPGEN" plan-tool "$WORK/plan/walk.json" add_walkway '{"deck":2,"x":8,"y":18,"sizeX":6,"sizeY":2,"railings":true}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/plan/walk.json" --out "$WORK/plan/walk.SoH" > "$WORK/plan/walk.txt" 2>&1
+	cp "$WORK/plan/walk.json" "$WORK/plan/walk-up.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/walk-up.json" add_hatch '{"deck":2,"x":24,"y":10,"sizeX":2,"sizeY":2,"through":"ceiling","way":"ladder"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/walk-up.json" --out "$WORK/plan/walk-up.SoH" > "$WORK/plan/walk-up.txt" 2>&1
 	cp "$WORK/plan/example.json" "$WORK/plan/noroof.json"
 	"$SHIPGEN" plan-tool "$WORK/plan/noroof.json" set_settings '{"roofsWalkable":false}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/plan/noroof.json" --out "$WORK/plan/noroof.SoH" > "$WORK/plan/noroof.txt" 2>&1
 	walkBarriers=$("$SHIPGEN" parts "$WORK/plan/walk.SoH" 2>&1 | grep -c 'Barrier  \[Walkway\]')
 	walkVoids=$("$SHIPGEN" parts "$WORK/plan/walk.SoH" 2>&1 | grep -c 'Hull Void  \[Walkway\]')
-	if grep -q 'Walkways (experimental): 2,' "$WORK/plan/walk.txt" && grep -q 'with a floor of its own out in the air' "$WORK/plan/walk.txt" &&
-			grep -q 'railing(s)' "$WORK/plan/walk.txt" && [ "$walkVoids" -eq 2 ] && [ "$walkBarriers" -gt 2 ] &&
+	if grep -q 'Walkways (experimental): 1,' "$WORK/plan/walk.txt" && grep -q 'with a floor of its own out in the air' "$WORK/plan/walk.txt" &&
+			grep -q '1 roof(s) .* are not walkways: nobody gets onto them' "$WORK/plan/walk.txt" &&
+			grep -q 'Walkways (experimental): 2,' "$WORK/plan/walk-up.txt" && ! grep -q 'not walkways' "$WORK/plan/walk-up.txt" &&
+			grep -q 'Errors (0)' "$WORK/plan/walk-up.txt" &&
+			grep -q 'railing(s)' "$WORK/plan/walk.txt" && [ "$walkVoids" -eq 1 ] && [ "$walkBarriers" -ge 1 ] &&
 			! grep -q "'Walkway' reaches" "$WORK/plan/walk.txt" && grep -q 'Errors (0)' "$WORK/plan/walk.txt" &&
 			! grep -q 'Walkways' "$WORK/plan/noroof.txt" && grep -q '"roofsWalkable": false' "$WORK/plan/noroof.json"; then
 		pass=$((pass+1))
-		echo "  ok    walkways on roofs and a railed balcony, each a barrier with a void over it; none with roofs off"
+		echo "  ok    walkways on a railed balcony and on a roof people get onto, each a barrier with a void over it; none with roofs off"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  walkways"
-		grep -hE 'Walkway|walkway|Errors' "$WORK/plan/walk.txt" "$WORK/plan/noroof.txt" | head -8
+		grep -hE 'Walkway|walkway|roof|Errors' "$WORK/plan/walk.txt" "$WORK/plan/walk-up.txt" "$WORK/plan/noroof.txt" | head -10
 		echo "barriers $walkBarriers voids $walkVoids"
 	fi
 	# Outdoor stairs (#18): on the example ship with more room round it, a

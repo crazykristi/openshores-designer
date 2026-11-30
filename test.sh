@@ -2589,6 +2589,24 @@ PY
 		echo "  FAIL  generic vehicle spot"
 		grep -E '^(Parking|Vehicle)|Errors|Warning' "$WORK/plan/vehicle.txt" "$WORK/plan/vehicle-bad.txt" | head -5
 	fi
+	# Which way a parked vehicle faces (0.3.9): fore is stored as the game's
+	# own Vehicle Spot tool stores it (turned 0), starboard a quarter turn the
+	# other way.
+	for f in fore starboard; do
+		sed -e 's|^    "parking": \[$|    "parking": [ {"deck": 0, "x": 4, "y": 8, "kind": "vehicle", "vehicle": "DirtBike", "facing": "'$f'"}|' \
+			"$WORK/plan/example.json" > "$WORK/plan/facing-$f.json"
+		"$SHIPGEN" build-plan "$WORK/plan/facing-$f.json" --out "$WORK/plan/facing-$f.SoH" > /dev/null 2>&1
+		"$SHIPGEN" parts "$WORK/plan/facing-$f.SoH" > "$WORK/plan/facing-$f.parts" 2>&1
+	done
+	if grep -q 'vehicle spot (type 93) for commodity [0-9]*, turned 0 degrees' "$WORK/plan/facing-fore.parts" &&
+			grep -q 'vehicle spot (type 93) for commodity [0-9]*, turned -90 degrees' "$WORK/plan/facing-starboard.parts"; then
+		pass=$((pass+1))
+		echo "  ok    a vehicle spot faces the way picked, stored as the game's own tool stores it"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  vehicle spot facing"
+		grep 'vehicle spot' "$WORK/plan/facing-fore.parts" "$WORK/plan/facing-starboard.parts" | head -3
+	fi
 	# A spacecraft landing spot: a 238 ft square that need not lie in a room;
 	# a second one overlapping it is dropped, and the build warns that it
 	# reaches past the small example's hull.

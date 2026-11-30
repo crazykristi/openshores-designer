@@ -433,6 +433,8 @@ QJsonArray PlanToolDefinitions()
 		p["x"] = Prop("integer", "The cell corner its middle is on, if it matters (along x).");
 		p["y"] = Prop("integer", "The cell corner its middle is on, if it matters (along y).");
 		p["across"] = Prop("boolean", "Vehicles: the long side across the ship (port to starboard) instead of fore and aft.");
+		p["facing"] = Choice({ "fore", "port", "aft", "starboard" }, "Vehicles: where the parked vehicle's front points "
+							 "(instead of across). Without it: aft, or port when across.");
 		tools << Tool("add_parking", "Puts in a parking spot: a landing spot for a spaceship, or a spot for a space or "
 					  "ground vehicle in a room. A vehicle bay needs a door to the outside wide enough for it (add_door "
 					  "with width).", p, { "kind", "deck" });
@@ -2233,6 +2235,13 @@ PlanToolResult AddParking(TriPlan& plan, const QJsonObject& args)
 	spot.spacecraft = kind == "spacecraft";
 	spot.space = kind == "space_vehicle";
 	spot.across = BoolArg(args, "across", false);
+	if(Has(args, "facing") && !spot.spacecraft)
+	{
+		const int facing = ParkingFacingFromName(StrArg(args, "facing"));
+		if(facing < 0)
+			throw Fail{ "facing is fore, port, aft or starboard." };
+		SetParkingFacing(spot, facing);
+	}
 	const bool given = Has(args, "x") && Has(args, "y");
 	int room = -1;
 	if(!spot.spacecraft)

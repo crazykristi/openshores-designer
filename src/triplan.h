@@ -282,7 +282,19 @@ struct PlanParking
 	// one vehicle, by its key in PlanVehicles(): "SUV", "Helicopter", ...
 	// Empty for the typed spots above. The box follows the vehicle's size.
 	QString	vehicle;
+	// The vehicle faces the other way along the same line: with 'across'
+	// false the vehicle faces aft unless reversed (fore), with it true port
+	// unless reversed (starboard). See ParkingFacing.
+	bool	reversed = false;
 };
+
+// Where a parked vehicle's front points: 0 fore, 1 port, 2 aft, 3 starboard
+// (anticlockwise seen from above). The game parks a vehicle with its front
+// along its spot's own +y (AuScIcon fore).
+int		ParkingFacing(const PlanParking& spot);
+void	SetParkingFacing(PlanParking& spot, int facing);
+const char* ParkingFacingName(int facing);	// "fore", "port", "aft", "starboard".
+int		ParkingFacingFromName(const QString& name);	// -1 if not one of them.
 
 // A vehicle a generic vehicle spot can hold: the ones the game's road and
 // air vehicle factories make (DaVehicle::ParkingSpotType). The sizes are

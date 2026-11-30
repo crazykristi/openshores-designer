@@ -720,6 +720,30 @@ void PlanView::paintEvent(QPaintEvent*)
 				p.drawPolygon(tri);
 			}
 		}
+		// Where a parked vehicle's front goes: a wedge against that side of
+		// its box and the side drawn solid. A landing spot has no front.
+		auto drawFront = [&](const PlanParking& spot, const QColor& colour) {
+			if(spot.spacecraft)
+				return;
+			static const QPointF dirs[4] = { QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0), QPointF(0, -1) };
+			const QPointF dir = dirs[ParkingFacing(spot)], side(-dir.y(), dir.x());
+			const QPointF centre = m_plan->Corner(spot.cx, spot.cy), half = m_plan->ParkingSize(spot) / 2.0;
+			const double along = qAbs(dir.x()) * half.x() + qAbs(dir.y()) * half.y();
+			const double across = qAbs(side.x()) * half.x() + qAbs(side.y()) * half.y();
+			const QPointF front = centre + dir * along;
+			const double w = qMin(across * .6, along * .5);
+			QPolygonF wedge;
+			wedge << ToScreen(front - dir * (w * .1)) << ToScreen(front - dir * (w * .9) + side * w)
+				  << ToScreen(front - dir * (w * .9) - side * w);
+			QColor fill = colour;
+			fill.setAlpha(210);
+			p.setPen(Qt::NoPen);
+			p.setBrush(fill);
+			p.drawPolygon(wedge);
+			p.setPen(QPen(colour, qMax(2.0, cellPixels / 8)));
+			p.setBrush(Qt::NoBrush);
+			p.drawLine(ToScreen(front + side * across), ToScreen(front - side * across));
+		};
 		for(const PlanParking& spot : m_plan->parking)
 		{
 			if(spot.deck != m_deck)
@@ -733,6 +757,7 @@ void PlanView::paintEvent(QPaintEvent*)
 			p.drawText(r, Qt::AlignCenter, !spot.vehicle.isEmpty() ? (vehicle ? QString(vehicle->name) : spot.vehicle)
 					: spot.spacecraft ? "spacecraft landing" : spot.rocket ? "rocket" : spot.water ? "boat"
 					: spot.space ? "space vehicle" : "vehicle");
+			drawFront(spot, QColor(255, 210, 60));	// Over the name, which may reach it on a short spot.
 		}
 		// Stairs: the steps on the deck they start from, the opening on the
 		// deck above.
@@ -997,7 +1022,8 @@ void PlanView::paintEvent(QPaintEvent*)
 			spot.water = m_mode == WaterParkingMode;
 			if(m_mode == VehicleParkingMode)
 				spot.vehicle = m_parkingVehicle;
-			spot.across = m_parkingAcross;
+			if(!spot.spacecraft)
+				SetParkingFacing(spot, m_parkingFacing);
 			const bool taken = SpacecraftSpotUnder(m_hoverWorld) >= 0 || (!spot.spacecraft && m_plan->ParkingAt(m_deck, spot.cx, spot.cy) >= 0);
 			const bool fits = m_plan->ParkingFits(spot);
 			const QColor colour = taken ? QColor(255, 160, 60) : fits ? QColor(90, 230, 120) : QColor(255, 90, 90);
@@ -1008,9 +1034,11 @@ void PlanView::paintEvent(QPaintEvent*)
 			fill.setAlpha(45);
 			p.setBrush(fill);
 			p.drawRect(r);
+			drawFront(spot, colour);
+			p.setPen(QPen(colour, qMax(1.5, cellPixels / 10)));
 			p.setBrush(Qt::NoBrush);
 			p.drawText(QRectF(r.center().x() - 300, r.bottom() + 2, 600, 40), Qt::AlignHCenter | Qt::AlignTop,
-					taken ? "click takes this spot away" : fits ? "click to place, R turns it"
+					taken ? "click takes this spot away" : fits ? QString("click to place facing %1, R turns it").arg(ParkingFacingName(m_parkingFacing))
 					: m_plan->IsBuilding() ? "not on one room's floor nor all outside, R turns it"
 					: "does not fit on one room's floor, R turns it");
 		}
@@ -1423,7 +1451,7 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 				return;
 			}
 		}
-		auto toggle = [this, spacecraft](int deck, int cx, int cy) -> bool {
+		auto toggle = [this, spacecraft](int deck, int cx, int cy, int facing) -> bool {
 			const int existing = spacecraft ? -1 : m_plan->ParkingAt(deck, cx, cy);
 			if(existing >= 0)
 			{
@@ -1440,18 +1468,19 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 			if(m_mode == VehicleParkingMode)
 				spot.vehicle = m_parkingVehicle;
 			spot.spacecraft = spacecraft;
-			spot.across = m_parkingAcross;
+			if(!spacecraft)
+				SetParkingFacing(spot, facing);
 			if(!m_plan->ParkingFits(spot))
 				return false;
 			m_plan->parking << spot;
 			return true;
 		};
 		const bool had = m_plan->ParkingAt(m_deck, ix, iy) >= 0;
-		if(spacecraft && !toggle(m_deck, ix, iy))
+		if(spacecraft && !toggle(m_deck, ix, iy, 2))
 			Notice(t, "A spacecraft landing spot (238 ft, about 73 m, square) cannot overlap another one on the same deck.");
 		else if(spacecraft)
 			;
-		else if(!toggle(m_deck, ix, iy))
+		else if(!toggle(m_deck, ix, iy, m_parkingFacing))
 			Notice(t, QString("A %1 parking spot (%2) has to lie on the floor of one room%3, centred on the grid corner "
 					"nearest the mouse. Press R to turn it, make the room bigger, or click nearer its middle.")
 					.arg(m_plan->IsBuilding() ? ", or all outside the hull (on the ground, or on a roof)" : "")
@@ -1461,7 +1490,7 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		{
 			const int my = m_plan->Depth() - iy;
 			if(my != iy && (m_plan->ParkingAt(m_deck, ix, my) >= 0) == had)
-				toggle(m_deck, ix, my);
+				toggle(m_deck, ix, my, m_parkingFacing % 2 ? 4 - m_parkingFacing : m_parkingFacing);	// Port and starboard swap.
 		}
 		emit PlanChanged(false);
 		update();
@@ -2434,7 +2463,8 @@ void PlanView::keyPressEvent(QKeyEvent* event)
 	}
 	if(event->key() == Qt::Key_R && IsParkingMode())
 	{
-		m_parkingAcross = !m_parkingAcross;
+		// A quarter turn anticlockwise, seen from above; with Shift clockwise.
+		m_parkingFacing = (m_parkingFacing + (event->modifiers() & Qt::ShiftModifier ? 3 : 1)) % 4;
 		update();
 		return;
 	}

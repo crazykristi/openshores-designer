@@ -963,6 +963,32 @@ const QList<PlanVehicle>& PlanVehicles()
 	return list;
 }
 
+int ParkingFacing(const PlanParking& spot)
+{
+	return spot.across ? (spot.reversed ? 3 : 1) : (spot.reversed ? 0 : 2);
+}
+
+void SetParkingFacing(PlanParking& spot, int facing)
+{
+	facing = ((facing % 4) + 4) % 4;
+	spot.across = facing % 2 == 1;
+	spot.reversed = facing == 0 || facing == 3;
+}
+
+const char* ParkingFacingName(int facing)
+{
+	static const char* names[] = { "fore", "port", "aft", "starboard" };
+	return names[((facing % 4) + 4) % 4];
+}
+
+int ParkingFacingFromName(const QString& name)
+{
+	for(int i = 0; i < 4; ++i)
+		if(name.compare(ParkingFacingName(i), Qt::CaseInsensitive) == 0)
+			return i;
+	return -1;
+}
+
 const PlanVehicle* FindPlanVehicle(const QString& key)
 {
 	for(const PlanVehicle& v : PlanVehicles())
@@ -1249,6 +1275,9 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 				spot.cx = m_width - spot.cx;
 			if(my)
 				spot.cy = m_depth - spot.cy;
+			// The vehicle's front goes with it.
+			if((foreAft && !spot.across) || (my && spot.across))
+				spot.reversed = !spot.reversed;
 		}
 	// Straight lines run from grid corner to grid corner.
 	for(PlanLine& line : lines)
@@ -1525,7 +1554,7 @@ int TriPlan::Rotate(bool clockwise, int deck, bool* grew)
 			spot.cx = qRound(q.x());
 			spot.cy = qRound(q.y());
 			if(!spot.spacecraft)
-				spot.across = !spot.across;
+				SetParkingFacing(spot, ParkingFacing(spot) + (clockwise ? -1 : 1));
 		}
 	for(PlanLine& line : lines)
 		if(deck < 0 || (line.deck0 == deck && line.deck1 == deck))
@@ -2390,6 +2419,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		if(!p.vehicle.isEmpty())
 			o["vehicle"] = p.vehicle;
 		o["across"] = p.across;
+		if(p.reversed)
+			o["facing"] = ParkingFacingName(ParkingFacing(p));
 		if(p.skip)
 			o["skip"] = true;
 		parkingArray.append(o);
@@ -2889,6 +2920,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			p.vehicle = v ? QString(v->key) : key.isEmpty() ? QString("SUV") : key;	// Unknown: kept, warned at build.
 		}
 		p.across = o["across"].toBool();
+		const int facing = ParkingFacingFromName(o["facing"].toString());
+		if(facing >= 0)
+			SetParkingFacing(p, facing);
 		p.skip = o["skip"].toBool();
 		plan.parking << p;
 	}

@@ -1206,10 +1206,10 @@ QWidget* DesignerWindow::MakeRoomPage()
 		{ "Place windows", "Click near the edge between a room and the outside, or drag along the walls for a row of "
 						   "windows that builds as one window. A click or drag from a window takes them out." },
 		{ "Place ground vehicle parking", "A 6 by 12 m spot on the floor of a room, centred on the grid corner "
-										  "nearest the click; its outline follows the mouse, and R turns it. The room "
+										  "nearest the click; its outline follows the mouse, and R turns it a quarter turn (Shift+R the other way); the solid side with the wedge is where the vehicle's front goes. The room "
 										  "needs a bay door to get vehicles out." },
 		{ "Place space vehicle parking", "A 12 by 17 m spot for a shuttle or fighter, centred on the grid "
-										 "corner nearest the click; its outline follows the mouse, and R turns it." },
+										 "corner nearest the click; its outline follows the mouse, and R turns it a quarter turn (Shift+R the other way); the solid side with the wedge is where the vehicle's front goes." },
 		{ "Place stairs", "Click the triangle of the first cell on the side the stairs climb towards." },
 		{ "Place contrail emitters", "Click a hull triangle: a contrail emitter goes on the hull straight aft of "
 									 "it at mid-deck height, where the engine trail comes out (a ball on the "
@@ -1232,7 +1232,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 										   "outside on the ground, on a roof, or on a room's floor. The aircraft "
 										   "factory wants one. Click it again to take it away." },
 		{ "Place water vehicle parking (buildings)", "A 24 by 12 m spot for a boat, centred on the grid corner nearest "
-													 "the click, outside or on a room's floor; R turns it." },
+													 "the click, outside or on a room's floor; R turns it a quarter turn (Shift+R the other way); the solid side with the wedge is where the vehicle's front goes." },
 		{ "Draw ground areas (buildings)", "Drag a rectangle on the grid: a field (the game counts one per 4,000 m², "
 										   "about 216 by 216 ft), a lawn, paving, cobbles, tarmac, or a build zone "
 										   "(platforms only, on top of the deck below). Click an area of the same "
@@ -1240,7 +1240,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 		{ "Place vehicle spots", "A spot for one vehicle, picked below, as the game designer's generic Vehicle "
 								 "Spot: a vehicle from the road or air vehicle factory. The box is the vehicle's "
 								 "size. Centred on the grid corner nearest the click, on a room's floor (or, for a "
-								 "building, outside); R turns it. Click it again to take it away." },
+								 "building, outside); R turns it a quarter turn (Shift+R the other way); the solid side with the wedge is where the vehicle's front goes. Click it again to take it away." },
 		{ "Place trees, lamps and posts (buildings)", "Click to put the thing picked below on the ground, a roof or a "
 													  "room's floor: a tree, a shrub, a street lamp, or a post for a "
 													  "citizen, a guard or livestock. Click one again to take it away." },

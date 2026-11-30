@@ -205,7 +205,7 @@ private:
 	int		PathAt(const QPointF& world) const;
 	void	CrewClick(const QPointF& world, const TriRef& t, bool erase);
 	void	PaintCrew(QPainter& p, double cellPixels);
-	bool		m_parkingAcross = false;	// Spots placed from now on lie across the ship (R turns them).
+	int			m_parkingFacing = 0;	// Where spots placed from now on face (ParkingFacing; R turns them).
 	bool		m_hovering = false;
 	QPointF		m_hoverWorld;
 

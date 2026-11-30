@@ -6709,6 +6709,16 @@ static double MakeParkingIcon(AuScIcon& icon, const PlanParking& spot, const AuP
 	return r;
 }
 
+// The turn a parking spot's icon is made with, so that its fore (the icon's
+// own +y, where the game puts the vehicle's front) points where the spot
+// faces (ParkingFacing): no turn faces port (the plan's +y), a quarter turn
+// aft, and so on anticlockwise.
+static float ParkingTurn(const PlanParking& spot)
+{
+	const int facing = ParkingFacing(spot);
+	return float((facing == 0 ? -1 : facing - 1) * PI / 2);
+}
+
 // Whether a generic vehicle spot's vehicle is one the game takes; warns if not.
 static bool VehicleKnown(const PlanParking& spot, PlanBuildReport& report)
 {
@@ -7299,8 +7309,8 @@ static void AddPlanGround(AuBdDesign& design, const TriPlan& plan, const Buildin
 		AuScPart* part = AuScPart::Create(ParkingPartType(spot));
 		if(AuScIcon* icon = dynamic_cast<AuScIcon*>(part))
 		{
-			const double turn = MakeParkingIcon(*icon, spot, AuPoint(x, y, z), spot.across || spot.spacecraft
-					|| (spot.rocket && spot.vehicle.isEmpty()) ? 0.f : float(PI / 2), plane);
+			const double turn = MakeParkingIcon(*icon, spot, AuPoint(x, y, z), spot.spacecraft
+					|| (spot.rocket && spot.vehicle.isEmpty()) ? 0.f : ParkingTurn(spot), plane);
 			const quint16 id = icon->IsValid() ? design.Parts().AddPart(*icon) : 0;
 			if(id)
 			{
@@ -10987,8 +10997,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		if(icon)
 		{
 			// The icon's long side is its own y; along the plan's x unless across.
-			const double turn = MakeParkingIcon(*icon, spot, AuPoint(c.x(), c.y(), z0 + .3), spot.across ? 0.f : float(PI / 2),
-					AuMatrix4x4());
+			const double turn = MakeParkingIcon(*icon, spot, AuPoint(c.x(), c.y(), z0 + .3),
+					ParkingTurn(spot), AuMatrix4x4());
 			const DeckRoom* room = deckRoomOf(TriRef(spot.deck, qMin(spot.cx, plan.Width() - 1), qMin(spot.cy, plan.Depth() - 1), 0));
 			if(room && !spot.spacecraft)
 				icon->SetGroupName(room->group);
@@ -11001,7 +11011,12 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					VehicleSpotSave v;
 					v.id = id;
 					v.commodity = VehicleCommodity(spot.vehicle);
-					v.rotation = turn;
+					// The ship is turned to the game's axes (fore +Y) after
+					// this, a quarter turn: the game's own tool stores 0 for a
+					// vehicle facing fore.
+					v.rotation = turn + PI / 2;
+					while(v.rotation > PI)
+						v.rotation -= PI * 2;
 					report.vehicleSpots << v;
 				}
 			}

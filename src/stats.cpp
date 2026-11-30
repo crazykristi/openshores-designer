@@ -35,6 +35,14 @@ const QHash<int, QString>& OurNames()
 		};
 		for(const Entry& e : table)
 			names.insert(e.id, QString::fromLatin1(e.name));
+		// Newer than the game source here: ids seen in blueprints the game
+		// saved, named by players.
+		static const Entry newer[] = {
+			{ 639, "Bicycle" },		// A vehicle spot in a game-saved blueprint (30 Nov 2026).
+		};
+		for(const Entry& e : newer)
+			if(!names.contains(e.id))
+				names.insert(e.id, QString::fromLatin1(e.name));
 	}
 	return names;
 }

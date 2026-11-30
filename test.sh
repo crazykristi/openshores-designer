@@ -2644,8 +2644,8 @@ PY
 		"$SHIPGEN" build-plan "$WORK/plan/facing-$f.json" --out "$WORK/plan/facing-$f.SoH" > /dev/null 2>&1
 		"$SHIPGEN" parts "$WORK/plan/facing-$f.SoH" > "$WORK/plan/facing-$f.parts" 2>&1
 	done
-	if grep -q 'vehicle spot (type 93) for commodity [0-9]*, turned 0 degrees' "$WORK/plan/facing-fore.parts" &&
-			grep -q 'vehicle spot (type 93) for commodity [0-9]*, turned -90 degrees' "$WORK/plan/facing-starboard.parts"; then
+	if grep -q 'vehicle spot (type 93) for .* (commodity [0-9]*), turned 0 degrees' "$WORK/plan/facing-fore.parts" &&
+			grep -q 'vehicle spot (type 93) for .* (commodity [0-9]*), turned -90 degrees' "$WORK/plan/facing-starboard.parts"; then
 		pass=$((pass+1))
 		echo "  ok    a vehicle spot faces the way picked, stored as the game's own tool stores it"
 	else

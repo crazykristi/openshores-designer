@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "sohfile.h"
+#include "stats.h"
 
 #include <QBuffer>
 #include <QDataStream>
@@ -343,10 +344,10 @@ AuDesign* LoadDesign(const QString& fileName, DesignLoadReport* report)
 		op.record = ba.mid(r.start, r.end - r.start);
 		rep.opaque.append(op);
 		if(r.sized)
-			rep.notes << QString("Part %1 is a %2 (type %3) for commodity %4, turned %5 degrees, kept as it is and "
+			rep.notes << QString("Part %1 is a %2 (type %3) for %4, turned %5 degrees, kept as it is and "
 								 "written back on save.")
 							 .arg(r.id).arg(r.type == kPartTypeVehicleSpot ? "vehicle spot" : "item spot").arg(r.type)
-							 .arg(r.commodity).arg(qRound(r.rotation * 180.0 / 3.14159265358979));
+							 .arg(QString("%1 (commodity %2)").arg(CommodityLabel(r.commodity)).arg(r.commodity)).arg(qRound(r.rotation * 180.0 / 3.14159265358979));
 		else
 			rep.notes << QString("Part %1 has type %2, which this engine build does not know (it knows up to %3). "
 								 "Its %4 bytes are kept as they are and written back on save.")

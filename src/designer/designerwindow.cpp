@@ -2367,6 +2367,38 @@ QWidget* DesignerWindow::MakePaintPage()
 	m_texFeet->setKeyboardTracking(false);
 	m_texFeet->setToolTip("How far one repeat of the texture reaches: smaller makes the pattern smaller.");
 	texForm->addRow("Size of one repeat:", m_texFeet);
+	m_texHeight = new QDoubleSpinBox;
+	m_texHeight->setRange(0, 10000);
+	m_texHeight->setDecimals(2);
+	m_texHeight->setSuffix(" ft");
+	m_texHeight->setSpecialValueText("Same");
+	m_texHeight->setKeyboardTracking(false);
+	m_texHeight->setToolTip("How far one repeat reaches up the texture, when not the same as across it. \"Same\": "
+			"square (with the facade wrapping, one deck high).");
+	texForm->addRow("Height of one repeat:", m_texHeight);
+	m_texOnce = new QCheckBox("Once up the hull (all faces in this colour)");
+	m_texOnce->setToolTip("One repeat up all the faces in this colour, from the lowest (the whole hull if it is "
+			"all this colour): a line in the texture, such as the "
+			"procedural neon strip, then runs once along the ship instead of every repeat. Move it up or down with "
+			"the offset. A neon strip's line keeps its thickness.\nNot for the per face and ball wrappings.");
+	texForm->addRow("", m_texOnce);
+	auto offsetBox = [](const char* tip) {
+		QDoubleSpinBox* box = new QDoubleSpinBox;
+		box->setRange(-10000, 10000);
+		box->setDecimals(2);
+		box->setSuffix(" ft");
+		box->setKeyboardTracking(false);
+		box->setToolTip(tip);
+		return box;
+	};
+	m_texOffsetX = offsetBox("Moves the texture along.");
+	m_texOffsetY = offsetBox("Moves the texture up (or down, below 0): with \"Once\", where the line runs.");
+	QWidget* offsets = new QWidget;
+	QHBoxLayout* offsetRow = new QHBoxLayout(offsets);
+	offsetRow->setContentsMargins(0, 0, 0, 0);
+	offsetRow->addWidget(m_texOffsetX);
+	offsetRow->addWidget(m_texOffsetY);
+	texForm->addRow("Move along, up:", offsets);
 	m_texRotate = new QDoubleSpinBox;
 	m_texRotate->setRange(-180, 180);
 	m_texRotate->setDecimals(1);
@@ -2489,6 +2521,21 @@ QWidget* DesignerWindow::MakePaintPage()
 	});
 	connect(m_texRotate, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
 		EditTexture([v](PlanPaint& p) { p.texRotate = v; });
+	});
+	connect(m_texHeight, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		const double feet = v > 0 ? qMax(0.25, Feet(v)) : 0.0;
+		EditTexture([feet](PlanPaint& p) { p.texHeightFeet = feet; });
+	});
+	connect(m_texOffsetX, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		const double feet = Feet(v);
+		EditTexture([feet](PlanPaint& p) { p.texOffsetX = feet; });
+	});
+	connect(m_texOffsetY, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		const double feet = Feet(v);
+		EditTexture([feet](PlanPaint& p) { p.texOffsetY = feet; });
+	});
+	connect(m_texOnce, &QCheckBox::toggled, this, [this](bool on) {
+		EditTexture([on](PlanPaint& p) { p.texOnce = on; });
 	});
 	connect(m_texTint, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
 		EditTexture([v](PlanPaint& p) { p.tint = float(v) / 100.f; });
@@ -4047,7 +4094,8 @@ void DesignerWindow::ApplyUnits()
 	const double brushFeet = m_brushSize->suffix() == " m" ? m_brushSize->value() / 0.3048 : m_brushSize->value();
 	// Kept in the plan, so set again from it after this; only their unit here.
 	const Box more[] = { { m_brushSize, .25, 200, .5 }, { m_texFeet, .25, 1000, .5 }, { m_decalWidth, .5, 2000, 1 },
-						 { m_bLightRange, 0, 2000, 5 } };
+						 { m_bLightRange, 0, 2000, 5 }, { m_texHeight, 0, 10000, .5 }, { m_texOffsetX, -10000, 10000, .5 },
+						 { m_texOffsetY, -10000, 10000, .5 } };
 	for(const Box& b : more)
 	{
 		b.box->setDecimals(2);
@@ -5049,6 +5097,14 @@ void DesignerWindow::RefreshTexture()
 	m_texFeet->setValue(Shown(p.texFeet));
 	m_texRotate->setEnabled(textured);
 	m_texRotate->setValue(p.texRotate);
+	m_texHeight->setEnabled(textured && p.wrap != "sphere" && !p.texOnce);
+	m_texHeight->setValue(p.texHeightFeet > 0 ? Shown(p.texHeightFeet) : 0.0);
+	m_texOnce->setEnabled(textured && p.wrap != "face" && p.wrap != "sphere");
+	m_texOnce->setChecked(p.texOnce);
+	m_texOffsetX->setEnabled(textured && p.wrap != "sphere");
+	m_texOffsetX->setValue(Shown(p.texOffsetX));
+	m_texOffsetY->setEnabled(textured && p.wrap != "sphere");
+	m_texOffsetY->setValue(Shown(p.texOffsetY));
 	m_texTint->setEnabled(textured);
 	m_texTint->setValue(qRound(p.tint * 100.f));
 	m_updating = was;
@@ -5063,7 +5119,8 @@ void DesignerWindow::EditTexture(const std::function<void(PlanPaint&)>& change)
 	change(p);
 	const PlanPaint& old = m_plan.palette.at(row);
 	if(p.texLib == old.texLib && p.texFile == old.texFile && p.wrap == old.wrap && p.texFeet == old.texFeet &&
-			p.texRotate == old.texRotate && p.tint == old.tint)
+			p.texRotate == old.texRotate && p.tint == old.tint && p.texHeightFeet == old.texHeightFeet &&
+			p.texOffsetX == old.texOffsetX && p.texOffsetY == old.texOffsetY && p.texOnce == old.texOnce)
 		return;
 	OnAboutToChange();
 	m_plan.palette[row] = p;

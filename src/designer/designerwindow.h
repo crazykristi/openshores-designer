@@ -373,6 +373,10 @@ private:
 	QComboBox*		m_texWrap = 0;
 	QDoubleSpinBox*	m_texFeet = 0;
 	QDoubleSpinBox*	m_texRotate = 0;
+	QDoubleSpinBox*	m_texHeight = 0;		// PlanPaint::texHeightFeet; 0 shows "Same".
+	QDoubleSpinBox*	m_texOffsetX = 0;
+	QDoubleSpinBox*	m_texOffsetY = 0;
+	QCheckBox*		m_texOnce = 0;
 	QSpinBox*		m_texTint = 0;
 	QPushButton*	m_brushOn = 0;
 	QComboBox*		m_brushShape = 0;

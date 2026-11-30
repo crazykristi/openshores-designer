@@ -455,6 +455,16 @@ struct PlanPaint
 	QString	wrap = "face";
 	double	texFeet = 8.0;
 	double	texRotate = 0.0;
+	// The repeat's height (up the image) when not the same as its width,
+	// texFeet; 0: the same (the facade wrap: one deck). texOffsetX/Y: feet
+	// the texture is moved along and up. texOnce: one repeat up all the
+	// faces in this colour, from the lowest, so a line in the texture (neon_strip)
+	// shows once along the ship instead of every repeat; not for the "face"
+	// and "sphere" wraps. A neon_strip line keeps its thickness in feet.
+	double	texHeightFeet = 0.0;
+	double	texOffsetX = 0.0;
+	double	texOffsetY = 0.0;
+	bool	texOnce = false;
 	float	tint = 0.f;
 	// The palette slot the build gives the texture (TriPlan::ForBuild); not saved.
 	int		slot = -1;

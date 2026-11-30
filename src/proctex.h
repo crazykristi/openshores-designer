@@ -30,6 +30,9 @@ struct ProcTex
 	double	density = 1;		// More (above 1) or fewer (below 1) bricks, panels, windows per repeat.
 	double	lit = 0;			// windows, strip_windows: the share of windows lit from inside, 0 to 1.
 	int		seed = 1;
+	// neon_strip: the line this many times thinner, for a repeat taller than
+	// it is wide (PlanPaint::texHeightFeet, texOnce). Not in the spec.
+	double	thin = 1;
 };
 
 QStringList	ProcTexKinds();

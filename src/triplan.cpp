@@ -2681,6 +2681,14 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["textureFeet"] = std::round(p.texFeet * 100) / 100;
 			if(p.texRotate != 0)
 				o["textureRotate"] = std::round(p.texRotate * 10) / 10;
+			if(p.texHeightFeet > 0)
+				o["textureHeightFeet"] = std::round(p.texHeightFeet * 100) / 100;
+			if(p.texOffsetX != 0)
+				o["textureOffsetX"] = std::round(p.texOffsetX * 100) / 100;
+			if(p.texOffsetY != 0)
+				o["textureOffsetY"] = std::round(p.texOffsetY * 100) / 100;
+			if(p.texOnce)
+				o["textureOnce"] = true;
 			if(p.tint > 0.f)
 				o["tint"] = Rounded(p.tint);
 		}
@@ -3187,6 +3195,10 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 				p.wrap = "face";
 			p.texFeet = qBound(0.25, o["textureFeet"].toDouble(8.0), 1000.0);
 			p.texRotate = o["textureRotate"].toDouble(0.0);
+			p.texHeightFeet = o["textureHeightFeet"].toDouble(0.0) > 0 ? qBound(0.25, o["textureHeightFeet"].toDouble(), 10000.0) : 0.0;
+			p.texOffsetX = qBound(-10000.0, o["textureOffsetX"].toDouble(0.0), 10000.0);
+			p.texOffsetY = qBound(-10000.0, o["textureOffsetY"].toDouble(0.0), 10000.0);
+			p.texOnce = o["textureOnce"].toBool(false);
 			p.tint = float(qBound(0.0, o["tint"].toDouble(0.0), 1.0));
 			plan.palette << p;
 		}

@@ -498,6 +498,15 @@ QJsonArray PlanToolDefinitions()
 		p["seed"] = Prop("integer", "procedural: a number for a different pattern of the same kind (1 if left out).");
 		p["textureFeet"] = Prop("number", "Feet per repeat of the texture (8 if left out).");
 		p["textureRotate"] = Prop("number", "Degrees to turn the texture.");
+		p["textureHeightFeet"] = Prop("number", "Feet per repeat up the texture when not textureFeet (0: the same; "
+									  "the facade wrap: a deck). Not for the sphere wrap.");
+		p["textureOffsetX"] = Prop("number", "Feet to move the texture along (0 if left out).");
+		p["textureOffsetY"] = Prop("number", "Feet to move the texture up (0 if left out).");
+		p["textureOnce"] = Prop("boolean", "One repeat up all the faces in this colour (from the lowest; the whole "
+								"hull if it is all this colour), so a line in the "
+								"texture (neon_strip) runs once along the ship instead of every repeat; textureOffsetY "
+								"moves it up or down. A neon_strip line keeps its thickness. Not for the face and "
+								"sphere wraps.");
 		p["tint"] = Prop("number", "How much of the colour is laid over the texture: 0 the texture as it is, 1 only the colour.");
 		p["shine"] = Prop("number", "Specular exponent, 0 (matt) and up; the game suggests up to 1000.");
 		p["reflect"] = Prop("number", "Specular intensity, 0 to 1.");
@@ -2036,6 +2045,9 @@ QString PaintSummary(const PlanPaint& p)
 				.arg(p.wrap).arg(p.texFeet).arg(p.tint);
 	else if(IsProcTexSpec(p.texFile))
 		what << QString("procedural texture %1 (%2, %3 ft, tint %4)").arg(p.texFile.mid(5)).arg(p.wrap).arg(p.texFeet).arg(p.tint);
+	if(p.HasTexture() && (p.texHeightFeet > 0 || p.texOffsetX != 0 || p.texOffsetY != 0 || p.texOnce))
+		what << QString("repeat %1 ft high, moved %2, %3 ft%4").arg(p.texHeightFeet > 0 ? QString::number(p.texHeightFeet) : QString("as wide"))
+				.arg(p.texOffsetX).arg(p.texOffsetY).arg(p.texOnce ? ", once up its faces" : "");
 	else if(!p.texFile.isEmpty())
 		what << "texture file " + p.texFile;
 	if(p.shine > 0 || p.reflect > 0)
@@ -2143,6 +2155,17 @@ PlanToolResult SetPaint(TriPlan& plan, const QJsonObject& args)
 		p.texFeet = qBound(0.1, NumArg(args, "textureFeet", 8), 1000.0);
 	if(Has(args, "textureRotate"))
 		p.texRotate = NumArg(args, "textureRotate", 0);
+	if(Has(args, "textureHeightFeet"))
+	{
+		const double h = NumArg(args, "textureHeightFeet", 0);
+		p.texHeightFeet = h > 0 ? qBound(0.25, h, 10000.0) : 0.0;
+	}
+	if(Has(args, "textureOffsetX"))
+		p.texOffsetX = qBound(-10000.0, NumArg(args, "textureOffsetX", 0), 10000.0);
+	if(Has(args, "textureOffsetY"))
+		p.texOffsetY = qBound(-10000.0, NumArg(args, "textureOffsetY", 0), 10000.0);
+	if(Has(args, "textureOnce"))
+		p.texOnce = BoolArg(args, "textureOnce", false);
 	if(Has(args, "tint"))
 		p.tint = float(qBound(0.0, NumArg(args, "tint", 0), 1.0));
 	if(Has(args, "shine"))

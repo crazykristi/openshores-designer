@@ -381,7 +381,9 @@ QImage MakeProcTex(const ProcTex& tex, int size)
 			else if(k == "neon_strip")
 			{
 				const double d = std::fabs(v - .5);
-				const double core = .02, halo = .12;
+				// At least a pixel of line and three of glow, however thin.
+				const double t = qMax(1.0, tex.thin);
+				const double core = qMax(.02 / t, 1.0 / size), halo = qMax(.12 / t, 3.0 / size);
 				if(d < core)
 					c = Mix(tex.colour, Qt::white, .35);
 				else if(d < halo)

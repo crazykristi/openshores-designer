@@ -3037,6 +3037,58 @@ PYEOF
 	else
 		echo "  skip  textured paint (needs python3)"
 	fi
+	# A texture's repeat: once up the faces of its colour (a neon strip once
+	# along the ship), moved up 3 ft: v spans exactly one repeat, from -3 ft
+	# over the band's height. A height of its own and an offset along: v
+	# spans the band's height over 20 ft, u moved 2 ft of 8. Both read back.
+	python3 - "$WORK/plan/example.json" "$WORK/plan/texonce.json" "$WORK/plan/texheight.json" <<'PYEOF' 2>/dev/null
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['palette'][1].update({'textureFile': 'proc:neon_strip', 'wrap': 'side', 'textureFeet': 8, 'textureOnce': True,
+                        'textureOffsetY': 3})
+json.dump(d, open(sys.argv[2], 'w'), indent=1)
+d['palette'][1].update({'textureOnce': False, 'textureHeightFeet': 20, 'textureOffsetX': 2})
+json.dump(d, open(sys.argv[3], 'w'), indent=1)
+PYEOF
+	if [ -f "$WORK/plan/texonce.json" ]; then
+		for t in texonce texheight; do
+			"$SHIPGEN" build-plan "$WORK/plan/$t.json" --out "$WORK/plan/$t.SoH" > "$WORK/plan/$t.txt" 2>&1
+			"$SHIPGEN" tris "$WORK/plan/$t.SoH" 1 --uv > "$WORK/plan/$t-tris.txt" 2>&1
+			"$SHIPGEN" plan-flip "$WORK/plan/$t.json" "$WORK/plan/$t-back.json" --turn > /dev/null 2>&1
+		done
+		# The two builds have the same faces: v spans one repeat, from -3 ft;
+		# then the band's height over 20 ft, and u is 2 ft of 8 less.
+		spans() {
+			python3 -c "
+import re, sys
+def read(name):
+    z = []; u = []; v = []
+    for l in open(name):
+        if not l.startswith('slot 14'): continue
+        for x, y, zz, uu, vv in re.findall(r'\(([-\d.]+) ([-\d.]+) ([-\d.]+) \| ([-\d.]+) ([-\d.]+)\)', l):
+            z.append(float(zz)); u.append(float(uu)); v.append(float(vv))
+    return z, u, v
+z, u1, v1 = read(sys.argv[1])
+_, u2, v2 = read(sys.argv[2])
+h = max(z) - min(z)
+ok = len(u1) == len(u2) > 0 and abs(max(v1) - min(v1) - 1) < .01 and abs(min(v1) + 3 / h) < .01
+ok = ok and abs(max(v2) - min(v2) - h / 20) < .01 and all(abs(a - b - .25) < .002 for a, b in zip(u1, u2))
+sys.exit(0 if ok else 1)" "$1" "$2"
+		}
+		if grep -q 'Errors (0)' "$WORK/plan/texonce.txt" && grep -q "Stripe' shows once up its faces" "$WORK/plan/texonce.txt" &&
+				grep -q 'Errors (0)' "$WORK/plan/texheight.txt" && ! grep -q 'shows once' "$WORK/plan/texheight.txt" &&
+				spans "$WORK/plan/texonce-tris.txt" "$WORK/plan/texheight-tris.txt" &&
+				python3 -c "import json,sys; a=json.load(open(sys.argv[1]))['palette'][1]; b=json.load(open(sys.argv[2]))['palette'][1]; sys.exit(0 if a.get('textureOnce') is True and a.get('textureOffsetY')==3 and b.get('textureHeightFeet')==20 and b.get('textureOffsetX')==2 and 'textureOnce' not in b else 1)" "$WORK/plan/texonce-back.json" "$WORK/plan/texheight-back.json"; then
+			pass=$((pass+1))
+			echo "  ok    a texture repeats once up its colour's faces, or as high as asked, and moves by the offset"
+		else
+			fail=$((fail+1))
+			echo "  FAIL  texture repeat height, offset and once"
+			grep -E 'Textured|Errors|Error:' "$WORK/plan/texonce.txt" "$WORK/plan/texheight.txt" | head -6
+		fi
+	else
+		echo "  skip  texture repeat height and once (needs python3)"
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

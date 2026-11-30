@@ -7680,6 +7680,80 @@ static void PlaceSite(AuBdDesign& design, const TriPlan& plan, const AuPoint& sh
 // a building blueprint, and furnish it there.
 // Decals, last, so that they lie on the finished hull (a ship's or a
 // building's: the aim was picked on the finished blueprint).
+namespace {
+
+// Where the wraps lay a texture: the hull's middle and its axes, and the
+// facade wrap's first floor.
+struct WrapFrame
+{
+	AuPoint	mid, along, across;
+	double	floor0 = 0;
+};
+
+// A face's corners in feet across and up the texture, as wrap 'wrap' lays
+// it (not "face"). The round wraps give the angle round in 'lon', and the
+// sphere its latitude, 0 to 1, as y. 'wall': a facade face that is a wall
+// (its y is height above the first floor) and not a flat top or bottom.
+void WrapFeet(const QString& wrap, const AuScFace* f, const WrapFrame& fr, QVector<QPointF>& feet,
+		QVector<double>& lon, bool& wall)
+{
+	const int n = f->VertexCount();
+	feet.resize(n);
+	lon.resize(n);
+	wall = false;
+	AuPoint facadeAlong(1, 0, 0);
+	if(wrap == "facade" && n >= 3)
+	{
+		AuPoint normal = (f->Vertex(1) - f->Vertex(0)).Cross(f->Vertex(2) - f->Vertex(0));
+		const double len = normal.Length();
+		if(len > 1e-9)
+			normal = normal / len;
+		wall = fabs(normal.z) <= .7;
+		const double h = sqrt(normal.x * normal.x + normal.y * normal.y);
+		if(h > 1e-9)
+			facadeAlong = AuPoint(-normal.y / h, normal.x / h, 0);
+	}
+	for(int v = 0; v < n; ++v)
+	{
+		const AuPoint at = f->Vertex(v);
+		const AuPoint q = at - fr.mid;
+		lon[v] = 0;
+		if(wrap == "facade")
+			feet[v] = wall ? QPointF(at.Dot(facadeAlong), at.z - fr.floor0) : QPointF(q.Dot(fr.across), q.Dot(fr.along));
+		else if(wrap == "top")
+			feet[v] = QPointF(q.Dot(fr.across), q.Dot(fr.along));
+		else if(wrap == "side")
+			feet[v] = QPointF(q.Dot(fr.along), q.z);
+		else if(wrap == "front")
+			feet[v] = QPointF(q.Dot(fr.across), q.z);
+		else if(wrap == "cylinder")
+		{
+			lon[v] = atan2(q.z, q.Dot(fr.across));
+			feet[v] = QPointF(0, q.Dot(fr.along));
+		}
+		else		// sphere
+		{
+			lon[v] = atan2(q.Dot(fr.along), q.Dot(fr.across));
+			const double r = sqrt(q.Dot(q));
+			const double lat = r > 1e-9 ? asin(qBound(-1.0, q.z / r, 1.0)) : 0.0;
+			feet[v] = QPointF(0, (lat + M_PI / 2) / M_PI);
+		}
+	}
+}
+
+// Whether the texture's height and "once" apply to this wrap.
+bool WrapTakesHeight(const QString& wrap)
+{
+	return wrap != "sphere";
+}
+
+bool WrapTakesOnce(const QString& wrap)
+{
+	return wrap != "face" && wrap != "sphere";
+}
+
+}	// namespace
+
 // Textured colours (PlanPaint::texLib, texFile): their images go into the
 // slots TriPlan::ForBuild gave them, and every hull face in such a slot (set
 // by ApplyPaint, kept through the cuts) gets texture coordinates the way the
@@ -7703,6 +7777,73 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 	if(bySlot.isEmpty())
 		return;
 
+	// The hull's extent: the middle for the round wraps, the long axis.
+	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+		if(it.value() && it.value()->IsHullMesh())
+		{
+			AuPoint a, b;
+			it.value()->ModelExtents(a, b);
+			mn = mn.Min(a);
+			mx = mx.Max(b);
+		}
+	const bool hull = mn.x <= mx.x;
+	const int longAxis = hull && (mx.y - mn.y) >= (mx.x - mn.x) ? 1 : 0;
+	WrapFrame frame;
+	frame.mid = (mn + mx) * .5;
+	frame.along = longAxis ? AuPoint(0, 1, 0) : AuPoint(1, 0, 0);
+	frame.across = longAxis ? AuPoint(1, 0, 0) : AuPoint(0, 1, 0);
+	// The facade wrap's storeys: deck 1's floor where the build put it.
+	frame.floor0 = plan.DeckFloor(0) + zShift;
+	const double deckFeet = qMax(1.0, plan.deckFeet);
+
+	// Each colour's repeat: its width, its height, and where its first
+	// repeat starts up the texture. "Once": the height of the faces it is on.
+	struct Repeat { double width = 8, height = 8, wallHeight = 8, start = 0; bool once = false; };
+	QMap<int, Repeat> repeats;
+	for(auto sit = bySlot.constBegin(); sit != bySlot.constEnd(); ++sit)
+	{
+		const PlanPaint& p = *sit.value();
+		Repeat r;
+		r.width = qMax(0.25, p.texFeet);
+		r.height = WrapTakesHeight(p.wrap) && p.texHeightFeet > 0 ? qMax(0.25, p.texHeightFeet) : r.width;
+		r.wallHeight = WrapTakesHeight(p.wrap) && p.texHeightFeet > 0 ? r.height : deckFeet;
+		if(p.texOnce && WrapTakesOnce(p.wrap) && hull)
+		{
+			double low = 1e30, high = -1e30;
+			for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+			{
+				if(!it.value() || !it.value()->IsHullMesh())
+					continue;
+				AuScFaceList list;
+				it.value()->Faces(list);
+				for(int i = 0; i < list.size(); ++i)
+				{
+					if(list.at(i)->TextureIndex() != sit.key())
+						continue;
+					QVector<QPointF> feet;
+					QVector<double> lon;
+					bool wall;
+					WrapFeet(p.wrap, list.at(i), frame, feet, lon, wall);
+					if(p.wrap == "facade" && !wall)
+						continue;
+					for(const QPointF& f : feet)
+					{
+						low = qMin(low, f.y());
+						high = qMax(high, f.y());
+					}
+				}
+			}
+			if(high - low > .25)
+			{
+				r.once = true;
+				r.start = low;
+				r.height = r.wallHeight = high - low;
+			}
+		}
+		repeats.insert(sit.key(), r);
+	}
+
 	AuDesignTex palette[SCTEXI_Count];
 	design.TexturePalette(palette);
 	for(auto it = bySlot.constBegin(); it != bySlot.constEnd(); ++it)
@@ -7715,6 +7856,17 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 		}
 		QImage image(p.texFile);		// Loaded here so that the build can say it was made smaller.
 		QString error;
+		ProcTex tex;
+		const bool proc = IsProcTexSpec(p.texFile) && ParseProcTex(p.texFile, tex, error);
+		if(proc && tex.kind == "neon_strip")
+		{
+			// The line keeps the thickness it has at a square repeat (a
+			// deck's height on the facade wrap's walls).
+			const Repeat& r = repeats[it.key()];
+			const double usual = p.wrap == "facade" ? (p.texHeightFeet > 0 && !r.once ? r.width : deckFeet) : r.width;
+			tex.thin = qMax(1.0, (p.wrap == "facade" ? r.wallHeight : r.height) / usual);
+			image = MakeProcTex(tex);
+		}
 		if(image.isNull() && !LoadPaintImage(p.texFile, image, error))
 		{
 			report.warnings << QString("The texture of the colour '%1' could not be read (%2); it shows the game's "
@@ -7730,33 +7882,13 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 					"holds %4 at most).").arg(p.name).arg(image.width()).arg(image.height()).arg(most);
 		}
 		QString imageName = QFileInfo(p.texFile).fileName();
-		ProcTex tex;
-		if(IsProcTexSpec(p.texFile) && ParseProcTex(p.texFile, tex, error))
+		if(proc)
 			imageName = ProcTexImageName(tex);
 		palette[it.key()].SetImage(imageName, image);
 	}
 	design.SetTexturePalette(palette);
-
-	// The hull's extent: the middle for the round wraps, the long axis.
-	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
-	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
-		if(it.value() && it.value()->IsHullMesh())
-		{
-			AuPoint a, b;
-			it.value()->ModelExtents(a, b);
-			mn = mn.Min(a);
-			mx = mx.Max(b);
-		}
-	if(mn.x > mx.x)
+	if(!hull)
 		return;
-	const AuPoint mid = (mn + mx) * .5;
-	const int longAxis = (mx.y - mn.y) >= (mx.x - mn.x) ? 1 : 0;
-	// The facade wrap's storeys: deck 1's floor where the build put it.
-	const double floor0 = plan.DeckFloor(0) + zShift;
-	const double deckFeet = qMax(1.0, plan.deckFeet);
-	const AuPoint along = longAxis ? AuPoint(0, 1, 0) : AuPoint(1, 0, 0);
-	const AuPoint across = longAxis ? AuPoint(1, 0, 0) : AuPoint(0, 1, 0);
-	const AuPoint up(0, 0, 1);
 
 	int faces = 0;
 	for(AuScParts::iterator it = design.Parts().begin(); it != design.Parts().end(); ++it)
@@ -7771,7 +7903,8 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 		{
 			const quint8 slot = quint8(sit.key());
 			const PlanPaint& p = *sit.value();
-			const double size = qMax(0.25, p.texFeet);
+			const Repeat& rep = repeats[sit.key()];
+			const double size = rep.width;
 			AuScSelectInfo sel;
 			for(int i = 0; i < list.size(); ++i)
 				if(list.at(i)->TextureIndex() == slot)
@@ -7781,111 +7914,99 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 			changed = true;
 			faces += sel.m_Faces.size();
 			if(p.wrap == "face")
+			{
 				list.TextureUnwrap(sel, slot, size, AuScFaceList::UNWRAP_ByFace, 45.f, true, longAxis,
 						AuMatrix4x4::IdentityMatrix());
-			else
-			{
-				// Round the length: as many repeats round it as keep the texture
-				// about 'size' feet across; round a ball the same at its widest.
-				const double round = p.wrap == "sphere" ? qMax(mx.x - mn.x, qMax(mx.y - mn.y, mx.z - mn.z))
-						: (longAxis ? qMax(mx.x - mn.x, mx.z - mn.z) : qMax(mx.y - mn.y, mx.z - mn.z));
-				const double reps = qMax(1.0, std::round(M_PI * qMax(1.0, round) / size));
-				for(int fi : sel.m_Faces)
-				{
-					AuScFace* f = list[fi];
-					const int n = f->VertexCount();
-					QVector<QPointF> uv(n);
-					// The facade wrap: the wall's way along, level.
-					bool facadeFlat = false;
-					AuPoint facadeAlong(1, 0, 0);
-					if(p.wrap == "facade" && n >= 3)
+				// Laid on 'size' feet a repeat both ways: the height and the
+				// offset after.
+				const double up = size / rep.height;
+				if(up != 1 || p.texOffsetX != 0 || p.texOffsetY != 0)
+					for(int fi : sel.m_Faces)
 					{
-						AuPoint normal = (f->Vertex(1) - f->Vertex(0)).Cross(f->Vertex(2) - f->Vertex(0));
-						const double len = normal.Length();
-						if(len > 1e-9)
-							normal = normal / len;
-						facadeFlat = fabs(normal.z) > .7;
-						const double h = sqrt(normal.x * normal.x + normal.y * normal.y);
-						if(h > 1e-9)
-							facadeAlong = AuPoint(-normal.y / h, normal.x / h, 0);
-					}
-					QVector<double> lon(n);
-					for(int v = 0; v < n; ++v)
-					{
-						const AuPoint q = f->Vertex(v) - mid;
-						if(p.wrap == "facade")
+						AuScFace* f = list[fi];
+						for(int v = 0; v < f->VertexCount(); ++v)
 						{
-							// Along the wall 'size' feet a repeat; up, one repeat a
-							// deck, from the deck floors, so storeys line up. Flat
-							// tops and bottoms: laid on from above.
-							const AuPoint at = f->Vertex(v);
-							if(facadeFlat)
-								uv[v] = QPointF(q.Dot(across), q.Dot(along)) / size;
-							else
-								uv[v] = QPointF(at.Dot(facadeAlong) / size, (at.z - floor0) / deckFeet);
-						}
-						else if(p.wrap == "top")
-							uv[v] = QPointF(q.Dot(across), q.Dot(along)) / size;
-						else if(p.wrap == "side")
-							uv[v] = QPointF(q.Dot(along), q.z) / size;
-						else if(p.wrap == "front")
-							uv[v] = QPointF(q.Dot(across), q.z) / size;
-						else if(p.wrap == "cylinder")
-						{
-							lon[v] = atan2(q.z, q.Dot(across));
-							uv[v] = QPointF(0, q.Dot(along) / size);
-						}
-						else		// sphere
-						{
-							lon[v] = atan2(q.Dot(along), q.Dot(across));
-							const double r = sqrt(q.Dot(q));
-							const double lat = r > 1e-9 ? asin(qBound(-1.0, q.z / r, 1.0)) : 0.0;
-							uv[v] = QPointF(0, (lat + M_PI / 2) / M_PI * reps);
+							const AuScPoint now = f->Vertex(v);
+							const QPointF want(now.m_Tx - p.texOffsetX / size,
+									now.m_Ty * up - p.texOffsetY / rep.height);
+							f->TextureMove(v, QPointF(want.x() - now.m_Tx, want.y() - now.m_Ty));
 						}
 					}
-					if(p.wrap == "cylinder" || p.wrap == "sphere")
+				if(p.texRotate != 0)
+					for(int fi : sel.m_Faces)
 					{
-						// Across the seam behind, the face would run the whole
-						// way round the other way: keep its corners together.
-						bool high = false, low = false;
-						for(double l : lon)
-						{
-							high = high || l > M_PI / 2;
-							low = low || l < -M_PI / 2;
-						}
-						for(int v = 0; v < n; ++v)
-						{
-							const double l = (high && low && lon[v] < 0) ? lon[v] + 2 * M_PI : lon[v];
-							uv[v].setX(l / (2 * M_PI) * reps);
-						}
+						AuScFace* f = list[fi];
+						for(int v = 0; v < f->VertexCount(); ++v)
+							f->TextureRotate(v, QPointF(0, 0), p.texRotate * M_PI / 180);
 					}
-					if(p.texRotate != 0)
-					{
-						const double a = p.texRotate * M_PI / 180, c = cos(a), sn = sin(a);
-						for(QPointF& t : uv)
-							t = QPointF(t.x() * c - t.y() * sn, t.x() * sn + t.y() * c);
-					}
-					for(int v = 0; v < n; ++v)
-					{
-						const AuScPoint now = f->Vertex(v);
-						f->TextureMove(v, QPointF(uv[v].x() - now.m_Tx, uv[v].y() - now.m_Ty));
-					}
-					f->SetTextureIndex(slot);
-				}
+				continue;
 			}
-			if(p.wrap == "face" && p.texRotate != 0)
-				for(int fi : sel.m_Faces)
+			// Round the length: as many repeats round it as keep the texture
+			// about 'size' feet across; round a ball the same at its widest.
+			const double round = p.wrap == "sphere" ? qMax(mx.x - mn.x, qMax(mx.y - mn.y, mx.z - mn.z))
+					: (longAxis ? qMax(mx.x - mn.x, mx.z - mn.z) : qMax(mx.y - mn.y, mx.z - mn.z));
+			const double reps = qMax(1.0, std::round(M_PI * qMax(1.0, round) / size));
+			for(int fi : sel.m_Faces)
+			{
+				AuScFace* f = list[fi];
+				const int n = f->VertexCount();
+				QVector<QPointF> feet, uv(n);
+				QVector<double> lon;
+				bool wall;
+				WrapFeet(p.wrap, f, frame, feet, lon, wall);
+				for(int v = 0; v < n; ++v)
 				{
-					AuScFace* f = list[fi];
-					for(int v = 0; v < f->VertexCount(); ++v)
-						f->TextureRotate(v, QPointF(0, 0), p.texRotate * M_PI / 180);
+					if(p.wrap == "sphere")
+						uv[v] = QPointF(0, feet[v].y() * reps);
+					else
+					{
+						// Facade walls: one repeat a deck from the deck floors
+						// unless a height is given, so storeys line up.
+						const bool facadeWall = p.wrap == "facade" && wall;
+						const double height = facadeWall ? rep.wallHeight : rep.height;
+						const double start = rep.once && (p.wrap != "facade" || wall) ? rep.start : 0.0;
+						uv[v] = QPointF((feet[v].x() - p.texOffsetX) / size, (feet[v].y() - start - p.texOffsetY) / height);
+					}
 				}
+				if(p.wrap == "cylinder" || p.wrap == "sphere")
+				{
+					// Across the seam behind, the face would run the whole
+					// way round the other way: keep its corners together.
+					bool high = false, low = false;
+					for(double l : lon)
+					{
+						high = high || l > M_PI / 2;
+						low = low || l < -M_PI / 2;
+					}
+					for(int v = 0; v < n; ++v)
+					{
+						const double l = (high && low && lon[v] < 0) ? lon[v] + 2 * M_PI : lon[v];
+						uv[v].setX(l / (2 * M_PI) * reps);
+					}
+				}
+				if(p.texRotate != 0)
+				{
+					const double a = p.texRotate * M_PI / 180, c = cos(a), sn = sin(a);
+					for(QPointF& t : uv)
+						t = QPointF(t.x() * c - t.y() * sn, t.x() * sn + t.y() * c);
+				}
+				for(int v = 0; v < n; ++v)
+				{
+					const AuScPoint now = f->Vertex(v);
+					f->TextureMove(v, QPointF(uv[v].x() - now.m_Tx, uv[v].y() - now.m_Ty));
+				}
+				f->SetTextureIndex(slot);
+			}
 		}
 		if(changed)
 			part->SetFaces(list);
 	}
 	if(faces)
 		report.notes << QString("Textured paint: %1 hull face(s) in %2 texture(s).").arg(faces).arg(bySlot.size());
+	for(auto rit = repeats.constBegin(); rit != repeats.constEnd(); ++rit)
+		if(rit.value().once)
+			report.notes << QString("Textured paint: the colour '%1' shows once up its faces (one repeat %2 ft high).")
+					.arg(bySlot.value(rit.key())->name).arg(rit.value().height, 0, 'f', 1);
 }
 
 static void ApplyPlanDecals(AuDesign& design, const TriPlan& plan, PlanBuildReport& report)

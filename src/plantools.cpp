@@ -444,10 +444,13 @@ QJsonArray PlanToolDefinitions()
 		p["side"] = Choice({ "top", "port", "starboard", "fore", "aft", "bottom" }, "Where on the hull it fires from (top if left out).");
 		p["deck"] = DeckProp("The deck (the highest deck with hull there for top, the lowest for bottom, if left out).");
 		p["x"] = Prop("integer", "Along x, the cell column (the middle of the hull if left out).");
-		p["module"] = Prop("integer", "The bay (a fire control module id, list_choices fire_control); the plan's own if left out.");
+		p["module"] = Prop("integer", "The bay (a fire control module id, list_choices fire_control); the plan's own if left out. "
+						   "An emitter firing for a station placed by hand takes that station's.");
+		p["bay"] = Prop("integer", "The weapon bay it fires for: the number of a fire control station placed by hand "
+						"(add_station firecontrol says each one's). If left out, the first station without an emitter.");
 		tools << Tool("add_weapon", "Puts a weapon emitter on the hull: where a weapon bay fires from. Each one is a weapon "
-					  "bay of its own and needs a fire control station of its own (add_station firecontrol; the first "
-					  "emitter goes to the first station, and so on).", p);
+					  "bay of its own and fires for one fire control station (add_station firecontrol first; each "
+					  "station takes one emitter).", p);
 	}
 	{
 		QJsonObject p;
@@ -1891,10 +1894,12 @@ PlanToolResult AddStations(TriPlan& plan, const QJsonObject& args)
 		st.type = type;
 		st.seat = seat;
 		st.module = type == "firecontrol" || type == "engineer" ? module : 0;
+		st.bay = type == "firecontrol" ? plan.NextWeaponBay() : 0;
 		plan.stations << st;
 		++placed;
 		res.deck = p.deck;
-		where << QString("%1,%2 facing %3").arg(st.x).arg(st.y).arg(p.yaw == 0 ? "fore" : p.yaw == 90 ? "port" : p.yaw == 180 ? "aft" : "starboard");
+		where << QString("%1,%2 facing %3%4").arg(st.x).arg(st.y).arg(p.yaw == 0 ? "fore" : p.yaw == 90 ? "port" : p.yaw == 180 ? "aft" : "starboard")
+				.arg(st.bay > 0 ? QString(", weapon bay %1").arg(st.bay) : QString());
 	}
 	if(!placed)
 		throw Fail{ QString("There is no free spot for a %1 station in %2: a station and its seat need about 4 by 6 ft of "
@@ -2438,6 +2443,23 @@ PlanToolResult AddWeapon(TriPlan& plan, const QJsonObject& args)
 	e.k = best.k;
 	e.weapon = true;
 	e.module = IntArg(args, "module", 0);
+	if(Has(args, "bay"))
+	{
+		e.bay = IntArg(args, "bay", 0);
+		if(plan.StationOfBay(e.bay) < 0)
+			throw Fail{ QString("No fire control station placed by hand has weapon bay %1.").arg(e.bay) };
+		if(plan.EmitterOfBay(e.bay) >= 0)
+			throw Fail{ QString("Weapon bay %1 has its emitter already; each fire control station takes one.").arg(e.bay) };
+	}
+	else
+		for(const PlanStation& st : plan.stations)
+			if(st.type == "firecontrol" && st.bay > 0 && plan.EmitterOfBay(st.bay) < 0)
+			{
+				e.bay = st.bay;
+				break;
+			}
+	if(e.bay > 0)
+		e.module = 0;	// The station's bay type.
 	plan.emitters << e;
 	int weapons = 0, fire = 0;
 	for(const PlanEmitter& o : plan.emitters)
@@ -2449,8 +2471,9 @@ PlanToolResult AddWeapon(TriPlan& plan, const QJsonObject& args)
 	PlanToolResult res;
 	res.changed = true;
 	res.deck = best.deck;
-	res.text = QString("Put a weapon emitter on the %1 of the hull at deck %2, cell %3,%4. Weapon emitters: %5; fire control "
-					   "stations placed by hand: %6.").arg(side).arg(best.deck + 1).arg(best.cx).arg(best.cy).arg(weapons).arg(fire);
+	res.text = QString("Put a weapon emitter on the %1 of the hull at deck %2, cell %3,%4%7. Weapon emitters: %5; fire control "
+					   "stations placed by hand: %6.").arg(side).arg(best.deck + 1).arg(best.cx).arg(best.cy).arg(weapons).arg(fire)
+			.arg(e.bay > 0 ? QString(", firing for weapon bay %1").arg(e.bay) : QString(", for no station placed by hand"));
 	if(fire < weapons)
 		res.text += " Each emitter needs a fire control station of its own: add_station firecontrol (the build adds "
 					"the template's own only if autoStations is on).";
@@ -2510,9 +2533,12 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 					|| inRoom(plan.CellRoom(s.deck + 1, x, y)));
 		});
 	else if(what == "stations")
+	{
 		removed = Sweep<PlanStation>(plan.stations, [&](const PlanStation& s) {
 			return (deck < 0 || s.deck == deck) && inRoom(plan.RoomAtPoint(s.deck, s.x, s.y));
 		});
+		plan.TidyWeaponBays();
+	}
 	else if(what == "berths")
 		removed = Sweep<PlanBerth>(plan.berths, [&](const PlanBerth& b) {
 			return (deck < 0 || b.deck == deck) && inRoom(plan.RoomAtPoint(b.deck, b.x, b.y));
@@ -3042,6 +3068,7 @@ PlanToolResult RemoveRoom(TriPlan& plan, const QJsonObject& args)
 	for(int i = plan.stations.size() - 1; i >= 0; --i)
 		if(plan.RoomAtPoint(plan.stations.at(i).deck, plan.stations.at(i).x, plan.stations.at(i).y) == room)
 			plan.stations.removeAt(i);
+	plan.TidyWeaponBays();
 	for(int i = plan.berths.size() - 1; i >= 0; --i)
 		if(plan.RoomAtPoint(plan.berths.at(i).deck, plan.berths.at(i).x, plan.berths.at(i).y) == room)
 			plan.berths.removeAt(i);

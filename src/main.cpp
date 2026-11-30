@@ -175,6 +175,11 @@ int cmdParts(const QStringList& args)
 		}
 		if(p->Module() != CID_Invalid)
 			line += QString("  module %1").arg(g_Au.CommodityName(p->Module()));
+		if(p->Type() == AuScPart::Part_ConsoleFireControl || p->Type() == AuScPart::Part_StationFireControl)
+		{
+			const AuPoint at = p->WeaponEmitLoc();
+			line += QString("  fires from %1 %2 %3").arg(at.x, 0, 'f', 1).arg(at.y, 0, 'f', 1).arg(at.z, 0, 'f', 1);
+		}
 		{
 			// Transporter consoles and stations: their pads and which pad
 			// effect (Transporter Pad 1 to 10) the pads are drawn with.

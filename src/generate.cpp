@@ -2281,6 +2281,8 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			weaponParts << partId;
 		if(partType == AuScPart::Part_ConsoleFireControl && f.module > 0)
 			result.handModuleParts.insert(partId);
+		if(f.bay > 0 && added && added->ModuleSystem() == SYS_Weapon)
+			result.bayParts.insert(f.bay, partId);
 		placedStationTypes.insert(f.type);
 		if(partType != AuScPart::Part_ConsoleCommand)
 			++crewStations;

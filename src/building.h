@@ -12,6 +12,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QHash>
 #include <QSet>
 #include <QRectF>
 #include <QString>
@@ -68,6 +69,7 @@ struct BuildingStation
 	double	x = 0, y = 0, z = 0;
 	double	facing = 0;
 	int		module = 0;		// Fire control: the weapon bay it runs; 0 for the building's (weaponModule).
+	int		bay = 0;		// Fire control: its weapon bay's number in the plan (PlanStation::bay), or 0.
 };
 
 // The brief for a building.
@@ -125,6 +127,7 @@ struct BuildingResult
 	QStringList				errors;		// From the design report.
 	QList<quint16>			weaponBayParts;		// The fire control stations (each a weapon bay).
 	QSet<quint16>			handModuleParts;	// Those whose bay was chosen by hand.
+	QHash<int, quint16>		bayParts;			// Those placed by hand: their part, by bay number.
 	QRectF					groundUse;			// What the generated parking and spacecraft berths take up (feet).
 };
 

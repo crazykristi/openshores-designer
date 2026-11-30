@@ -1215,10 +1215,13 @@ QWidget* DesignerWindow::MakeRoomPage()
 									 "it at mid-deck height, where the engine trail comes out (a ball on the "
 									 "plan at that spot, and on the 3D view, with an arrow the way the trail goes). "
 									 "Click the triangle or the ball again to take it away." },
-		{ "Place weapon emitters", "Click a hull triangle: a weapon bay that fires from the nearest point of the "
-								   "hull (a ring with a cross), of the type picked below. Each gets a fire control "
-								   "station of its own running that bay. A right click gives an emitter the type "
-								   "picked. A ship whose fire control is left out (Ship page) has no weapon bays." },
+		{ "Place weapon emitters", "Place the fire control stations first (Crew page, Stations, Fire control), each "
+								   "with its bay type. Then pick one below and click a hull triangle: that station's "
+								   "weapon bay fires from the nearest point of the hull (a ring with a cross and the "
+								   "bay's number). Each station takes one emitter; with mirroring on, the mirror image "
+								   "goes to the station mirroring it, or another free one. A right click makes an "
+								   "emitter fire for the station picked. A ship whose fire control is left out (Ship "
+								   "page) has no weapon bays." },
 		{ "Place ceiling windows (experimental)", "Click a triangle of a room with no room on any deck above it: a window "
 												  "goes straight up through the hull there (Shift+click: the whole cell). "
 												  "Click one again to take it away. Following the hull, neighbouring "
@@ -1279,15 +1282,14 @@ QWidget* DesignerWindow::MakeRoomPage()
 		QFormLayout* weaponForm = new QFormLayout(m_weaponRow);
 		weaponForm->setContentsMargins(0, 0, 0, 0);
 		m_weaponBay = new QComboBox;
-		m_weaponBay->addItem("The ship's (Ship page)", 0);
-		for(const QPair<int, QString>& choice : FireControlModules())
-			m_weaponBay->addItem(choice.second, choice.first);
-		m_weaponBay->setToolTip("Each weapon emitter is a weapon bay of its own, with its own fire control station "
-								"running this. For the emitters placed from now on; a right click on an emitter "
-								"gives it this one. Shown as a letter by the emitter.");
-		weaponForm->addRow("Weapon bay", m_weaponBay);
+		m_weaponBay->setToolTip("Each weapon emitter is a weapon bay of its own, run by one fire control station: "
+								"place the stations on the Crew page first (Stations, Fire control), each with its "
+								"bay type. The emitters placed from now on fire for the station picked here; a "
+								"right click on an emitter makes it fire for this one. The bay's number shows by "
+								"the emitter and by its station.");
+		weaponForm->addRow("Fire control station", m_weaponBay);
 		connect(m_weaponBay, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
-			m_view->SetWeaponModule(m_weaponBay->currentData().toInt());
+			m_view->SetWeaponBay(m_weaponBay->currentData().toInt());
 		});
 	}
 	m_weaponRow->setVisible(false);
@@ -3290,6 +3292,7 @@ void DesignerWindow::RefreshRooms()
 		m_rooms->setCurrentRow(qBound(0, row, m_plan.rooms.size() - 1));
 	m_updating = false;
 	OnRoomSelected(m_rooms->currentRow());
+	RefillWeaponStations();
 }
 
 void DesignerWindow::RefreshPalette()
@@ -3376,6 +3379,8 @@ void DesignerWindow::ApplyDrawMode()
 		m_view->SetMode(modes.value(tool, PlanView::RoomMode));
 		m_emitterRow->setVisible(tool == "contrails");
 		m_weaponRow->setVisible(tool == "weapons");
+		if(tool == "weapons")
+			RefillWeaponStations();
 		m_skylightRow->setVisible(tool == "skylights");
 		m_wallWindowRow->setVisible(tool == "windows");
 		m_areaRow->setVisible(tool == "areas");
@@ -3463,10 +3468,45 @@ void DesignerWindow::OnAboutToChange()
 	m_redo.clear();
 }
 
+void DesignerWindow::RefillWeaponStations()
+{
+	if(!m_weaponBay)
+		return;
+	const int keep = m_weaponBay->currentData().toInt();
+	const bool blocked = m_weaponBay->blockSignals(true);
+	m_weaponBay->clear();
+	int pick = -1, firstFree = -1;
+	for(const PlanStation& st : m_plan.stations)
+	{
+		if(st.type != "firecontrol" || st.bay <= 0)
+			continue;
+		QString bayType = "the ship's bay type";
+		for(const QPair<int, QString>& choice : FireControlModules())
+			if(choice.first == st.module)
+				bayType = choice.second;
+		const int emitter = m_plan.EmitterOfBay(st.bay);
+		m_weaponBay->addItem(QString("Bay %1: %2, deck %3%4").arg(st.bay).arg(bayType).arg(st.deck + 1)
+				.arg(emitter >= 0 ? QString(" (has its emitter)") : QString()), st.bay);
+		if(st.bay == keep)
+			pick = m_weaponBay->count() - 1;
+		if(emitter < 0 && firstFree < 0)
+			firstFree = m_weaponBay->count() - 1;
+	}
+	if(m_weaponBay->count() == 0)
+		m_weaponBay->addItem("None yet: place one on the Crew page", 0);
+	// After an emitter is placed, on to the next station without one.
+	if(pick >= 0 && m_plan.EmitterOfBay(keep) >= 0 && firstFree >= 0)
+		pick = firstFree;
+	m_weaponBay->setCurrentIndex(pick >= 0 ? pick : firstFree >= 0 ? firstFree : 0);
+	m_weaponBay->blockSignals(blocked);
+	m_view->SetWeaponBay(m_weaponBay->currentData().toInt());
+}
+
 void DesignerWindow::OnPlanChanged(bool hullChanged)
 {
 	m_dirty = true;
 	RefreshTitle();
+	RefillWeaponStations();
 	if(m_steps->currentIndex() == StepCrew)
 		RefreshCrew();
 	// A click that did nothing has said why; the lift report does not hide that.

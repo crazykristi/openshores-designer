@@ -1611,11 +1611,11 @@ BuildingResult GenerateBuilding(AuBdDesign& design, const BuildingBrief& briefIn
 					return &k;
 			return nullptr;
 		};
-		// One console: true when the engine took it.
-		auto addConsole = [&](const StationKind& k, const AuPoint& at, double facing, COMMODITYID module, bool hand) {
+		// One console: its part, or 0 when the engine did not take it.
+		auto addConsole = [&](const StationKind& k, const AuPoint& at, double facing, COMMODITYID module, bool hand) -> quint16 {
 			AuScPart* part = AuScPart::Create(k.part);
 			AuScConsole* console = dynamic_cast<AuScConsole*>(part);
-			bool ok = false;
+			quint16 ok = 0;
 			if(console)
 			{
 				console->MakeIcon(at, float(facing), plane);
@@ -1628,7 +1628,7 @@ BuildingResult GenerateBuilding(AuBdDesign& design, const BuildingBrief& briefIn
 					const quint16 id = design.Parts().AddPart(*console);
 					if(id)
 					{
-						ok = true;
+						ok = id;
 						++result.postsPlaced;
 						if(k.part == AuScPart::Part_ConsoleFireControl)
 						{
@@ -1655,8 +1655,12 @@ BuildingResult GenerateBuilding(AuBdDesign& design, const BuildingBrief& briefIn
 			}
 			const COMMODITYID module = k->part == AuScPart::Part_ConsoleFireControl && st.module > 0
 					? COMMODITYID(st.module) : k->module;
-			if(addConsole(*k, AuPoint(st.x, st.y, st.z), st.facing, module, true))
+			if(const quint16 id = addConsole(*k, AuPoint(st.x, st.y, st.z), st.facing, module, true))
+			{
 				byHand[st.type] += 1;
+				if(st.bay > 0 && k->part == AuScPart::Part_ConsoleFireControl)
+					result.bayParts.insert(st.bay, id);
+			}
 			else
 				result.warnings << QString("the '%1' station placed by hand was not taken by the engine.").arg(st.type);
 		}

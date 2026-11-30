@@ -974,13 +974,11 @@ void PlanView::paintEvent(QPaintEvent*)
 				p.drawEllipse(c, r, r);
 				p.drawLine(c - QPointF(r * 1.4, 0), c + QPointF(r * 1.4, 0));
 				p.drawLine(c - QPointF(0, r * 1.4), c + QPointF(0, r * 1.4));
-				// Its bay, as a letter, when it has one of its own.
-				if(e.module > 0 && cellPixels >= 10)
+				// The weapon bay it fires for (its fire control station's
+				// number), or a question mark for none.
+				if(cellPixels >= 10)
 				{
-					QString letter = "?";
-					for(const QPair<int, QString>& choice : FireControlModules())
-						if(choice.first == e.module)
-							letter = choice.second.left(1);
+					const QString letter = m_plan->StationOfBay(e.bay) >= 0 ? QString::number(e.bay) : QString("?");
 					const QRectF box(c.x() + r * .6, c.y() - r * 1.9, r * 1.6, r * 1.3);
 					p.setPen(Qt::black);
 					p.drawText(box.translated(1, 1), Qt::AlignCenter, letter);
@@ -1564,21 +1562,25 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 	}
 	if(m_mode == WeaponMode && erase)
 	{
-		// The right button gives a weapon emitter the bay type picked.
+		// The right button makes a weapon emitter fire for the station picked;
+		// an emitter that fired for it before then fires for none.
 		const int existing = m_plan->EmitterAt(t, true);
 		if(existing < 0)
 		{
-			Notice(t, "A right click on a weapon emitter gives it the weapon bay type picked.");
+			Notice(t, "A right click on a weapon emitter makes it fire for the fire control station picked.");
+			return;
+		}
+		if(m_plan->StationOfBay(m_weaponBay) < 0)
+		{
+			Notice(t, "Pick a fire control station first. Place one on the Crew page (Stations, Fire control).");
 			return;
 		}
 		emit AboutToChange();
-		m_plan->emitters[existing].module = m_weaponModule;
-		if(m_mirror)
-		{
-			const int other = m_plan->EmitterAt(m_plan->Mirror(t), true);
-			if(other >= 0)
-				m_plan->emitters[other].module = m_weaponModule;
-		}
+		const int before = m_plan->EmitterOfBay(m_weaponBay);
+		if(before >= 0 && before != existing)
+			m_plan->emitters[before].bay = 0;
+		m_plan->emitters[existing].bay = m_weaponBay;
+		m_plan->emitters[existing].module = 0;
 		emit PlanChanged(false);
 		update();
 		return;
@@ -1644,7 +1646,29 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 					}
 				}
 		}
-		auto toggle = [this, weapon](const TriRef& at) -> bool {
+		// A weapon emitter fires for a fire control station: the one picked,
+		// or for its mirror image one that is free.
+		QString why;
+		auto freeBay = [this](const TriRef& at, int preferred) -> int {
+			if(m_plan->StationOfBay(preferred) >= 0 && m_plan->EmitterOfBay(preferred) < 0)
+				return preferred;
+			// The station mirroring the one picked, then any free one.
+			const int picked = m_plan->StationOfBay(m_weaponBay);
+			if(picked >= 0)
+			{
+				const PlanStation& ps = m_plan->stations.at(picked);
+				for(const PlanStation& st : m_plan->stations)
+					if(st.type == "firecontrol" && st.bay > 0 && m_plan->EmitterOfBay(st.bay) < 0 && st.deck == ps.deck
+							&& fabs(st.x - ps.x) < 1 && fabs(st.y - (m_plan->Depth() - ps.y)) < 1)
+						return st.bay;
+			}
+			Q_UNUSED(at);
+			for(const PlanStation& st : m_plan->stations)
+				if(st.type == "firecontrol" && st.bay > 0 && m_plan->EmitterOfBay(st.bay) < 0)
+					return st.bay;
+			return 0;
+		};
+		auto toggle = [this, weapon, &why, &freeBay](const TriRef& at, bool mirrored) -> bool {
 			const int existing = m_plan->EmitterAt(at, weapon);
 			if(existing >= 0)
 			{
@@ -1653,6 +1677,28 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 			}
 			if(!m_plan->Hull(at))
 				return false;
+			int bay = 0;
+			if(weapon)
+			{
+				bay = mirrored ? freeBay(at, -1) : m_weaponBay;
+				const int station = m_plan->StationOfBay(bay);
+				if(station < 0)
+				{
+					why = m_plan->StationOfBay(m_weaponBay) >= 0 ? QString("Every fire control station has its emitter; "
+							"the mirror image needs one more (Crew page, Stations, Fire control).")
+							: QString("A weapon emitter fires for a fire control station: place one on the Crew page "
+							"(Stations, Fire control), then pick it here.");
+					return false;
+				}
+				const int taken = m_plan->EmitterOfBay(bay);
+				if(taken >= 0)
+				{
+					why = QString("Weapon bay %1's station has its emitter already (deck %2). Pick another station, "
+							"or right click an emitter to make it fire for this one.").arg(bay)
+							.arg(m_plan->emitters.at(taken).deck + 1);
+					return false;
+				}
+			}
 			PlanEmitter e;
 			e.deck = at.deck;
 			e.cx = at.cx;
@@ -1660,18 +1706,18 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 			e.k = at.k;
 			e.weapon = weapon;
 			e.sizeFeet = m_emitterFeet;
-			e.module = weapon ? m_weaponModule : 0;
+			e.bay = bay;
 			m_plan->emitters << e;
 			return true;
 		};
 		const bool had = m_plan->EmitterAt(t, weapon) >= 0;
-		if(!toggle(t))
-			Notice(t, "An emitter goes on a hull triangle.");
+		if(!toggle(t, false))
+			Notice(t, why.isEmpty() ? QString("An emitter goes on a hull triangle.") : why);
 		else if(m_mirror)
 		{
 			const TriRef m = m_plan->Mirror(t);
-			if(!(m == t) && (m_plan->EmitterAt(m, weapon) >= 0) == had)
-				toggle(m);
+			if(!(m == t) && (m_plan->EmitterAt(m, weapon) >= 0) == had && !toggle(m, true) && !why.isEmpty())
+				Notice(m, why);
 		}
 		emit PlanChanged(false);
 		update();
@@ -2663,6 +2709,7 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 		take(x, y);
 		if(m_mirror && fabs(m_plan->Depth() - 2 * y) > 0.2)
 			take(x, m_plan->Depth() - y);
+		m_plan->TidyWeaponBays();	// Its emitter fires for no station now.
 		emit PlanChanged(false);
 		update();
 		return;
@@ -2693,6 +2740,7 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 			st.type = m_stationType;
 			st.seat = m_stationSeat;
 			st.module = m_stationType == "firecontrol" || m_stationType == "engineer" ? m_stationModule : 0;
+			st.bay = m_stationType == "firecontrol" ? m_plan->NextWeaponBay() : 0;
 			m_plan->stations << st;
 		}
 		else if(kind == 1)
@@ -2789,7 +2837,8 @@ void PlanView::PaintCrew(QPainter& p, double cellPixels)
 	for(const PlanStation& st : m_plan->stations)
 		if(st.deck == m_deck)
 			drawOutline(ItemOutline(0, m_plan->CellPointToWorld(st.x, st.y), st.yaw, st.seat), st.yaw, QColor(120, 200, 255), st.skip,
-					st.type + (st.seat.isEmpty() ? QString() : " (" + st.seat + ")"), true);
+					st.type + (st.bay > 0 ? QString(" %1").arg(st.bay) : QString())
+					+ (st.seat.isEmpty() ? QString() : " (" + st.seat + ")"), true);
 	for(const PlanBerth& b : m_plan->berths)
 		if(b.deck == m_deck)
 			drawOutline(ItemOutline(1, m_plan->CellPointToWorld(b.x, b.y), b.yaw, QString()), b.yaw, QColor(230, 180, 255), b.skip,

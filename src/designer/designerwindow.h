@@ -131,6 +131,7 @@ private slots:
 	void	OnUndo();
 	void	OnRedo();
 	void	OnAboutToChange();
+	void	RefillWeaponStations();	// The weapon tool's list of fire control stations.
 	void	OnPlanChanged(bool hullChanged);
 	void	OnStepChanged(int step);
 	void	OnDeckChanged(int deck);
@@ -343,7 +344,7 @@ private:
 	QWidget*		m_emitterRow = 0;		// Shown with the contrail tool.
 	QDoubleSpinBox*	m_emitterSize = 0;
 	QWidget*		m_weaponRow = 0;		// Shown with the weapon emitter tool.
-	QComboBox*		m_weaponBay = 0;
+	QComboBox*		m_weaponBay = 0;		// The fire control station (its bay) emitters fire for.
 	QWidget*		m_wallWindowRow = 0;	// Shown with the window tool.
 	QComboBox*		m_wallWindowStyle = 0;	// PlanDoor::style of windows put in.
 	QWidget*		m_skylightRow = 0;		// Shown with the ceiling window tool.

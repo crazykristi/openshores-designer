@@ -369,6 +369,11 @@ struct PlanEmitter
 	// (FireControlModules in names.h); 0 for the plan's fireControlModule. Each
 	// weapon emitter is a weapon bay of its own (the user, 2026-11-06).
 	int		module = 0;
+	// The weapon bay it fires for: the fire control station placed by hand
+	// with this bay number (PlanStation::bay) gets it, and runs that
+	// station's bay type. 0 for none (plans from before 0.3.9): then the
+	// build gives it to a station by the order above.
+	int		bay = 0;
 	// A marking instead of an emitter: 1 the owner's empire flag
 	// (AuScEmpireFlag), 2 the empire's name (AuScEmpireName), 3 the ship's
 	// name (AuScShipName), 4 the captain's name (AuScCaptName), flat on the
@@ -507,6 +512,9 @@ struct PlanStation
 	QString	type;			// A station of the template: "helm", "sensor", "engineer", "firecontrol", ... (StationChoices).
 	QString	seat;			// "chair" (the game's swivel chair), "desk" (an integrated desk), "" the ship's bridge style.
 	int		module = 0;		// Fire control: the weapon bay it runs; engineer: the FTL drive module it runs; 0 for the ship's.
+	// Fire control: its weapon bay's number, 1 up, unique in the plan; the
+	// weapon emitter with the same number fires for it (PlanEmitter::bay).
+	int		bay = 0;
 	bool	skip = false;
 };
 
@@ -835,6 +843,15 @@ public:
 	bool	SkylightIsHull(const PlanSkylight& window) const;		// Its glass follows the hull.
 	int		ParkingAt(int deck, int cx, int cy) const;			// Index in parking, -1 if none.
 	int		EmitterAt(const TriRef& t, bool weapon, int marking = 0) const;		// Index in emitters, -1 if none.
+	// Weapon bays: a fire control station placed by hand and the weapon
+	// emitter that fires for it share a bay number.
+	int		StationOfBay(int bay) const;		// Index in stations, -1 if none.
+	int		EmitterOfBay(int bay) const;		// Index in emitters (weapons), -1 if none.
+	int		NextWeaponBay() const;				// A bay number no station has yet.
+	// Gives every fire control station without a bay one, and takes the bay
+	// away from emitters whose station is gone. Returns how many emitters
+	// lost theirs.
+	int		TidyWeaponBays();
 	// How many cells a flight runs over, from its kind and slope (normal
 	// stairs: about 35 degrees, like the stairs in the user's aircraft factory).
 	int		StairCells(const PlanStair& stair) const;

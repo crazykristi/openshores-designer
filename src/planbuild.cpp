@@ -7865,7 +7865,8 @@ static void WarnNearSizeLimit(const AuDesign& design, const TriPlan& plan, PlanB
 // the emitter's), and only then to a hand-chosen one of another bay, which is
 // a warning.
 static void AssignWeaponEmitters(AuScParts& parts, const QVector<AuPoint>& emitters, const QVector<int>& modules,
-		const QSet<quint16>& handChosenIds, PlanBuildReport& report)
+		const QVector<int>& bays, const QHash<int, quint16>& bayParts, const QSet<quint16>& handChosenIds,
+		PlanBuildReport& report)
 {
 	QList<AuScPart*> stations;
 	QSet<AuScPart*> handChosen;
@@ -7886,9 +7887,27 @@ static void AssignWeaponEmitters(AuScParts& parts, const QVector<AuPoint>& emitt
 	};
 	QVector<bool> used(stations.size(), false);
 	int placedEmitters = 0;
+	// An emitter that fires for a station placed by hand goes to that one,
+	// which keeps the bay it runs.
+	QVector<bool> done(emitters.size(), false);
+	for(int e = 0; e < emitters.size(); ++e)
+	{
+		const quint16 id = bayParts.value(bays.value(e), 0);
+		AuScPart* part = id ? parts.value(id) : 0;
+		const int i = part ? stations.indexOf(part) : -1;
+		if(i < 0 || used[i])
+			continue;
+		used[i] = true;
+		done[e] = true;
+		part->SetEmitLoc(emitters.at(e));
+		++placedEmitters;
+		++report.weaponEmitters;
+	}
 	QMap<QPair<int, int>, int> kept;		// (emitter's bay, station's hand-chosen bay): how many.
 	for(int e = 0; e < emitters.size(); ++e)
 	{
+		if(done[e])
+			continue;
 		const int want = modules.value(e);
 		int pick = -1;
 		for(int i = 0; i < stations.size() && pick < 0; ++i)
@@ -7933,7 +7952,8 @@ static void AssignWeaponEmitters(AuScParts& parts, const QVector<AuPoint>& emitt
 }
 
 static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, const QList<DeckRoom>& deckRooms,
-		const QVector<AuPoint>& weaponEmitters, const QVector<int>& weaponModules, PlanBuildReport& report,
+		const QVector<AuPoint>& weaponEmitters, const QVector<int>& weaponModules, const QVector<int>& weaponBays,
+		PlanBuildReport& report,
 		double* zShift = 0)
 {
 	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
@@ -8060,6 +8080,7 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 		bs.z = z0 + shift.z;
 		bs.facing = (st.yaw - 90.0) * M_PI / 180.0;
 		bs.module = st.module;
+		bs.bay = st.bay;
 		brief.stations << bs;
 	}
 	report.handStations = plan.stations.size();
@@ -8075,7 +8096,7 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 		QVector<AuPoint> at;
 		for(const AuPoint& p : weaponEmitters)
 			at << p + shift;
-		AssignWeaponEmitters(building->Parts(), at, weaponModules, result.handModuleParts, report);
+		AssignWeaponEmitters(building->Parts(), at, weaponModules, weaponBays, result.bayParts, result.handModuleParts, report);
 	}
 	{
 		const int iid = IndustryIdFor(brief.industry);
@@ -11030,6 +11051,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// fire control stations after the furnishing.
 	QVector<AuPoint> weaponEmitters;
 	QVector<int> weaponModules;		// The bay of each: the module its station runs.
+	QVector<int> weaponBays;		// The station placed by hand each fires for (PlanEmitter::bay), or 0.
+	int unlinkedWeapons = 0;		// Those with no such station: each gets a fire control station of its own.
 	for(const PlanEmitter& e : plan.emitters)
 	{
 		const TriRef t(e.deck, e.cx, e.cy, e.k);
@@ -11060,7 +11083,19 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				}
 			}
 			weaponEmitters << best;
-			weaponModules << (e.module > 0 ? e.module : plan.fireControlModule);
+			const int st = plan.StationOfBay(e.bay);
+			if(st >= 0 && !plan.stations.at(st).skip)
+			{
+				const int module = plan.stations.at(st).module;
+				weaponModules << (module > 0 ? module : plan.fireControlModule);
+				weaponBays << e.bay;
+			}
+			else
+			{
+				weaponModules << (e.module > 0 ? e.module : plan.fireControlModule);
+				weaponBays << 0;
+				++unlinkedWeapons;
+			}
 			continue;
 		}
 		if(AddContrailEmitter(*design, plan, hull.tris, e))
@@ -11078,7 +11113,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	if(plan.IsBuilding())
 	{
 		double buildingShift = 0;
-		AuDesign* building = FinishPlanBuilding(design, plan, deckRooms, weaponEmitters, weaponModules, report,
+		AuDesign* building = FinishPlanBuilding(design, plan, deckRooms, weaponEmitters, weaponModules, weaponBays, report,
 				&buildingShift);
 		if(building)
 		{
@@ -11190,8 +11225,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					if(!st.roomType.isEmpty())
 						where = st.roomType;
 				}
-			if(weaponEmitters.size() > have)
-				brief.stations << StationSpec("firecontrol", weaponEmitters.size() - have, where);
+			if(unlinkedWeapons > have)
+				brief.stations << StationSpec("firecontrol", unlinkedWeapons - have, where);
 		}
 		// Desks stay out of the way of doors, ladders and stairs.
 		layout.bridgeStyle = plan.bridgeStyle;
@@ -11265,6 +11300,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				f.facing = facing(st.yaw);
 				f.seat = st.seat;
 				f.module = st.module;
+				f.bay = st.bay;
 				f.room = roomLabel(st.deck, st.x, st.y);
 				layout.fixedStations << f;
 			}
@@ -11301,7 +11337,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			QVector<AuPoint> at;
 			for(const AuPoint& p : weaponEmitters)
 				at << turn.Project(p) + originShift;
-			AssignWeaponEmitters(design->Parts(), at, weaponModules, furnished.handModuleParts, report);
+			AssignWeaponEmitters(design->Parts(), at, weaponModules, weaponBays, furnished.bayParts,
+					furnished.handModuleParts, report);
 		}
 		report.berths = furnished.berthsPlaced;
 		report.notes << furnished.warnings;

@@ -5,6 +5,7 @@
 
 #include "triplan.h"
 
+#include <QSet>
 #include <QMap>
 #include "names.h"
 
@@ -384,6 +385,7 @@ int TriPlan::CopyDeck(int deck, int times, bool withRooms)
 		InsertDeckCopy(stairs, from, at, withRooms);
 		InsertDeckCopy(emitters, from, at, withRooms);
 		InsertDeckCopy(stations, from, at, withRooms);
+		TidyWeaponBays();	// The copied fire control stations get bays of their own.
 		InsertDeckCopy(areas, from, at, withRooms);
 		// One site, on every deck: not copied with a deck.
 		{
@@ -961,6 +963,65 @@ const QList<PlanVehicle>& PlanVehicles()
 		{ "SpaceRocket", "Space rocket", "rocket", 10 * m, 10 * m, false },
 	};
 	return list;
+}
+
+int TriPlan::StationOfBay(int bay) const
+{
+	for(int i = 0; bay > 0 && i < stations.size(); ++i)
+		if(stations.at(i).type == "firecontrol" && stations.at(i).bay == bay)
+			return i;
+	return -1;
+}
+
+int TriPlan::EmitterOfBay(int bay) const
+{
+	for(int i = 0; bay > 0 && i < emitters.size(); ++i)
+		if(emitters.at(i).weapon && !emitters.at(i).marking && emitters.at(i).bay == bay)
+			return i;
+	return -1;
+}
+
+int TriPlan::NextWeaponBay() const
+{
+	int top = 0;
+	for(const PlanStation& st : stations)
+		if(st.type == "firecontrol")
+			top = qMax(top, st.bay);
+	return top + 1;
+}
+
+int TriPlan::TidyWeaponBays()
+{
+	QSet<int> seen;
+	for(PlanStation& st : stations)
+	{
+		if(st.type != "firecontrol")
+		{
+			st.bay = 0;
+			continue;
+		}
+		if(st.bay <= 0 || seen.contains(st.bay))
+			st.bay = 0;
+		else
+			seen.insert(st.bay);
+	}
+	for(PlanStation& st : stations)
+		if(st.type == "firecontrol" && st.bay == 0)
+		{
+			st.bay = NextWeaponBay();
+			seen.insert(st.bay);
+		}
+	int lost = 0;
+	QSet<int> taken;
+	for(PlanEmitter& e : emitters)
+		if(e.bay > 0 && (!e.weapon || e.marking || !seen.contains(e.bay) || taken.contains(e.bay)))
+		{
+			e.bay = 0;
+			++lost;
+		}
+		else if(e.bay > 0)
+			taken.insert(e.bay);
+	return lost;
 }
 
 int ParkingFacing(const PlanParking& spot)
@@ -2137,6 +2198,7 @@ void TriPlan::Tidy()
 	for(int k = stations.size() - 1; k >= 0; --k)
 		if(RoomAtPoint(stations.at(k).deck, stations.at(k).x, stations.at(k).y) < 0)
 			stations.removeAt(k);
+	TidyWeaponBays();
 	for(int k = berths.size() - 1; k >= 0; --k)
 		if(RoomAtPoint(berths.at(k).deck, berths.at(k).x, berths.at(k).y) < 0)
 			berths.removeAt(k);
@@ -2490,6 +2552,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		o["size"] = e.sizeFeet;
 		if(e.weapon && e.module > 0)
 			o["module"] = e.module;
+		if(e.weapon && e.bay > 0)
+			o["bay"] = e.bay;
 		if(e.skip)
 			o["skip"] = true;
 		emitterArray.append(o);
@@ -2514,6 +2578,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["seat"] = st.seat;
 		if(st.module > 0)
 			o["module"] = st.module;
+		if(st.bay > 0)
+			o["bay"] = st.bay;
 		if(st.skip)
 			o["skip"] = true;
 		stationArray.append(o);
@@ -2985,6 +3051,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		}
 		e.sizeFeet = o["size"].toDouble(e.sizeFeet);
 		e.module = e.weapon ? o["module"].toInt(0) : 0;
+		e.bay = e.weapon ? qMax(0, o["bay"].toInt(0)) : 0;
 		e.skip = o["skip"].toBool();
 		plan.emitters << e;
 	}
@@ -2999,9 +3066,11 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		st.type = o["type"].toString();
 		st.seat = o["seat"].toString();
 		st.module = o["module"].toInt();
+		st.bay = st.type == "firecontrol" ? qMax(0, o["bay"].toInt()) : 0;
 		st.skip = o["skip"].toBool();
 		plan.stations << st;
 	}
+	plan.TidyWeaponBays();
 	for(const QJsonValue& v : root["berths"].toArray())
 	{
 		const QJsonObject o = v.toObject();

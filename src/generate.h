@@ -58,6 +58,7 @@ struct LayoutOptions
 		double	facing = 0;
 		QString	seat;			// "chair", "desk", or "" for bridgeStyle.
 		int		module = 0;		// Fire control: the bay; 0 for fireControlModule.
+		int		bay = 0;		// Fire control: its weapon bay's number in the plan (PlanStation::bay), or 0.
 		QString	room;			// The room's label.
 	};
 	struct FixedBerth
@@ -150,6 +151,7 @@ struct LayoutResult
 	QStringList		missingRooms;
 	int				stationsPlaced = 0;
 	QSet<quint16>	handModuleParts;	// Fire control stations placed by hand with their own weapon bay chosen.
+	QHash<int, quint16>	bayParts;		// Fire control stations placed by hand: their part, by bay number.
 	int				berthsPlaced = 0;
 	int				doorsPlaced = 0;
 	int				windowsPlaced = 0;

@@ -86,7 +86,9 @@ public:
 	void	SetEmitterSize(double feet) { m_emitterFeet = feet; }		// For contrail emitters placed from now on.
 	// The weapon bay of weapon emitters placed from now on, or right clicked:
 	// a fire control module, 0 for the ship's (PlanEmitter::module).
-	void	SetWeaponModule(int module) { m_weaponModule = module; }
+	// The fire control station (its bay, PlanStation::bay) weapon emitters
+	// placed from now on fire for.
+	void	SetWeaponBay(int bay) { m_weaponBay = bay; }
 	// What the Crew step's tools put in from now on (PlanStation, PlanBerth).
 	void	SetStationChoice(const QString& type, const QString& seat, int module)
 	{
@@ -176,7 +178,7 @@ private:
 	int			m_room = 0;
 	int			m_paintIndex = 0;
 	double		m_emitterFeet = 6.5616798;
-	int			m_weaponModule = 0;
+	int			m_weaponBay = 0;
 	int			m_marking = 1;
 	double		m_markingFeet = 10.;
 

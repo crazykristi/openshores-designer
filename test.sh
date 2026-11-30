@@ -1812,6 +1812,52 @@ PY
 		echo "  FAIL  weapon bays per emitter"
 		grep -E 'Fire Control' "$WORK/plan/bays.parts"; grep -E 'Weapon emit|Errors' "$WORK/plan/bays.txt"
 	fi
+	# Weapon bays by number (0.3.9): two fire control stations placed by
+	# hand, bays 1 and 2, and two emitters, crosswise; each emitter goes to
+	# the station of its bay, which keeps its own bay type. A station taken
+	# away leaves its emitter firing for none.
+	python3 - "$WORK/plan/example.json" "$WORK/plan/baynum.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['leaveOut'] = [x for x in d.get('leaveOut', []) if x != 'firecontrol']
+d['emitters'] = [e for e in d.get('emitters', []) if e.get('kind') != 'weapon'] + [
+    {'deck': 0, 'x': 30, 'y': 8, 'side': 1, 'kind': 'weapon'},
+    {'deck': 0, 'x': 30, 'y': 7, 'side': 1, 'kind': 'weapon'}]
+json.dump(d, open(sys.argv[2], 'w'))
+PY
+	"$SHIPGEN" plan-tool "$WORK/plan/baynum.json" add_station '{"type": "firecontrol", "room": "Engine Room 1", "count": 2, "module": 261}' > "$WORK/plan/baynum-st.txt" 2>&1
+	python3 - "$WORK/plan/baynum.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+fc = [s for s in d['stations'] if s['type'] == 'firecontrol']
+fc[1]['module'] = 254
+# Crosswise: the emitter at 30,8 fires for bay 2, the one at 30,7 for bay 1.
+w = [e for e in d['emitters'] if e.get('kind') == 'weapon']
+w[0]['bay'] = 2
+w[1]['bay'] = 1
+json.dump(d, open(sys.argv[1], 'w'))
+PY
+	"$SHIPGEN" build-plan "$WORK/plan/baynum.json" --out "$WORK/plan/baynum.SoH" > "$WORK/plan/baynum.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/plan/baynum.SoH" > "$WORK/plan/baynum.parts" 2>&1
+	# The emitter of bay 2 (cell 30,8) is on the port side of the middle,
+	# bay 1's (30,7) on the starboard side: port is the game's -X. Bay 2's
+	# station runs module 254. Without the bays, the first station would get
+	# the first emitter.
+	b1=$(grep 'Fire Control.*module .*261' "$WORK/plan/baynum.parts" | sed -n 's/.*fires from \([-0-9.]*\) .*/\1/p' | head -1)
+	b2=$(grep 'Fire Control.*module .*254' "$WORK/plan/baynum.parts" | sed -n 's/.*fires from \([-0-9.]*\) .*/\1/p' | head -1)
+	cp "$WORK/plan/baynum.json" "$WORK/plan/baynum-gone.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/baynum-gone.json" remove_items '{"what": "stations"}' > /dev/null 2>&1
+	if grep -q 'weapon bay 1' "$WORK/plan/baynum-st.txt" && grep -q 'weapon bay 2' "$WORK/plan/baynum-st.txt" &&
+			grep -q '^Weapon emit  : 2$' "$WORK/plan/baynum.txt" && grep -q '^Errors (0):' "$WORK/plan/baynum.txt" &&
+			[ -n "$b1" ] && [ -n "$b2" ] && awk -v a="$b2" -v b="$b1" 'BEGIN{ exit (a < b) ? 0 : 1 }' &&
+			! grep -q '"bay"' "$WORK/plan/baynum-gone.json"; then
+		pass=$((pass+1))
+		echo "  ok    a weapon emitter fires for the fire control station of its bay number"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  weapon bay numbers"
+		cat "$WORK/plan/baynum-st.txt"; grep -E 'Fire Control' "$WORK/plan/baynum.parts"; grep -E 'Weapon emit|Errors' "$WORK/plan/baynum.txt"
+	fi
 	# Textures for the whole ship: every room and door without its own.
 	python3 - "$WORK/plan/example.json" "$WORK/plan/shiptex.json" <<'PY'
 import json, sys

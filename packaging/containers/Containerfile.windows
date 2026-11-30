@@ -8,8 +8,12 @@ RUN dnf -y install --setopt=install_weak_deps=False \
 # The Manifold library (Apache-2.0; joins model hulls in one surface), which
 # Fedora's MinGW packages do not have: cross-built from source as static
 # libraries, with its C interface (its 2D part and Clipper2, downloaded).
+# Their licence texts are kept for the downloads.
 RUN git clone --depth 1 --branch v3.5.3 https://github.com/elalish/manifold.git /tmp/manifold \
     && mingw64-cmake -S /tmp/manifold -B /tmp/manifold/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DMANIFOLD_TEST=OFF -DMANIFOLD_PAR=OFF -DMANIFOLD_CBIND=ON -DMANIFOLD_CROSS_SECTION=ON \
     && cmake --build /tmp/manifold/build -j"$(nproc)" && cmake --install /tmp/manifold/build \
+    && mkdir -p /usr/local/share/licenses \
+    && cp /tmp/manifold/LICENSE /usr/local/share/licenses/LICENSE-Manifold \
+    && cp "$(find /tmp/manifold -ipath '*clipper2*' -name LICENSE | head -1)" /usr/local/share/licenses/LICENSE-Clipper2 \
     && rm -rf /tmp/manifold

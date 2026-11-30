@@ -10,9 +10,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # The Manifold library (Apache-2.0; joins model hulls in one surface), which
 # Ubuntu 22.04 does not have: built from source as static libraries, with its
 # C interface (which needs its 2D part and Clipper2, downloaded by its build).
+# Their licence texts are kept for the downloads.
 RUN git clone --depth 1 --branch v3.5.3 https://github.com/elalish/manifold.git /tmp/manifold \
     && cmake -S /tmp/manifold -B /tmp/manifold/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DMANIFOLD_TEST=OFF -DMANIFOLD_PAR=OFF -DMANIFOLD_CBIND=ON \
         -DMANIFOLD_CROSS_SECTION=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
     && cmake --build /tmp/manifold/build -j"$(nproc)" && cmake --install /tmp/manifold/build \
+    && mkdir -p /usr/local/share/licenses \
+    && cp /tmp/manifold/LICENSE /usr/local/share/licenses/LICENSE-Manifold \
+    && cp "$(find /tmp/manifold -ipath '*clipper2*' -name LICENSE | head -1)" /usr/local/share/licenses/LICENSE-Clipper2 \
     && rm -rf /tmp/manifold

@@ -65,6 +65,9 @@ userns=()
 			[ $added = 0 ] && break
 		done
 		cp /src/third_party/soh/LICENSE "$DIST/LICENSE-Shores-of-Hazeron.txt"
+		for f in Manifold Clipper2; do
+			if [ -f /usr/local/share/licenses/LICENSE-$f ]; then cp /usr/local/share/licenses/LICENSE-$f "$DIST/LICENSE-$f.txt"; fi
+		done
 		sed "s/\$/\r/" /src/RELEASE_NOTES.md > "$DIST/RELEASE_NOTES.txt"
 		sed "s/\$/\r/" /src/packaging/windows-readme.txt > "$DIST/README.txt"
 		cd /src/build/windows-dist

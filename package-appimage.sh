@@ -97,6 +97,10 @@ done
 mkdir -p "$APPDIR/usr/share/doc/shipgen"
 cp "$HERE/third_party/soh/LICENSE" "$APPDIR/usr/share/doc/shipgen/LICENSE-Shores-of-Hazeron"
 cp "$HERE/RELEASE_NOTES.md" "$APPDIR/usr/share/doc/shipgen/"
+# The Manifold and Clipper2 licences, when the container built them in.
+for f in /usr/local/share/licenses/LICENSE-Manifold /usr/local/share/licenses/LICENSE-Clipper2; do
+	if [ -f "$f" ]; then cp "$f" "$APPDIR/usr/share/doc/shipgen/"; fi
+done
 
 # The launcher: the bundled libraries and plugins first, then the program
 # asked for.

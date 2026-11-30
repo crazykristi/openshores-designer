@@ -130,6 +130,9 @@ int					RemoveDecals(AuDesign& design);
 // Every face of every part, as the game counts them.
 int					DesignFaceCount(const AuDesign& design);
 
+// Every triangle of every face of every part (the blueprint's triangle count).
+int					DesignTriangleCount(const AuDesign& design);
+
 // How full the design is, as a percentage of the game's blueprint size
 // limit (14,000,000 bytes uncompressed).
 double				DesignSizePercent(const AuDesign& design);

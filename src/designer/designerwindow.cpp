@@ -5448,6 +5448,9 @@ bool DesignerWindow::AiBuild(QString& report)
 {
 	const bool ok = BuildNow();
 	report = m_reportText->toPlainText();
+	if(m_design)
+		report += QString("\nBlueprint triangles: %1 (faces: %2)\n")
+			.arg(DesignTriangleCount(*m_design)).arg(DesignFaceCount(*m_design));
 	return ok;
 }
 

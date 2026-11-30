@@ -799,6 +799,22 @@ int DesignFaceCount(const AuDesign& design)
 	return n;
 }
 
+int DesignTriangleCount(const AuDesign& design)
+{
+	int n = 0;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		if(!it.value())
+			continue;
+		AuScFaceList faces;
+		it.value()->Faces(faces);
+		AuScTriList tris;
+		faces.Triangles(tris);
+		n += tris.size();
+	}
+	return n;
+}
+
 double DesignSizePercent(const AuDesign& design)
 {
 	return double(design.MemoryUsage()) * 100.0 / kSizeLimit;

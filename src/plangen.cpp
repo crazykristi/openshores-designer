@@ -370,6 +370,162 @@ void StyleCourtyard(Canvas& cv, const StyleInput& in)
 	Q_UNUSED(n);
 }
 
+// Ships ----------------------------------------------------------------------
+
+// A long hull tapering to the bow, with engine pods on pylons aft.
+void StyleCruiser(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = in.s->decks > 0 ? in.s->decks : 3;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 210, in.cellFeet, 24);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 110, in.cellFeet, 14);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 5;
+	const int pairs = in.s->wings >= 0 ? qBound(0, in.s->wings / 2, 2) : rng.Int(1, 1);
+	// The pods take the outer part of the width.
+	const double podW = pairs ? qBound(3.0, std::round(cv.D * rng.Range(.12, .16)), 6.0) : 0;
+	const double gap = pairs ? rng.Int(1, 2) : 0;
+	const double h0 = std::floor(pairs ? cv.D / 2.0 - podW - gap : cv.D / 2.0);
+	const double yc = cv.D / 2.0;
+	const double taper = cv.W * rng.Range(.62, .74);
+	for(int d = 0; d < decks; ++d)
+	{
+		const double h = qMax(3.0, h0 - d);
+		const double xa = d * rng.Int(1, 2), xb = cv.W - d * rng.Int(2, 4);
+		const double tip = 1;
+		QPolygonF p;
+		p << QPointF(xa + 1, yc - h) << QPointF(taper, yc - h) << QPointF(xb, yc - tip) << QPointF(xb, yc + tip)
+		  << QPointF(taper, yc + h) << QPointF(xa + 1, yc + h) << QPointF(xa, yc + h - 1) << QPointF(xa, yc - h + 1);
+		cv.Poly(d, p);
+		const int r = int(yc) - 1;
+		cv.Corridor(d, int(xa) + (d == 0 ? 7 : 3), r, int(taper) - (d == decks - 1 ? 5 : 2), r + 1);
+	}
+	for(int i = 0; i < pairs; ++i)
+	{
+		const double len = cv.W * rng.Range(.32, .42) - i * 4;
+		const double x0 = i * 3;
+		const double inner = yc + h0 + gap + i * (podW + 1);
+		for(int side = -1; side <= 1; side += 2)
+		{
+			const double y0 = side > 0 ? inner : cv.D - inner - podW;
+			QPolygonF pod;
+			pod << QPointF(x0, y0) << QPointF(x0 + len - 2, y0) << QPointF(x0 + len, y0 + 1)
+				<< QPointF(x0 + len, y0 + podW - 1) << QPointF(x0 + len - 2, y0 + podW) << QPointF(x0, y0 + podW);
+			cv.Poly(0, pod);
+			cv.decks[0].solid << pod;
+			cv.accent << qMakePair(0, pod);
+			// The pylon to the hull.
+			const double px0 = x0 + len * .25, px1 = px0 + 3;
+			QPolygonF pylon;
+			if(side > 0)
+				pylon << QPointF(px0, yc + h0 - 1) << QPointF(px1, yc + h0 - 1) << QPointF(px1, y0 + 1) << QPointF(px0, y0 + 1);
+			else
+				pylon << QPointF(px0, y0 + podW - 1) << QPointF(px1, y0 + podW - 1) << QPointF(px1, yc - h0 + 1) << QPointF(px0, yc - h0 + 1);
+			cv.Poly(0, pylon);
+			cv.decks[0].solid << pylon;
+			cv.accent << qMakePair(0, pylon);
+		}
+	}
+	Core c;
+	c.deckLo = 0;
+	c.deckHi = decks - 1;
+	c.stairs = false;
+	c.x = int(cv.W * .45);
+	c.y = int(yc) + 1;
+	cv.cores << c;
+	// The way in: a passage from the corridor out to the starboard side.
+	cv.PassageOut(0, int(cv.W * .55), int(yc) - 2, 0, -1);
+}
+
+// A wedge narrowing to the bow, with a tower aft for the bridge.
+void StyleWedge(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = qMax(2, in.s->decks > 0 ? in.s->decks : 3);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 220, in.cellFeet, 28);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 110, in.cellFeet, 16);
+	cv.decks.resize(decks);
+	const double yc = cv.D / 2.0, h0 = std::floor(cv.D / 2.0);
+	const int layers = decks - 1;
+	for(int d = 0; d < layers; ++d)
+	{
+		// Each layer smaller: in from the sides and back from the bow.
+		const double in2 = d * 2.0;
+		const double xa = d * 2.0, xb = cv.W - d * cv.W * .14;
+		auto half = [&](double x) { return h0 * (1 - x / cv.W) + 1 - in2; };
+		const double ha = half(xa);
+		double xe = xb;
+		while(xe > xa + 4 && half(xe) < 2)
+			xe -= 1;
+		QPolygonF p;
+		p << QPointF(xa, yc - ha + 2) << QPointF(xa + 2, yc - ha) << QPointF(xe, yc - qMax(1.0, half(xe)))
+		  << QPointF(xe, yc + qMax(1.0, half(xe))) << QPointF(xa + 2, yc + ha) << QPointF(xa, yc + ha - 2);
+		cv.Poly(d, p);
+		const int r = int(yc) - 1;
+		cv.Corridor(d, int(xa) + (d == 0 ? 7 : 3), r, int(xa + (xe - xa) * .7), r + 1);
+		if(d > 0)
+			cv.bandDecks << d;
+	}
+	// The tower over the aft part: the bridge on top.
+	const double tw = qBound(6.0, std::round(cv.D * rng.Range(.22, .3)), h0 * 2 - 6);
+	const double tx0 = cv.W * rng.Range(.05, .09) + (layers - 1) * 2, tx1 = tx0 + qMax(14.0, cv.W * rng.Range(.18, .24));
+	cv.Box(layers, tx0, yc - tw / 2, tx1, yc + tw / 2, 1.5);
+	const int r = int(yc) - 1;
+	cv.Corridor(layers, int(tx0) + 1, r, int(tx1) - 6, r + 1);
+	cv.accent << qMakePair(layers, QPolygonF(QRectF(tx0, yc - tw / 2, tx1 - tx0, tw)));
+	Core c;
+	c.deckLo = 0;
+	c.deckHi = layers;
+	c.stairs = false;
+	c.x = int(tx0) + 3;
+	c.y = int(yc) + 1;
+	cv.cores << c;
+	// The way in at the stern: the sides are diagonal, with no straight wall
+	// for a door.
+	cv.PassageOut(0, 6, int(yc) - 1, -1, 0);
+}
+
+// A boxy freighter: big holds, a bridge block on top at the bow.
+void StyleFreighter(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = qMax(2, in.s->decks > 0 ? in.s->decks : 3);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 200, in.cellFeet, 24);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 70, in.cellFeet, 12);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 5;
+	cv.doorEvery[1] = 9;
+	cv.smallest = 8;
+	const double yc = cv.D / 2.0, h = std::floor(cv.D / 2.0);
+	const double aft = rng.Int(1, 2), bow = qMin(h - 1, double(rng.Int(3, 6)));
+	for(int d = 0; d + 1 < decks; ++d)
+	{
+		QPolygonF p;
+		p << QPointF(aft, yc - h) << QPointF(cv.W - bow, yc - h) << QPointF(cv.W, yc - h + bow) << QPointF(cv.W, yc + h - bow)
+		  << QPointF(cv.W - bow, yc + h) << QPointF(aft, yc + h) << QPointF(0, yc + h - aft) << QPointF(0, yc - h + aft);
+		cv.Poly(d, p);
+		const int r = int(yc) - 1;
+		cv.Corridor(d, (d == 0 ? 8 : 4), r, int(cv.W - bow) - 3, r + 1);
+	}
+	// The bridge block at the bow, on top.
+	const double bw = qMin(h * 2 - 2, qMax(8.0, std::round(h * rng.Range(1.0, 1.4))));
+	const double bx1 = cv.W - bow - 1, bx0 = bx1 - qMax(14.0, cv.W * rng.Range(.18, .25));
+	cv.Box(decks - 1, bx0, yc - bw / 2, bx1, yc + bw / 2, 1);
+	const int r = int(yc) - 1;
+	cv.Corridor(decks - 1, int(bx0) + 1, r, int(bx1) - 6, r + 1);
+	cv.accent << qMakePair(decks - 1, QPolygonF(QRectF(bx0, yc - bw / 2, bx1 - bx0, bw)));
+	cv.bandDecks << decks - 1;
+	Core c;
+	c.deckLo = 0;
+	c.deckHi = decks - 1;
+	c.stairs = false;
+	c.x = int(bx0) + 2;
+	c.y = int(yc) + 1;
+	cv.cores << c;
+	cv.PassageOut(0, int(cv.W * .5), int(yc) - 2, 0, -1);
+}
+
 struct StyleDef
 {
 	PlanGenStyle	info;
@@ -399,6 +555,12 @@ const QList<StyleDef>& Styles()
 				"symmetrical.", "office_block", "Art_Deco_Streamline", StyleStepped);
 		add("building", "courtyard", "Courtyard wings", "Wings round a courtyard: closed, a U or an L; corner "
 				"pavilions.", "residential", "Brutalist_Neo-brutalist", StyleCourtyard);
+		add("ship", "cruiser", "Cruiser with pods", "A long hull tapering to the bow, the decks narrower upwards, "
+				"engine pods on pylons aft.", "military_frigate", "", StyleCruiser);
+		add("ship", "wedge", "Wedge with a tower", "A wedge narrowing to a point, each deck smaller, a tower aft "
+				"with the bridge.", "military_frigate", "", StyleWedge);
+		add("ship", "freighter", "Freighter", "A boxy hull with big holds and a bridge block on top at the bow.",
+				"cargo_hauler", "", StyleFreighter);
 	}
 	return list;
 }

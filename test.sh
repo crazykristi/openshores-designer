@@ -3152,6 +3152,36 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  generated buildings"
 		head -2 "$WORK"/gen/{modern,stepped,courtyard}.txt; grep -hE 'Errors|^Stairs' "$WORK"/gen/*-build.txt | head -4
 	fi
+	# The ship generator (#12): each style makes a ship of its template with a
+	# bridge on the top deck and ladders between the decks; the cruiser built
+	# has no errors and one network of walk paths; the plan tool does the same.
+	shipok=1
+	for st in cruiser wedge freighter; do
+		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --kind ship --style $st --seed 5 --tries 2 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || shipok=0
+		grep -q '100 % of the floor in rooms\.$' "$WORK/gen/$st.txt" || shipok=0
+		grep -q 'No ladder\|no way in\|Not placed' "$WORK/gen/$st.txt" && shipok=0
+		python3 - "$WORK/gen/$st.json" <<'PY' || shipok=0
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['mode'] != 'building' if 'mode' in d else True
+assert any(r['type'] == 'Bridge' for r in d['rooms'])
+assert len(d.get('ladders', [])) >= 1
+PY
+	done
+	"$SHIPGEN" build-plan "$WORK/gen/cruiser.json" --out "$WORK/gen/cruiser.SoH" > "$WORK/gen/cruiser-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/cruiser-build.txt" || shipok=0
+	"$SHIPGEN" path-check "$WORK/gen/cruiser.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || shipok=0
+	cp "$WORK/gen/modern.json" "$WORK/gen/tool.json"
+	"$SHIPGEN" plan-tool "$WORK/gen/tool.json" generate_plan '{"kind":"ship","style":"freighter","seed":5,"tries":2,"builds":0}' > "$WORK/gen/tool.txt" 2>&1
+	grep -q '^Generated a plan' "$WORK/gen/tool.txt" && grep -q 'Template: cargo_hauler' "$WORK/gen/tool.txt" || shipok=0
+	if [ $shipok = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated ships: the template's rooms, a bridge on top, ladders, a way in; also as a plan tool"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated ships"
+		head -3 "$WORK"/gen/{cruiser,wedge,freighter}.txt "$WORK/gen/tool.txt"; grep -h 'Errors' "$WORK/gen/cruiser-build.txt"
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

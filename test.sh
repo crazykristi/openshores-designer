@@ -3089,6 +3089,20 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	else
 		echo "  skip  texture repeat height and once (needs python3)"
 	fi
+	# Camouflage: a procedural kind of its own, seamless like the rest.
+	"$SHIPGEN" proctex camo "$WORK/plan/camo.png" > "$WORK/plan/camo.txt" 2>&1
+	sed -e 's|"textureFile": "proc:neon_strip"|"textureFile": "proc:camo"|' "$WORK/plan/texheight.json" > "$WORK/plan/camo.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/plan/camo.json" --out "$WORK/plan/camo.SoH" > "$WORK/plan/camo-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/plan/camo.SoH" > "$WORK/plan/camo-faces.txt" 2>&1
+	if [ -s "$WORK/plan/camo.png" ] && grep -q '^proc:camo;' "$WORK/plan/camo.txt" &&
+			grep -q 'Errors (0)' "$WORK/plan/camo-build.txt" && qgrep -E '^  slot 14: .*image 256x256 camo-1.png' "$WORK/plan/camo-faces.txt"; then
+		pass=$((pass+1))
+		echo "  ok    camouflage is a procedural texture"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  camouflage procedural texture"
+		cat "$WORK/plan/camo.txt" | head -3; grep -E 'slot 14|Errors' "$WORK/plan/camo-faces.txt" "$WORK/plan/camo-build.txt" | head -3
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

@@ -37,6 +37,8 @@ const Kind kKinds[] = {
 					   "the glass.", "#d9d6cf", "#3a3c3f", "#40627c" },
 	{ "neon_strip", "A dark wall with one bright line across it (use a self-lit paint); colour the line, colour2 "
 					"the wall.", "#ff4fb0", "#17161c", "#000000" },
+	{ "camo", "Camouflage: blotches in three colours; colour the ground, colour2 the large dark blotches (on top), "
+			  "colour3 the smaller light ones. density: more (smaller) blotches.", "#5b6142", "#3b3227", "#a39a73" },
 	{ "hazard", "Diagonal warning stripes; colour and colour2 the stripes.", "#e2b41c", "#1d1d1d", "#000000" },
 };
 
@@ -390,6 +392,25 @@ QImage MakeProcTex(const ProcTex& tex, int size)
 					c = Mix(tex.colour2, tex.colour, std::pow(1 - (d - core) / (halo - core), 2.2));
 				else
 					c = Shade(tex.colour2, 1 + grain * .2);
+			}
+			else if(k == "camo")
+			{
+				// Two fields of tiling noise, the coordinates warped a little
+				// so the blotches are irregular; each cut at a level, with a
+				// narrow soft edge.
+				const int cells = Count(3, tex.density);
+				const double wu = u + (Fbm(u, v, cells * 2, 2, seed + 101u) - .5) * .12;
+				const double wv = v + (Fbm(u, v, cells * 2, 2, seed + 202u) - .5) * .12;
+				const double big = Fbm(wu, wv, cells, 4, seed + 11u);
+				const double small = Fbm(wu, wv, cells * 2, 4, seed + 23u);
+				auto cut = [](double n, double level) {
+					const double t = qBound(0.0, (n - level) / .02 + .5, 1.0);
+					return t * t * (3 - 2 * t);
+				};
+				// The light blotches first, the dark ones over them.
+				const double light = cut(small, .58), dark = cut(big, .5);
+				c = Mix(Mix(tex.colour, tex.colour3, light), tex.colour2, dark);
+				c = Shade(c, 1 + grain * .08);
 			}
 			else		// hazard
 			{

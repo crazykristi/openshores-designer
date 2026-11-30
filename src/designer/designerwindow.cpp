@@ -1627,7 +1627,11 @@ QWidget* DesignerWindow::MakeRoomPage()
 	m_shipWallTex = textureBox(shipTexTip, "Usual");
 	m_shipFloorTex = textureBox(shipTexTip, "Usual");
 	m_shipCeilingTex = textureBox(shipTexTip, "Usual");
-	m_shipDoorTex = textureBox(shipTexTip, "Usual");
+	m_shipDoorTex = textureBox(shipTexTip + " Pictures: each door shows a metal door of its kind, drawn for "
+			"the designer (a door through the hull unlike one between rooms, one cell wide unlike wider, a round or "
+			"long hatch in floors and ceilings), all in one texture slot. Plain: the old tinted metal.",
+			"Pictures (door of its kind)");
+	m_shipDoorTex->insertItem(1, "Plain (tinted metal)", -2);
 	shipTexForm->addRow("Walls", m_shipWallTex);
 	shipTexForm->addRow("Floors", m_shipFloorTex);
 	shipTexForm->addRow("Ceilings", m_shipCeilingTex);

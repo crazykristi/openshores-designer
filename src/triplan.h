@@ -582,7 +582,7 @@ public:
 	int		wallTex = -1;
 	int		floorTex = -1;
 	int		ceilingTex = -1;
-	int		doorTex = -1;
+	int		doorTex = -1;			// -1: the door pictures (proctex.h); -2: plain tinted metal.
 	bool	joinWindows = false;		// Windows side by side on one straight wall make one long window.
 	bool	flatWindows = true;			// Joined windows along a zigzag wall are one flat pane, not one per tooth.
 	// How wall windows are made: "" cut with a window jig (a box through the

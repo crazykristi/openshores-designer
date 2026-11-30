@@ -10660,6 +10660,51 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			if(slot >= 0)
 				RestyleDoor(design->Parts().value(door.first), slot);
 		}
+		// Every other door shows a picture of its kind (the user, 2026-11-30:
+		// metal doors by default, hull doors unlike room doors, one cell unlike
+		// wider, hatches by their shape), all from one image in one slot;
+		// doorTexture -2 keeps the plain tinted look.
+		if(plan.doorTex == -1)
+		{
+			QSet<quint16> own;
+			for(const QPair<quint16, int>& door : texturedDoors)
+				own << door.first;
+			QList<quint16> doors;
+			for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
+				if(dynamic_cast<const AuScDoor*>(it.value()) && !own.contains(it.key()))
+					doors << it.key();
+			if(!doors.isEmpty())
+			{
+				int slot = -1;
+				for(int i = 0; i < SCTEXI_Count && slot < 0; ++i)
+					if(!busy.contains(i))
+						slot = i;
+				if(slot < 0)
+					full = true;
+				else
+				{
+					busy << slot;
+					palette[slot].SetImage(DoorPictureImageName(), MakeDoorPictures());
+					changedPalette = true;
+					int kinds[DOORPIC_Count] = { 0 };
+					for(quint16 id : doors)
+					{
+						AuScPart* part = design->Parts().value(id);
+						const int which = StyleDoorPicture(part, slot, part->IsHullDoor());
+						if(which >= 0)
+							++kinds[which];
+					}
+					QStringList what;
+					const char* names[] = { "between rooms", "through the hull", "wide between rooms",
+											"wide through the hull", "round hatches", "long hatches" };
+					for(int k = 0; k < DOORPIC_Edge; ++k)
+						if(kinds[k])
+							what << QString("%1 %2").arg(kinds[k]).arg(names[k]);
+					if(!what.isEmpty())
+						report.notes << QString("Door pictures (texture slot %1): %2.").arg(slot).arg(what.join(", "));
+				}
+			}
+		}
 		if(changedPalette)
 			design->SetTexturePalette(palette);
 		if(full)

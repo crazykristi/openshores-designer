@@ -45,4 +45,26 @@ QString		ProcTexImageName(const ProcTex& tex);	// "brick-7.png": the name the bl
 
 QImage		MakeProcTex(const ProcTex& tex, int size = 256);
 
+// Doors (the user, 2026-11-30): one image with a picture for each kind of
+// door, after the old game's own door textures (txSpacecraft0Lit: a framed
+// door with a window, striped two-leaf doors, round iris hatches) but drawn
+// here. Each door's faces show its kind's picture once, whole
+// (StyleDoorPicture in interior.cpp); the edges of the slab show plain metal.
+enum DoorPicture
+{
+	DOORPIC_Room,			// A door between rooms, one cell wide.
+	DOORPIC_Hull,			// A door through the hull, one cell wide.
+	DOORPIC_RoomWide,		// Between rooms, wider: two leaves.
+	DOORPIC_HullWide,		// Through the hull, wider: a cargo door.
+	DOORPIC_HatchRound,		// A floor or ceiling door about as long as wide: an iris.
+	DOORPIC_HatchWide,		// A longer floor or ceiling door: two leaves.
+	DOORPIC_Edge,			// Plain metal, for the edges.
+	DOORPIC_Count
+};
+const char*	DoorPictureImageName();			// "doors-1.png": the name the blueprint keeps.
+QImage		MakeDoorPictures();				// 256 by 256, the game's largest.
+// Where a picture is on that image, in texture coordinates as the game takes
+// them (v up from the bottom row): u0, v0 at its bottom left, u1, v1 top right.
+void		DoorPictureArea(DoorPicture which, double& u0, double& v0, double& u1, double& v1);
+
 #endif

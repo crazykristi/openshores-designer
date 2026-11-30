@@ -6,6 +6,7 @@
 #include "austation.h"
 #include "names.h"
 #include "audit.h"
+#include "proctex.h"
 
 #include <QMap>
 #include <QSet>
@@ -496,6 +497,96 @@ void RestyleDoor(AuScPart* part, int slot)
 		door->PaintFaces(all, QColor(0, 0, 0, 0));
 	}
 	door->SetState(was);
+}
+
+int StyleDoorPicture(AuScPart* part, int slot, bool hullDoor)
+{
+	AuScStatePart* door = dynamic_cast<AuScStatePart*>(part);
+	if(!door)
+		return -1;
+	const quint8 was = door->State();
+	// The door's box when closed (the other states are the same door, or
+	// nothing while it is open).
+	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
+	for(int state = 0; state < 256 && mn.x > mx.x; ++state)
+	{
+		if(!door->HasState(quint8(state)))
+			continue;
+		door->SetState(quint8(state));
+		AuScFaceList faces;
+		door->Faces(faces);
+		for(const AuScFace* f : faces)
+			for(int v = 0; v < f->VertexCount(); ++v)
+			{
+				mn = mn.Min(AuPoint(f->Vertex(v)));
+				mx = mx.Max(AuPoint(f->Vertex(v)));
+			}
+	}
+	if(mn.x > mx.x)
+	{
+		door->SetState(was);
+		return -1;
+	}
+	const AuPoint ext = mx - mn;
+	auto at = [](const AuPoint& q, int axis) { return axis == 0 ? q.x : axis == 1 ? q.y : q.z; };
+	// Its thin way through, and the two ways across its face (u, v).
+	const int thin = ext.x <= ext.y && ext.x <= ext.z ? 0 : ext.y <= ext.z ? 1 : 2;
+	int ua, va;
+	DoorPicture which;
+	if(thin == 2)
+	{
+		ua = ext.x >= ext.y ? 0 : 1;
+		va = 1 - ua;
+		const double longer = qMax(ext.x, ext.y), shorter = qMax(0.01, qMin(ext.x, ext.y));
+		which = longer / shorter <= 1.4 ? DOORPIC_HatchRound : DOORPIC_HatchWide;
+	}
+	else
+	{
+		ua = 1 - thin;
+		va = 2;
+		const bool wide = at(ext, ua) > .7 * ext.z;
+		which = hullDoor ? (wide ? DOORPIC_HullWide : DOORPIC_Hull) : (wide ? DOORPIC_RoomWide : DOORPIC_Room);
+	}
+	double u0, v0, u1, v1, e0, f0, e1, f1;
+	DoorPictureArea(which, u0, v0, u1, v1);
+	DoorPictureArea(DOORPIC_Edge, e0, f0, e1, f1);
+	const double eu = (e0 + e1) / 2, ev = (f0 + f1) / 2;
+	// A corner's texture coordinates set (a face can only move them).
+	auto to = [](AuScFace* f, int v, double u, double t) {
+		const QPointF now = f->Vertex(v).TexCoord();
+		f->TextureMove(v, QPointF(u - now.x(), t - now.y()));
+	};
+	for(int state = 0; state < 256; ++state)
+	{
+		if(!door->HasState(quint8(state)))
+			continue;
+		door->SetState(quint8(state));
+		AuScFaceList faces;
+		door->Faces(faces);
+		if(faces.isEmpty())
+			continue;
+		for(AuScFace* f : faces)
+		{
+			const bool side = fabs(at(f->FaceNormal(), thin)) > .5;
+			for(int v = 0; v < f->VertexCount(); ++v)
+			{
+				const AuPoint p(f->Vertex(v));
+				if(side)
+				{
+					const double s = qBound(0.0, (at(p, ua) - at(mn, ua)) / qMax(0.01, at(ext, ua)), 1.0);
+					const double t = qBound(0.0, (at(p, va) - at(mn, va)) / qMax(0.01, at(ext, va)), 1.0);
+					to(f, v, u0 + s * (u1 - u0), v0 + t * (v1 - v0));
+				}
+				else
+					to(f, v, eu, ev);
+			}
+			f->SetTextureIndex(quint8(slot));
+			f->SetPaint(QColor(0, 0, 0, 0));
+		}
+		door->SetFaces(faces);
+	}
+	door->SetState(was);
+	return int(which);
 }
 
 void ClearWindowGlass(AuDesign& design)

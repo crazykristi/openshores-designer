@@ -197,8 +197,12 @@ QJsonArray PlanToolDefinitions()
 									"(rounds edges a little, works for open models).");
 		p["smoothing"] = Prop("integer", "How much the hull edges are rounded, 0 to 10.");
 		p["slopedDecks"] = Prop("boolean", "The hull slopes between decks of different sizes instead of stepping.");
-		p["roofsWalkable"] = Prop("boolean", "Every top of the hull with no deck over it is a walkway people can stand "
-								  "and walk on outdoors (true, the default); add_walkway adds more (experimental).");
+		p["roofsWalkable"] = Prop("boolean", "Every top of the hull with no deck over it that people can get onto (by a "
+								  "hull door, a door out through a ceiling or outdoor stairs) is a walkway they can stand and "
+								  "walk on outdoors (true, the default); add_walkway adds more (experimental).");
+		p["doorLook"] = Prop("string", "pictures (the default): each door without a texture of its own shows a metal door "
+							 "of its kind (through the hull or between rooms, one cell or wider, a round or long hatch), "
+							 "all in one texture slot; plain: the old tinted metal.");
 		p["autoStations"] = Prop("boolean", "The build puts in the template's stations that are not placed by hand.");
 		p["autoBerths"] = Prop("boolean", "The build puts in the template's berths. Off: only the berths placed by hand.");
 		p["autoPads"] = Prop("boolean", "Transporter pads for transporters whose room has none placed by hand.");
@@ -982,7 +986,9 @@ QString PlanSummary(const TriPlan& plan)
 		if(a.kind == "walkway" || a.kind == "walkway_railed")
 			out << QString("Walkway%1: deck %2, x %3-%4, y %5-%6").arg(a.kind == "walkway_railed" ? " with railings" : "")
 					.arg(a.deck + 1).arg(a.cx0).arg(a.cx1 - 1).arg(a.cy0).arg(a.cy1 - 1);
-	out << QString("Roofs are walkways: %1").arg(plan.roofsWalkable ? "yes" : "no");
+	out << QString("Roofs are walkways: %1").arg(plan.roofsWalkable ? "yes, where people get onto them" : "no");
+	out << QString("Doors: %1").arg(plan.doorTex == -1 ? "pictures" : plan.doorTex == -2 ? "plain"
+			: QString("texture %1").arg(plan.doorTex));
 	for(const PlanLine& line : plan.lines)
 		out << (line.Slope() ? QString("Slope: corner %1,%2 on deck %3 to corner %4,%5 on deck %6").arg(line.x0).arg(line.y0)
 				.arg(line.deck0 + 1).arg(line.x1).arg(line.y1).arg(line.deck1 + 1)
@@ -2776,6 +2782,13 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 		}
 		else if(key == "roofsWalkable")
 			plan.roofsWalkable = BoolArg(args, "roofsWalkable", plan.roofsWalkable);
+		else if(key == "doorLook")
+		{
+			const QString look = StrArg(args, "doorLook");
+			if(look != "pictures" && look != "plain")
+				throw Fail{ "doorLook is pictures or plain." };
+			plan.doorTex = look == "pictures" ? -1 : -2;
+		}
 		else if(key == "slopedDecks")
 		{
 			plan.slopedDecks = BoolArg(args, "slopedDecks", plan.slopedDecks);

@@ -409,3 +409,262 @@ QImage MakeProcTex(const ProcTex& tex, int size)
 	}
 	return image;
 }
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+---+---+---|
+// Doors.
+
+namespace {
+
+// Each picture's place on the 256 pixel image, in pixels from the top left.
+const QRect kDoorCells[DOORPIC_Count] = {
+	QRect(0, 0, 64, 192),		// Room
+	QRect(64, 0, 64, 192),		// Hull
+	QRect(128, 0, 128, 96),		// RoomWide
+	QRect(128, 96, 128, 96),	// HullWide
+	QRect(0, 192, 64, 64),		// HatchRound
+	QRect(64, 192, 128, 64),	// HatchWide
+	QRect(192, 192, 64, 64),	// Edge
+};
+
+// Diagonal warning stripes over a rectangle.
+void Hazard(QPainter& p, const QRectF& r, const QColor& a, const QColor& b, double width)
+{
+	p.save();
+	p.setClipRect(r);
+	p.fillRect(r, b);
+	p.setPen(Qt::NoPen);
+	p.setBrush(a);
+	for(double x = r.left() - r.height(); x < r.right() + r.height(); x += width * 2)
+	{
+		QPolygonF band;
+		band << QPointF(x, r.bottom()) << QPointF(x + width, r.bottom())
+			 << QPointF(x + width + r.height(), r.top()) << QPointF(x + r.height(), r.top());
+		p.drawPolygon(band);
+	}
+	p.restore();
+}
+
+// A frame round a cell, darker at the outer edge.
+void Frame(QPainter& p, const QRectF& r, const QColor& c, double w)
+{
+	p.save();
+	p.setPen(Qt::NoPen);
+	p.setBrush(Shade(c, .7));
+	p.drawRect(r);
+	p.setBrush(c);
+	p.drawRect(r.adjusted(w * .3, w * .3, -w * .3, -w * .3));
+	p.restore();
+}
+
+void Rivets(QPainter& p, const QRectF& r, double step, const QColor& c)
+{
+	p.save();
+	p.setPen(Qt::NoPen);
+	for(double x = r.left(); x <= r.right() + .1; x += step)
+		for(double y : { r.top(), r.bottom() })
+		{
+			p.setBrush(Shade(c, .6));
+			p.drawEllipse(QPointF(x + .4, y + .4), 1.1, 1.1);
+			p.setBrush(Shade(c, 1.3));
+			p.drawEllipse(QPointF(x, y), .9, .9);
+		}
+	p.restore();
+}
+
+// A small light.
+void Lamp(QPainter& p, const QPointF& at, double radius, const QColor& c)
+{
+	QRadialGradient g(at, radius * 2);
+	g.setColorAt(0, Shade(c, 1.5));
+	g.setColorAt(.45, c);
+	g.setColorAt(1, QColor(0, 0, 0, 0));
+	p.save();
+	p.setPen(Qt::NoPen);
+	p.setBrush(g);
+	p.drawEllipse(at, radius * 2, radius * 2);
+	p.restore();
+}
+
+// An eight-sided window, its glass dark with a light catching the top.
+void Octagon(QPainter& p, const QRectF& r, const QColor& frame, const QColor& glass)
+{
+	auto shape = [](const QRectF& b) {
+		const double cx = b.width() * .3, cy = b.height() * .3;
+		QPolygonF o;
+		o << QPointF(b.left() + cx, b.top()) << QPointF(b.right() - cx, b.top()) << QPointF(b.right(), b.top() + cy)
+		  << QPointF(b.right(), b.bottom() - cy) << QPointF(b.right() - cx, b.bottom()) << QPointF(b.left() + cx, b.bottom())
+		  << QPointF(b.left(), b.bottom() - cy) << QPointF(b.left(), b.top() + cy);
+		return o;
+	};
+	p.save();
+	p.setPen(Qt::NoPen);
+	p.setBrush(frame);
+	p.drawPolygon(shape(r));
+	QLinearGradient g(r.topLeft(), r.bottomLeft());
+	g.setColorAt(0, Shade(glass, 1.6));
+	g.setColorAt(.35, glass);
+	g.setColorAt(1, Shade(glass, .6));
+	p.setBrush(g);
+	p.drawPolygon(shape(r.adjusted(2, 2, -2, -2)));
+	p.restore();
+}
+
+// Horizontal grooves across a panel.
+void Ribs(QPainter& p, const QRectF& r, int n, const QColor& c)
+{
+	p.save();
+	for(int i = 1; i <= n; ++i)
+	{
+		const double y = r.top() + r.height() * i / (n + 1);
+		p.setPen(QPen(Shade(c, .55), 1.4));
+		p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
+		p.setPen(QPen(Shade(c, 1.25), 1));
+		p.drawLine(QPointF(r.left(), y + 1.2), QPointF(r.right(), y + 1.2));
+	}
+	p.restore();
+}
+
+} // namespace
+
+const char* DoorPictureImageName()
+{
+	return "doors-1.png";
+}
+
+QImage MakeDoorPictures()
+{
+	const int size = 256;
+	QImage image(size, size, QImage::Format_RGB32);
+	const QColor frameDark(58, 63, 69), steel(124, 130, 137), light(184, 190, 196), glass(26, 44, 54);
+	const QColor teal(52, 178, 196), amber(232, 176, 36), black(28, 28, 28), green(90, 230, 120);
+	image.fill(frameDark);
+	QPainter p(&image);
+	p.setRenderHint(QPainter::Antialiasing, true);
+
+	// Plain metal, for the edges of every door.
+	p.fillRect(kDoorCells[DOORPIC_Edge], steel);
+
+	// A door between rooms: a light panel in a frame, an eight-sided window
+	// high up, a lit strip down one side and a seam across.
+	{
+		const QRectF r(kDoorCells[DOORPIC_Room]);
+		Frame(p, r, frameDark, 6);
+		const QRectF leaf = r.adjusted(5, 5, -5, -3);
+		p.fillRect(leaf, light);
+		p.fillRect(QRectF(leaf.left(), leaf.top() + leaf.height() * .62, leaf.width(), 2), Shade(light, .7));
+		Octagon(p, QRectF(leaf.left() + 9, leaf.top() + 14, leaf.width() - 22, leaf.height() * .3), Shade(light, .55), glass);
+		p.fillRect(QRectF(leaf.right() - 8, leaf.top() + 10, 4, leaf.height() - 20), teal);
+		Lamp(p, QPointF(leaf.right() - 6, leaf.top() + 5), 1.6, green);
+	}
+	// A door through the hull: darker and heavier, a frame with rivets, a
+	// round port, warning stripes along the foot and lamps at the top.
+	{
+		const QRectF r(kDoorCells[DOORPIC_Hull]);
+		Frame(p, r, Shade(frameDark, .85), 8);
+		const QRectF leaf = r.adjusted(7, 8, -7, -3);
+		p.fillRect(leaf, steel);
+		Rivets(p, r.adjusted(4, 4, -4, -4), 8, frameDark);
+		Ribs(p, QRectF(leaf.left(), leaf.top() + leaf.height() * .45, leaf.width(), leaf.height() * .4), 4, steel);
+		p.setPen(Qt::NoPen);
+		p.setBrush(Shade(steel, .6));
+		const QPointF port(leaf.center().x(), leaf.top() + leaf.height() * .22);
+		p.drawEllipse(port, 15, 15);
+		QRadialGradient g(port - QPointF(4, 5), 16);
+		g.setColorAt(0, Shade(glass, 1.8));
+		g.setColorAt(1, glass);
+		p.setBrush(g);
+		p.drawEllipse(port, 11, 11);
+		Hazard(p, QRectF(leaf.left(), leaf.bottom() - 18, leaf.width(), 18), amber, black, 5);
+		Lamp(p, QPointF(r.left() + 12, r.top() + 4), 1.6, amber);
+		Lamp(p, QPointF(r.right() - 12, r.top() + 4), 1.6, amber);
+	}
+	// A wider door between rooms: two leaves meeting in the middle, grooves
+	// across and a lit stripe down the seam.
+	{
+		const QRectF r(kDoorCells[DOORPIC_RoomWide]);
+		Frame(p, r, frameDark, 6);
+		const QRectF leaves = r.adjusted(5, 5, -5, -3);
+		p.fillRect(leaves, light);
+		Ribs(p, leaves, 5, light);
+		const double mid = leaves.center().x();
+		p.fillRect(QRectF(mid - 5, leaves.top(), 10, leaves.height()), Shade(teal, .9));
+		p.fillRect(QRectF(mid - .7, leaves.top(), 1.4, leaves.height()), black);
+		Lamp(p, QPointF(leaves.left() + 6, leaves.top() + 4), 1.5, green);
+		Lamp(p, QPointF(leaves.right() - 6, leaves.top() + 4), 1.5, green);
+	}
+	// A wider door through the hull: a cargo door, heavy grooves, a yellow
+	// band down the seam and warning stripes along the foot.
+	{
+		const QRectF r(kDoorCells[DOORPIC_HullWide]);
+		Frame(p, r, Shade(frameDark, .85), 8);
+		const QRectF leaves = r.adjusted(6, 6, -6, -3);
+		p.fillRect(leaves, steel);
+		Ribs(p, leaves.adjusted(0, 0, 0, -14), 6, steel);
+		const double mid = leaves.center().x();
+		p.fillRect(QRectF(mid - 7, leaves.top(), 14, leaves.height() - 14), amber);
+		p.fillRect(QRectF(mid - .8, leaves.top(), 1.6, leaves.height()), black);
+		Hazard(p, QRectF(leaves.left(), leaves.bottom() - 13, leaves.width(), 13), amber, black, 5);
+		Rivets(p, r.adjusted(3.5, 3.5, -3.5, -3.5), 10, frameDark);
+	}
+	// A square hatch: an iris of six blades in a ring, a warning ring round it.
+	{
+		const QRectF r(kDoorCells[DOORPIC_HatchRound]);
+		p.fillRect(r, Shade(steel, .8));
+		Rivets(p, r.adjusted(5, 5, -5, -5), r.width() - 10, frameDark);
+		const QPointF c = r.center();
+		const double outer = r.width() * .44, inner = r.width() * .34;
+		p.setPen(Qt::NoPen);
+		p.setBrush(amber);
+		p.drawEllipse(c, outer, outer);
+		p.setBrush(frameDark);
+		p.drawEllipse(c, outer - 3, outer - 3);
+		p.setBrush(Shade(steel, .95));
+		p.drawEllipse(c, inner, inner);
+		p.setPen(QPen(Shade(steel, .5), 1.3));
+		for(int i = 0; i < 6; ++i)
+		{
+			const double a = i * M_PI / 3;
+			const QPointF from = c + QPointF(std::cos(a), std::sin(a)) * inner;
+			const QPointF to = c + QPointF(std::cos(a + 2.0), std::sin(a + 2.0)) * (inner * .35);
+			p.drawLine(from, to);
+		}
+		p.setPen(Qt::NoPen);
+		p.setBrush(Shade(steel, .6));
+		p.drawEllipse(c, inner * .18, inner * .18);
+	}
+	// A longer hatch: two leaves with a seam, warning stripes round the edge.
+	{
+		const QRectF r(kDoorCells[DOORPIC_HatchWide]);
+		Hazard(p, r, amber, black, 5);
+		const QRectF leaves = r.adjusted(7, 7, -7, -7);
+		p.fillRect(leaves, Shade(steel, .9));
+		Ribs(p, leaves, 3, Shade(steel, .9));
+		p.fillRect(QRectF(leaves.center().x() - .8, leaves.top(), 1.6, leaves.height()), black);
+		Rivets(p, leaves.adjusted(3, 3, -3, -3), 12, frameDark);
+	}
+	p.end();
+
+	// A fine grain over it all, as brushed and handled metal.
+	for(int py = 0; py < size; ++py)
+	{
+		QRgb* row = reinterpret_cast<QRgb*>(image.scanLine(py));
+		for(int px = 0; px < size; ++px)
+		{
+			const double u = (px + .5) / size, v = (py + .5) / size;
+			const double grain = (Fbm2(u, v, 4, 64, 2, 991) - .5) * .16 + (Rand(px, py, 7) - .5) * .05;
+			row[px] = Shade(QColor(row[px]), 1 + grain).rgb();
+		}
+	}
+	return image;
+}
+
+void DoorPictureArea(DoorPicture which, double& u0, double& v0, double& u1, double& v1)
+{
+	// A pixel in from the cell's edge, so smoothing does not bring in the
+	// next picture.
+	const QRectF r = QRectF(kDoorCells[qBound(0, int(which), int(DOORPIC_Count) - 1)]).adjusted(1, 1, -1, -1);
+	u0 = r.left() / 256.0;
+	u1 = r.right() / 256.0;
+	v0 = 1.0 - r.bottom() / 256.0;
+	v1 = 1.0 - r.top() / 256.0;
+}

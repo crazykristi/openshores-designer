@@ -2182,7 +2182,7 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["floorTexture"] = floorTex;
 	if(ceilingTex >= 0)
 		root["ceilingTexture"] = ceilingTex;
-	if(doorTex >= 0)
+	if(doorTex != -1)		// -2: plain doors, not the door pictures.
 		root["doorTexture"] = doorTex;
 	if(!flatWindows)
 		root["flatWindows"] = false;
@@ -2706,7 +2706,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.wallTex = root["wallTexture"].toInt(-1);
 	plan.floorTex = root["floorTexture"].toInt(-1);
 	plan.ceilingTex = root["ceilingTexture"].toInt(-1);
-	plan.doorTex = root["doorTexture"].toInt(-1);
+	plan.doorTex = qMax(-2, root["doorTexture"].toInt(-1));
 	plan.flatWindows = root["flatWindows"].toBool(true);
 	plan.windowStyle = root["windowStyle"].toString() == "hull" ? QString("hull") : QString();
 	plan.hullWindowGlass = root["hullWindowGlass"].toString("pane");

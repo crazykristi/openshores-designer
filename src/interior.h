@@ -140,6 +140,13 @@ void RestyleRoom(AuDesign& design, quint16 meshId, const RoomLook& look);
 
 // A door in another texture of the palette, in all its states, unpainted.
 void RestyleDoor(AuScPart* part, int slot);
+// A door shows its kind's picture from the door pictures in palette slot
+// 'slot' (MakeDoorPictures, proctex.h): once, whole, on each of its two big
+// sides, and plain metal on its edges. The kind comes from its shape: a
+// door through the hull or between rooms, one cell wide or wider (wider
+// than seven tenths of its height), a floor or ceiling door (flat) about
+// as long as wide or longer. Returns the picture used, or -1 for no door.
+int StyleDoorPicture(AuScPart* part, int slot, bool hullDoor);
 
 // The window panes as in the game's own designs: no paint, only the opacity.
 // The jig gives each the paint of the hull it replaced.

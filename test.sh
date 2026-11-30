@@ -854,6 +854,36 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 		grep -hE 'Walkway|walkway|roof|Errors' "$WORK/plan/walk.txt" "$WORK/plan/walk-up.txt" "$WORK/plan/noroof.txt" | head -10
 		echo "barriers $walkBarriers voids $walkVoids"
 	fi
+	# Door pictures (by default): every door without a texture of its own
+	# shows its kind's picture from one image in one palette slot: the room
+	# doors, the hull door and the round hatch of the walkway plan with a door
+	# out of the bridge's ceiling; the room door's big faces take the room
+	# door's cell (top left of the image: u up to a quarter, v from a quarter
+	# up). doorLook plain keeps the old tinted look, and no image.
+	if [ -f "$WORK/plan/walk-up.SoH" ]; then
+		"$SHIPGEN" faces "$WORK/plan/walk-up.SoH" > "$WORK/plan/doorpic-faces.txt" 2>&1
+		doorSlot=$(sed -n 's/^  slot \([0-9]*\): .*doors-1.png$/\1/p' "$WORK/plan/doorpic-faces.txt")
+		roomDoor=$("$SHIPGEN" parts "$WORK/plan/walk-up.SoH" 2>&1 | awk '/Automatic Door/{ print $1; exit }')
+		cp "$WORK/plan/walk-up.json" "$WORK/plan/doorplain.json"
+		"$SHIPGEN" plan-tool "$WORK/plan/doorplain.json" set_settings '{"doorLook":"plain"}' > /dev/null 2>&1
+		"$SHIPGEN" build-plan "$WORK/plan/doorplain.json" --out "$WORK/plan/doorplain.SoH" > "$WORK/plan/doorplain.txt" 2>&1
+		if [ -n "$doorSlot" ] && [ -n "$roomDoor" ] &&
+				grep -q 'Door pictures (texture slot [0-9]*): .*between rooms, .*through the hull, .*round hatches' "$WORK/plan/walk-up.txt" &&
+				"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 | grep -q "^slot $doorSlot " &&
+				"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 |
+					awk '{ n = split($0, a, "|"); for(i = 2; i <= n; i++){ split(a[i], b, /[ )]+/); if(b[2] > .26 || b[3] < .24) bad = 1 } exit bad }' &&
+				grep -q '"doorTexture": -2' "$WORK/plan/doorplain.json" && ! grep -q 'Door pictures' "$WORK/plan/doorplain.txt" &&
+				! "$SHIPGEN" faces "$WORK/plan/doorplain.SoH" 2>&1 | grep -q 'doors-1.png' && grep -q 'Errors (0)' "$WORK/plan/doorplain.txt"; then
+			pass=$((pass+1))
+			echo "  ok    door pictures: room doors, a hull door and a round hatch from one image; plain doors without"
+			check "door pictures" "$WORK/plan/walk-up.SoH"
+		else
+			fail=$((fail+1))
+			echo "  FAIL  door pictures"
+			grep -E 'Door pictures|Errors' "$WORK/plan/walk-up.txt" "$WORK/plan/doorplain.txt"; grep doors-1 "$WORK/plan/doorpic-faces.txt"
+			"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 | cut -c1-200
+		fi
+	fi
 	# Outdoor stairs (#18): on the example ship with more room round it, a
 	# balcony walkway out in the air with stairs from it up onto the roof of
 	# deck 1; people walk up and down them as the game moves them, and the

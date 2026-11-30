@@ -16,14 +16,15 @@ const QList<ConsoleStyle>& ConsoleStyles()
 		desks.label = "Integrated desks (experimental)";
 		styles << desks;
 
-		// Pale, rounded and calm, with soft-coloured keys round the screen.
+		// Rounded and calm: a warm grey body, dark glass round the screen
+		// with muted lit strips.
 		ConsoleStyle curved;
 		curved.key = "curved";
-		curved.label = "Curved pale consoles (Federation-inspired, experimental)";
+		curved.label = "Curved consoles (Federation-inspired, experimental)";
 		curved.shape = CONSOLE_Curved;
 		curved.ownColours = true;
-		curved.body = QColor(205, 200, 190);
-		curved.trim = QColor(120, 118, 125);
+		curved.body = QColor(150, 146, 138);
+		curved.trim = QColor(78, 78, 84);
 		curved.seat = QColor(70, 78, 98);
 		curved.screenWidth = 3.0;
 		curved.screenMargin = .22;
@@ -146,35 +147,39 @@ Face FaceFor(const QRect& r, double screenWidth, double side = -1, double end = 
 
 void DrawCurved(QPainter& p, const QRect& r, ConsolePicture which)
 {
+	// Dark glass over the body, the controls lit from under it: thin flat
+	// strips in a few muted colours with plenty of black between them.
 	const Face f = FaceFor(r, 3.0);
-	p.fillRect(f.all, QColor(64, 66, 74));
-	// A pale rim, like the body.
-	p.setPen(QPen(QColor(205, 200, 190), 2));
-	p.drawRect(f.all.adjusted(1, 1, -1, -1));
-	// The screen's place, dark, with rounded corners.
-	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(20, 22, 28));
-	p.drawRoundedRect(f.screen.adjusted(-2, -2, 2, 2), 4, 4);
-	// Soft-coloured keys, rounded, in the side margins and the end strips.
-	const QColor keys[] = { QColor(240, 160, 90), QColor(190, 160, 220), QColor(140, 170, 230), QColor(230, 190, 150),
-							QColor(200, 110, 100) };
+	p.fillRect(f.all, QColor(16, 17, 20));
+	p.setPen(QPen(QColor(150, 146, 138), 1));
+	p.drawRect(f.all.adjusted(.5, .5, -.5, -.5));
+	p.setPen(QPen(QColor(48, 50, 56), 1));
+	p.setBrush(QColor(6, 6, 8));
+	p.drawRect(f.screen.adjusted(-2, -2, 2, 2));
+	const QColor lit[] = { QColor(176, 128, 70), QColor(92, 112, 150), QColor(124, 104, 128), QColor(150, 140, 120) };
 	Lcg rng(which == CONSOLEPIC_Deck ? 11 : 7);
-	auto column = [&](double x0, double x1) {
-		for(double y = f.all.top() + 4; y + 6 < f.all.bottom() - 3; y += 8)
+	p.setPen(Qt::NoPen);
+	// Rows of strips of mixed lengths; a row's colour mostly holds.
+	auto strips = [&](const QRectF& area) {
+		for(double y = area.top() + 3; y + 3 <= area.bottom() - 2; y += 6)
 		{
-			p.setBrush(keys[int(rng.Next() * 5) % 5]);
-			p.drawRoundedRect(QRectF(x0, y, x1 - x0, 6), 3, 3);
+			const QColor colour = lit[int(rng.Next() * 4) % 4];
+			double x = area.left() + 2;
+			while(x + 4 < area.right() - 2)
+			{
+				const double w = qMin(4 + rng.Next() * 14, area.right() - 2 - x);
+				if(rng.Next() < .6)
+				{
+					p.setBrush(rng.Next() < .85 ? colour : lit[int(rng.Next() * 4) % 4]);
+					p.drawRect(QRectF(x, y, w, 2.5));
+				}
+				x += w + 2;
+			}
 		}
 	};
-	column(f.all.left() + 3, f.screen.left() - 4);
-	column(f.screen.right() + 4, f.all.right() - 3);
-	for(double x = f.screen.left(); x + 10 < f.screen.right(); x += 13)
-	{
-		p.setBrush(keys[int(rng.Next() * 5) % 5]);
-		p.drawRoundedRect(QRectF(x, f.all.top() + 2, 10, f.screen.top() - f.all.top() - 5), 2, 2);
-		p.setBrush(keys[int(rng.Next() * 5) % 5]);
-		p.drawRoundedRect(QRectF(x, f.screen.bottom() + 3, 10, f.all.bottom() - f.screen.bottom() - 5), 2, 2);
-	}
+	strips(QRectF(f.all.left() + 1, f.all.top() + 1, f.screen.left() - f.all.left() - 5, f.all.height() - 2));
+	strips(QRectF(f.screen.right() + 4, f.all.top() + 1, f.all.right() - f.screen.right() - 5, f.all.height() - 2));
+	strips(QRectF(f.screen.left(), f.screen.bottom() + 2, f.screen.width(), f.all.bottom() - f.screen.bottom() - 3));
 }
 
 void DrawAngular(QPainter& p, const QRect& r, ConsolePicture which)

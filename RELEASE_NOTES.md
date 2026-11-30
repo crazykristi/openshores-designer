@@ -1,20 +1,141 @@
-# Shipgen Designer 0.3.8
+# Shipgen Designer 0.3.9
 
 The triangle designer for Shores of Hazeron and OpenShores: draw a ship deck
 by deck with triangles, draw its rooms, doors and windows on the same
 triangles, paint it, and build a blueprint the game loads.
 
-0.3.8 fixes openings between rooms that could only be seen through from one
-side, and tall hull doors; it adds a slice-only 3D model import and a guide
-to what a design needs to work in the game. The documentation has moved to
-the [wiki](https://github.com/crazykristi/openshores-designer/wiki).
+0.3.9 is a big one. Hulls follow drawn straight edges and slopes, angular
+hulls and big plans build many times faster with far fewer faces, and a
+model hull is now made from the model's own faces. People can walk on roofs
+and walkways outside and climb outdoor stairs; doors in floors and
+ceilings can open out through the hull. There are procedural textures and
+styles, door pictures, effect density, ship and captain names on the hull,
+vehicle spots that face the way you pick, weapon emitters tied to their
+fire control station, and space vehicle launchers and recovery runways.
+The documentation is on the
+[wiki](https://github.com/crazykristi/openshores-designer/wiki).
 
 **Problems?** If something goes wrong, please either contact the author
 (`crazykristi` on GitHub) or report an issue at
 <https://github.com/crazykristi/openshores-designer/issues>. A screenshot, the
 plan file (`.json`) and what you expected help most.
 
-## Bug fixes since 0.3.7
+## Bug fixes since 0.3.8
+
+* **Blueprints with the game's own vehicle spots could not be opened**: the
+  reader ran out of memory on the game's Vehicle Spot and Item Spot parts.
+  They are now read, kept as they are and written back on save; the notes
+  say each spot's vehicle and turn.
+* **Generic vehicle spots are made as the game's own tool makes them**
+  (#21): the game's small square face, and the turn stored the game's way.
+* **Floor and ceiling doors that did not fit gave no sign why** (#22, #23):
+  on a plan with lift problems the lift report replaced the reason. The
+  reason now stays while the mouse is over the spot.
+* **The room picked could show or keep another room's settings**: picking a
+  room now fills every field from that room, and a change writes only the
+  field changed. The settings for doors and stairs placed from now on, which
+  belong to no room, are in a box of their own.
+* **Closed models were seen as open**: on a fine model, corners a hair apart
+  were joined, which made it look open, so its hull fell back to the grid
+  and came out crumpled.
+* **Plans with more than 64 decks** (a tall model, or many added decks) open
+  again.
+* **Buildings: two posts on one spot**: in a small room, guard and citizen
+  posts past the room's end were all put on its last spot, which the game
+  refuses. They now go on in rows.
+* **Model buildings lost hull drawn beside the model** where it had no room,
+  such as a thin dome round a small core. It is now kept.
+* **Big plans build in minutes**: a 160 by 160 cell, 47-deck building went
+  from 2,805 s to 104 s.
+
+## New since 0.3.8
+
+* **Straight edges and slopes** (#8): a Hull page tool draws a line from one
+  grid corner to another. On one deck the hull's side follows it as one flat
+  face, a shallow diagonal instead of a staircase; to another deck the hull
+  slopes along it, for a raked bow or a sloped deck. In every hull style;
+  plan tool `add_line`.
+* **Greedy meshing for the angular hull** (#14): flat roofs, floors and walls
+  are merged into big faces. A 120 by 120 cell box of 10 decks: 1.1 million
+  raw faces now 174,000, the build 62.6 s now 18.5 s, a third of the memory.
+  The slow steps run on all processor cores.
+* **Model hulls from the model's own faces** (#15): *Built from* on the Hull
+  page. By default a sharp model hull is the model's own faces, simplified
+  to the face budget, when the model is one closed surface; *Model's faces
+  + extra parts* adds hull drawn beside the model and rooms poking out of it
+  as hull parts of their own; *Grid of cubes* is the route as before.
+* **Import a model fitted to the grid**: *Fitted to the grid* in the import
+  dialog makes the model an ordinary drawn plan whose hull follows it with
+  few faces and stays editable. Also `shipgen plan-from-model --grid-fit`.
+* **Joined model hulls**: *Model's faces + extra, joined* builds the model
+  and what stands out of it as one closed surface, with the Manifold
+  library (not in the macOS download yet, which builds them as separate
+  parts).
+* **Doors in floors and ceilings out through the hull** (#22, #23): up onto
+  the roof through a ceiling, or down to the ground through the bottom
+  floor, over one cell or many. Each can have a ladder at one of 8 spots
+  in the opening, or, out through the hull, a ramp meeting the deck at one
+  of 4 sides. A *Floor/ceiling doors* row on the Rooms page; plan tool
+  `add_hatch`.
+* **Effect density** (#17): a colour with a surface effect has a density
+  from 0 to 1, as the game's Effect Density. In the finish settings and the
+  `set_paint` plan tool.
+* **Procedural textures**: brick, concrete, stone, plaster, panels,
+  corrugated, planks, tiles, windows, strip windows, neon strips and hazard
+  stripes, made for the design from a few settings (three colours, wear, lit
+  windows, a seed), on the Paint page. The *facade* wrap lays one repeat per
+  deck, so storeys and windows line up. `shipgen proctex` writes one as an
+  image.
+* **Apply a style**: 15 styles, cozy neon, brutalist, art deco and more, each
+  a palette of colours and textures to paint with.
+* **Door pictures**: doors without a texture of their own now show a metal
+  door of their kind: a light door with a window between rooms, a heavier
+  riveted door with warning stripes through the hull, two-leaf doors when
+  wider than a cell, iris and long hatches in floors and ceilings. *Plain*
+  keeps the old tinted look.
+* **Ship and captain names on the hull**, beside the empire flag and name,
+  all placed as decals: *Add marking* in the Decals box, aimed with a click
+  on the hull in the 3D view (#16).
+* **Which way a parked vehicle faces**: every vehicle spot shows where the
+  vehicle's front goes, and R turns a spot a quarter turn (Shift+R the other
+  way), so it can face fore, port, aft or starboard.
+* **Weapon emitters fire for a fire control station picked**: each fire
+  control station gets a weapon bay number, shown on the plan. Placing a
+  weapon emitter needs a station picked, one emitter per station; a right
+  click moves an emitter to the station picked.
+* **Show the deck below or above** see-through while drawing: switches under
+  *Drawing* and in the View menu (Ctrl+Shift+B, Ctrl+Shift+A).
+* **Paint the whole deck** with the colour picked: a button on the Paint
+  page.
+* **What is it** on the first page: a plan can be switched between a
+  spaceship, a space station, a fighter and a building at any time.
+* **Size limit warning**: a build at 90 % or more of the game's size limit
+  says what takes the room.
+* **Metric by default** unless the computer's locale measures in US units,
+  and every length shown follows the switch.
+* **AI assistants**: `import_model` starts a plan (or a building) from a 3D
+  model, `style_guide` gives building shapes and styles, clearer tool
+  descriptions for smaller models, and a ready set-up for OpenCode in
+  `integrations/opencode`.
+
+## Experimental in 0.3.9
+
+* **Walkways outside** (#19): roofs people can get onto (through a hull
+  door, a door out through a ceiling, outdoor stairs, or a walkway drawn
+  there) are walkways, and walkways with or without railings can be drawn
+  on any deck, a balcony in the air included. *Roofs are walkways* on the
+  Hull page; plan tools `add_walkway` and `set_settings roofsWalkable`.
+* **Outdoor stairs and ramps** (#18): a flight that starts outside climbs
+  from the ground, a roof or a walkway to a roof or walkway a deck up, or to
+  a room's hull door. Plan tool `add_outdoor_stairs`.
+* **Space vehicle launchers**: a 12 by 17 m pad on a room's floor that
+  launches a space vehicle the way it faces, through a door the game opens
+  for the launch; the build warns when the room has no door that way.
+* **Space vehicle recovery runways**: 20 m wide and 500 m long, the way it
+  faces. Space fighters, transports and rockets asking to be recovered are
+  brought aboard onto free space vehicle spots.
+
+## Bug fixes in 0.3.8 (since 0.3.7)
 
 * **Openings between rooms showed a wall from one side** (issues #3, #4 and
   #5). The engine's cut sometimes left a panel across the opening inside one
@@ -32,7 +153,7 @@ plan file (`.json`) and what you expected help most.
   from outside only. Each hull doorway is now lined out to the hull, like a
   window's shaft.
 
-## New since 0.3.7
+## New in 0.3.8
 
 * **Slice-only 3D model import**: *New spaceship from a 3D model* has *Keep
   the model*. Untick it and the model is only sliced into decks and then let
@@ -380,10 +501,10 @@ before relying on them, and tell us how they behave.
 **Linux:**
 
 ```
-chmod +x shipgen-designer-0.3.8-x86_64.AppImage
-./shipgen-designer-0.3.8-x86_64.AppImage                 # the designer
-./shipgen-designer-0.3.8-x86_64.AppImage gui             # shipgen-gui
-./shipgen-designer-0.3.8-x86_64.AppImage shipgen --help  # the command line
+chmod +x shipgen-designer-0.3.9-x86_64.AppImage
+./shipgen-designer-0.3.9-x86_64.AppImage                 # the designer
+./shipgen-designer-0.3.9-x86_64.AppImage gui             # shipgen-gui
+./shipgen-designer-0.3.9-x86_64.AppImage shipgen --help  # the command line
 ```
 
 Needs: 64-bit Linux from about 2022 on (built on Ubuntu 22.04: glibc 2.35
@@ -391,14 +512,14 @@ or newer, so Ubuntu 22.04, Debian 12, Fedora 36 and later), and OpenGL 3.3
 for the 3D view. Blueprints go in the game's design folder like any other.
 
 **Windows (experimental):** unpack
-`shipgen-designer-0.3.8-windows-x86_64.zip` and start
+`shipgen-designer-0.3.9-windows-x86_64.zip` and start
 `shipgen-designer.exe` in the folder (`shipgen-gui.exe`, `shipgen-mesh.exe`
 and `shipgen.exe` are beside it). 64-bit Windows 10 or 11. It is built on
 Linux and tried under Wine, so please report what goes wrong on Windows
 itself. Windows may warn about an unknown publisher (the programs are not
 signed): *More info*, then *Run anyway*.
 
-**macOS (experimental):** use `shipgen-designer-0.3.8-macos-arm64.dmg`
+**macOS (experimental):** use `shipgen-designer-0.3.9-macos-arm64.dmg`
 for Apple processors or `...-macos-x86_64.dmg` for Intel. The app is not signed
 with an Apple Developer account, so macOS blocks it the first time: try to open
 it, then choose *Open Anyway* under *System Settings > Privacy & Security*. The
@@ -410,21 +531,26 @@ downloads, once GitHub has built them.
 * **Hull:** triangles on a grid of cells, deck by deck, shaped into a
   closed hull within a face budget: smooth, angular or classic. *Slope the
   hull between decks* lets a smooth hull rise from a wider deck instead of
-  stepping in (the drawn triangles are always the least the hull may be).
+  stepping in (the drawn triangles are always the least the hull may be),
+  and drawn **straight edges and slopes** make long flat faces.
 * **Rooms** of the engine's own types, **doors** (neighbouring door edges
   make one wide bay door, as tall as the room), **hull doors** with a
   ramp down to the ground (or a ladder, for doors over 15 ft up, or none),
   **ladders** and **stairs** between decks, **zero-G shafts**, **windows** on cell edges and
   diagonals (adjustable height, optionally joined into long windows),
-  **vehicle parking spots**.
+  **doors in floors and ceilings**, **walkways** and **outdoor stairs**,
+  **vehicle parking spots** facing the way you pick, space vehicle
+  **launchers** and **recovery runways**.
 * **Inside:** walk paths for the crew, floors, walls and ceilings told
   apart (walls tinted by the room's colour), doors painted to stand out,
   swivel chairs facing the front, at the bridge's front windows.
 * **Furnishing** from a ship template (stations, berths, systems sized to
   the hull, 3.5 times the maneuver drive), with shields, weapon bay and
   transporter optional.
-* **Paint** in plain or empire colours, with a finish, a texture or a
-  brush in the 3D view; **decals** on the hull.
+* **Paint** in plain or empire colours, with a finish, a surface effect, a
+  texture of the game's, your own or one made for the design, styles to
+  start from, or a brush in the 3D view; **decals** and the owner's
+  **markings** on the hull.
 * **Buildings** as well as ships, space stations and fighters.
 * **From a 3D model:** *File > New plan from a 3D model* slices an STL,
   3DS or OBJ file into decks and makes the model itself the hull, sharp or
@@ -454,12 +580,14 @@ downloads, once GitHub has built them.
   staggered yet.
 * On big round hulls, rooms far from the skin get no windows.
 * A very detailed model loses fine detail at 5,000 faces; a higher face
-  budget keeps more (the engine copes with about 15,000). The model hull is
-  built from cubes a quarter of a cell across, so details smaller than that
-  (about 1.25 ft) go.
+  budget keeps more (the engine copes with about 15,000). A model hull that
+  is not one closed surface is built from cubes a quarter of a cell across,
+  so details smaller than that (about 1.25 ft) go; the notes say why.
 * The angular style follows the drawing exactly: an outline drawn as a
-  staircase (as the import draws shallow angles) comes out as vertical
-  fluting. Use the diagonals for slanted walls, or the model as the hull.
+  staircase comes out as vertical fluting. Draw a straight edge over it, use
+  the diagonals, or the model as the hull.
+* The game's blueprints are limited in size (28 MB for ships, 14 MB for
+  buildings, uncompressed); the build warns from 90 %.
 * Big models take a while: the Truman carrier (4 million faces) takes about
   two minutes and 2.5 GB of memory. A big model used as the hull also
   takes a while to shape (a 400 ft ship from a 95,000-face model: about
@@ -470,3 +598,6 @@ downloads, once GitHub has built them.
 
 Includes source from Shores of Hazeron, copyright Hazeron Freehold LLC,
 under the Shores of Hazeron licence (`third_party/soh/LICENSE`).
+
+The Linux and Windows downloads include the Manifold library (Apache License 2.0) and
+Clipper2 (Boost Software License 1.0), used to join model hulls.

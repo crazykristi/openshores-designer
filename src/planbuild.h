@@ -188,7 +188,7 @@ struct PlanFromModelOptions
 	// The hull is the model itself, smooth (with a wall round the rooms), not
 	// the drawn triangles (TriPlan::model). Slicing only.
 	bool	modelAsHull = true;
-	// Fitted to the grid (experimental): the model becomes an ordinary drawn
+	// Fitted to the grid: the model becomes an ordinary drawn
 	// plan whose hull follows it closely with few faces. Each deck's outline
 	// is straightened into lines between grid corners that stay within
 	// 'fitTolerance' cells of the model's section; the cells follow those

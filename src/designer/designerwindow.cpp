@@ -1116,7 +1116,7 @@ QWidget* DesignerWindow::MakeHullPage()
 								 "budget is shared between them.", Qt::ToolTipRole);
 	m_modelHullFrom->addItem("Model's faces + extra, joined", "joined");
 	m_modelHullFrom->setItemData(2, "As with extra parts, but what stands out of the model is joined to it in one "
-								 "surface, one hull part (experimental). If they cannot be joined, the notes say why "
+								 "surface, one hull part. If they cannot be joined, the notes say why "
 								 "and it is built as extra parts.", Qt::ToolTipRole);
 	m_modelHullFrom->addItem("Grid of cubes", "grid");
 	m_modelHullFrom->setItemData(3, "The model rebuilt from cubes a quarter of a cell across, with the rooms' walls: "
@@ -4175,7 +4175,7 @@ void DesignerWindow::NewFromModel(bool fighter)
 	// (experimental), or the drawn cells alone (the model let go).
 	QComboBox* hullFrom = new QComboBox;
 	hullFrom->addItem("The model's own surface");
-	hullFrom->addItem("Fitted to the grid (few faces, editable; experimental)");
+	hullFrom->addItem("Fitted to the grid (few faces, editable)");
 	hullFrom->addItem("Drawn cells only");
 	hullFrom->setToolTip("The model's own surface: the plan keeps the model, and its surface can be the hull.\n"
 						 "Fitted to the grid: the plan is drawn cells whose outline on each deck is straightened into "

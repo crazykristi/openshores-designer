@@ -2384,7 +2384,7 @@ PY
 		echo "  FAIL  the decks asked for do not set the length"
 		grep -E 'decks' "$WORK/plan/decks.txt"
 	fi
-	# Fitted to the grid (experimental): the test box becomes a drawn plan
+	# Fitted to the grid: the test box becomes a drawn plan
 	# with an angular hull and no model hull, which with a few rooms builds
 	# with no errors and few faces; the ellipsoid, 300 ft long, gets straight
 	# lines on its decks and a closed hull under the face budget without
@@ -2408,7 +2408,7 @@ CALLS
 	gflines=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1])).get('lines', [])))" "$WORK/plan/gridfit-ell.json" 2>/dev/null)
 	"$SHIPGEN" build-plan "$WORK/plan/gridfit-ell.json" --out "$WORK/plan/gridfit-ell.SoH" --no-furnish > "$WORK/plan/gridfit-ell-build.txt" 2>&1
 	gfell=$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/gridfit-ell-build.txt")
-	if grep -q 'Fitted to the grid (experimental)' "$WORK/plan/gridfit.txt" && grep -q '"hullStyle": "angular"' "$WORK/plan/gridfit.json" &&
+	if grep -q 'Fitted to the grid:' "$WORK/plan/gridfit.txt" && grep -q '"hullStyle": "angular"' "$WORK/plan/gridfit.json" &&
 			grep -q '"asHull": false' "$WORK/plan/gridfit.json" && grep -q 'Errors (0)' "$WORK/plan/gridfit-build.txt" &&
 			[ -n "$gffaces" ] && [ "$gffaces" -le 200 ] &&
 			"$SHIPGEN" inspect "$WORK/plan/gridfit.SoH" 2>&1 | qgrep 'closed solid' &&

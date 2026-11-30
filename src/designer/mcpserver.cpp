@@ -313,7 +313,7 @@ QJsonArray McpServer::ToolDefinitions() const
 		p["keepModel"] = Prop("boolean", "true (the default): the plan keeps the model, and its own surface can be the hull. "
 							  "false: the model only gives the decks' outlines and is let go; the hull is shaped from the "
 							  "drawn cells, with far fewer faces.");
-		p["gridFit"] = Prop("boolean", "Fitted to the grid (experimental): the plan is drawn cells whose outline on each deck "
+		p["gridFit"] = Prop("boolean", "Fitted to the grid: the plan is drawn cells whose outline on each deck "
 							"is straightened into lines between grid corners that follow the model; the hull is angular, "
 							"with few faces, and stays editable like any drawn plan (the model is kept as a reference "
 							"only). Overrides keepModel.");

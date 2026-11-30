@@ -6184,7 +6184,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 				{
 					mesh = joined;
 					joinedParts = true;
-					out.notes << QString("Standing out of the model, joined to it in one surface (experimental): %1 hull "
+					out.notes << QString("Standing out of the model, joined to it in one surface: %1 hull "
 										 "triangle(s) drawn by hand and %2 room triangle(s) poking out; %3 faces before "
 										 "simplifying.").arg(hand).arg(rooms).arg(mesh.Faces());
 				}
@@ -11558,7 +11558,7 @@ int RecommendedSlicesPerDeck(double deckFeet)
 	return qBound(3, n % 2 ? n : n + 1, 9);
 }
 
-// A model fitted to the grid (PlanFromModelOptions::gridFit, experimental).
+// A model fitted to the grid (PlanFromModelOptions::gridFit).
 //
 // Each deck's section of the model is drawn on a fine raster (an eighth of a
 // cell), shrunk by the skin (the hull stands that far out from the drawn
@@ -12225,7 +12225,7 @@ static bool GridFitPlan(TriPlan& plan, const std::function<bool(const AuPoint&)>
 				++inDeck;
 			}
 	}
-	notes << QString("Fitted to the grid (experimental): %1 straight lines on the decks, %2 corners in the outlines; "
+	notes << QString("Fitted to the grid: %1 straight lines on the decks, %2 corners in the outlines; "
 					 "the outlines keep within %3 ft of the model's sections (less half the skin) at most. The hull "
 					 "is angular, sloping from deck to deck where the outlines are close enough.")
 			.arg(inDeck).arg(vertices).arg(worstGap, 0, 'f', 1);

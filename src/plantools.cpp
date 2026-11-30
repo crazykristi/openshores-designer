@@ -193,7 +193,7 @@ QJsonArray PlanToolDefinitions()
 									"(the default) uses the model's own faces when it is closed and nothing drawn stands "
 									"out of it, else a grid of cubes; parts adds what stands out (hand-drawn hull, rooms "
 									"poking out) as hull parts of their own; joined adds it joined to the model in one "
-									"surface (experimental); grid always rebuilds the model from cubes "
+									"surface; grid always rebuilds the model from cubes "
 									"(rounds edges a little, works for open models).");
 		p["smoothing"] = Prop("integer", "How much the hull edges are rounded, 0 to 10.");
 		p["slopedDecks"] = Prop("boolean", "The hull slopes between decks of different sizes instead of stepping.");

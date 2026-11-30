@@ -284,6 +284,8 @@ private:
 	QLabel*			m_deckLabel = 0;
 	QComboBox*		m_brush = 0;
 	QCheckBox*		m_mirror = 0;
+	QCheckBox*		m_showBelow = 0;		// The deck below, see-through over this one.
+	QCheckBox*		m_showAbove = 0;		// The deck above.
 
 	// The hull page.
 	QDoubleSpinBox*	m_skin = 0;

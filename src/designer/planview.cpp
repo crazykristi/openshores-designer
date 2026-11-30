@@ -464,6 +464,64 @@ void PlanView::paintEvent(QPaintEvent*)
 		p.setRenderHint(QPainter::Antialiasing, false);
 	}
 
+	// The decks below and above, see-through over this one (blue below,
+	// orange above): their rooms and hull filled faintly, their walls and
+	// the hull's edge dashed.
+	for(int which = 0; which < 2; ++which)
+	{
+		const int d = which == 0 ? m_deck - 1 : m_deck + 1;
+		if((which == 0 ? !m_showBelow : !m_showAbove) || d < 0 || d >= m_plan->Decks())
+			continue;
+		const QColor tint = which == 0 ? QColor(90, 170, 255) : QColor(255, 165, 70);
+		QColor roomFill = tint, hullFill = tint, line = tint;
+		roomFill.setAlpha(58);
+		hullFill.setAlpha(24);
+		line.setAlpha(210);
+		// What a triangle is, to find the edges between different things:
+		// 0 outside, 1 hull, 2 and up a room.
+		auto kind = [&](const TriRef& t) {
+			if(!m_plan->Valid(t))
+				return 0;
+			const int room = m_plan->Room(t);
+			return room >= 0 ? room + 2 : m_plan->Hull(t) ? 1 : 0;
+		};
+		QVector<QLineF> edges;
+		p.setPen(Qt::NoPen);
+		for(int cy = 0; cy < D; ++cy)
+			for(int cx = 0; cx < W; ++cx)
+			{
+				const QPointF corner = ToScreen(m_plan->Corner(cx, cy + 1));
+				if(corner.x() > width() || corner.y() > height() || corner.x() + cellPixels < 0 || corner.y() + cellPixels < 0)
+					continue;
+				for(int k = 0; k < 4; ++k)
+				{
+					const TriRef t(d, cx, cy, k);
+					const int what = kind(t);
+					if(!what)
+						continue;
+					QPointF c[3];
+					m_plan->TriCorners(t, c);
+					QPolygonF poly;
+					poly << ToScreen(c[0]) << ToScreen(c[1]) << ToScreen(c[2]);
+					p.setBrush(what >= 2 ? roomFill : hullFill);
+					p.drawPolygon(poly);
+					for(int e = 0; e < 3; ++e)
+					{
+						const int other = kind(m_plan->Across(t, e));
+						if(other >= what)
+							continue;		// The same, or drawn from the other side.
+						QPointF a, b;
+						m_plan->EdgeEnds(t, e, a, b);
+						edges << QLineF(ToScreen(a), ToScreen(b));
+					}
+				}
+			}
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setPen(QPen(line, qBound(1.5, cellPixels / 10, 3.0), Qt::DashLine, Qt::FlatCap));
+		p.drawLines(edges);
+		p.setRenderHint(QPainter::Antialiasing, false);
+	}
+
 	// Turbolifts run on one vertical axis: on the decks of a shaft, and the
 	// decks just above and below it, the shaft's cells (those of its lowest
 	// deck) are hatched in the room's colour where this deck lacks them, and

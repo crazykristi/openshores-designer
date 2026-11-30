@@ -431,6 +431,23 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		m_mirror->setChecked(true);
 		m_mirror->setToolTip("Whatever is drawn on one side of the centre line is drawn on the other side too.");
 		form->addRow(m_mirror);
+		// The decks below and above, see-through (the user, 2026-11-30).
+		QHBoxLayout* neighbours = new QHBoxLayout;
+		m_showBelow = new QCheckBox("Deck below");
+		m_showBelow->setStyleSheet("QCheckBox { color: rgb(110, 180, 255); }");
+		m_showBelow->setToolTip("Shows the deck under this one see-through over it, in blue: its rooms and hull "
+								"filled faintly, its walls and the hull's edge dashed. For putting rooms over the "
+								"ones below, or a hatch or ladder where they meet.");
+		m_showAbove = new QCheckBox("Deck above");
+		m_showAbove->setStyleSheet("QCheckBox { color: rgb(255, 175, 90); }");
+		m_showAbove->setToolTip("Shows the deck over this one see-through over it, in orange: its rooms and hull "
+								"filled faintly, its walls and the hull's edge dashed.");
+		m_showBelow->setChecked(QSettings().value("designer/showDeckBelow", false).toBool());
+		m_showAbove->setChecked(QSettings().value("designer/showDeckAbove", false).toBool());
+		neighbours->addWidget(m_showBelow);
+		neighbours->addWidget(m_showAbove);
+		neighbours->addStretch();
+		form->addRow("Show", neighbours);
 		sideLayout->addWidget(box);
 	}
 	m_steps = new QTabWidget;
@@ -556,6 +573,16 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 	connect(autoRedraw, &QAction::toggled, this, &DesignerWindow::OnAutoRedraw);
 	connect(m_autoRedrawBox, &QCheckBox::toggled, autoRedraw, &QAction::setChecked);
 	connect(autoRedraw, &QAction::toggled, m_autoRedrawBox, &QCheckBox::setChecked);
+	view->addSeparator();
+	for(QCheckBox* box : { m_showBelow, m_showAbove })
+	{
+		QAction* a = view->addAction(box == m_showBelow ? "Show the deck &below (blue)" : "Show the deck &above (orange)");
+		a->setCheckable(true);
+		a->setChecked(box->isChecked());
+		a->setShortcut(QKeySequence(box == m_showBelow ? "Ctrl+Shift+B" : "Ctrl+Shift+A"));
+		connect(a, &QAction::toggled, box, &QCheckBox::setChecked);
+		connect(box, &QCheckBox::toggled, a, &QAction::setChecked);
+	}
 	QMenu* help = menuBar()->addMenu("&Help");
 	m_updater = new Updater(this, [this]() { return SaveIfChanged(); });
 	help->addAction("Check for a &new version...", this, [this]() { m_updater->Check(false); });
@@ -691,6 +718,17 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		m_view->SetBrush(PlanView::Brush(i));
 	});
 	connect(m_mirror, &QCheckBox::toggled, m_view, &PlanView::SetMirror);
+	{
+		auto neighbours = [this]() {
+			m_view->SetShowNeighbourDecks(m_showBelow->isChecked(), m_showAbove->isChecked());
+			QSettings settings;
+			settings.setValue("designer/showDeckBelow", m_showBelow->isChecked());
+			settings.setValue("designer/showDeckAbove", m_showAbove->isChecked());
+		};
+		connect(m_showBelow, &QCheckBox::toggled, this, neighbours);
+		connect(m_showAbove, &QCheckBox::toggled, this, neighbours);
+		m_view->SetShowNeighbourDecks(m_showBelow->isChecked(), m_showAbove->isChecked());
+	}
 
 	resize(1500, 900);
 	SetPlan(TriPlan::Example());

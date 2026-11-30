@@ -78,6 +78,9 @@ public:
 	Mode	CurrentMode() const { return m_mode; }
 	void	SetBrush(Brush brush) { m_brush = brush; }
 	void	SetMirror(bool mirror) { m_mirror = mirror; update(); }
+	// The decks just below and above this one, drawn over it see-through
+	// (the user, 2026-11-30), so rooms can be placed over or under others.
+	void	SetShowNeighbourDecks(bool below, bool above) { m_showBelow = below; m_showAbove = above; update(); }
 	void	SetRoom(int room) { m_room = room; }
 	void	SetPaintIndex(int paint) { m_paintIndex = paint; }
 	void	SetEmitterSize(double feet) { m_emitterFeet = feet; }		// For contrail emitters placed from now on.
@@ -168,6 +171,8 @@ private:
 	Mode		m_mode = HullMode;
 	Brush		m_brush = CellBrush;
 	bool		m_mirror = true;
+	bool		m_showBelow = false;
+	bool		m_showAbove = false;
 	int			m_room = 0;
 	int			m_paintIndex = 0;
 	double		m_emitterFeet = 6.5616798;

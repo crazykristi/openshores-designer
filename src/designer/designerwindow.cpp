@@ -2045,6 +2045,37 @@ QWidget* DesignerWindow::MakePaintPage()
 	buttons->addWidget(empire);
 	buttons->addWidget(remove);
 	layout->addLayout(buttons);
+	QPushButton* fillDeck = new QPushButton("Paint the whole deck with it");
+	fillDeck->setToolTip("Paints every hull triangle of the deck shown with the colour picked, sides included. "
+						 "Paint brushed in the 3D view stays on top of it.");
+	layout->addWidget(fillDeck);
+	connect(fillDeck, &QPushButton::clicked, this, [this]() {
+		const int row = m_palette->currentRow();
+		const int deck = m_view->Deck();
+		if(row < 0 || row >= m_plan.palette.size() || deck < 0 || deck >= m_plan.Decks())
+			return;
+		bool any = false;
+		for(int cy = 0; cy < m_plan.Depth() && !any; ++cy)
+			for(int cx = 0; cx < m_plan.Width() && !any; ++cx)
+				for(int k = 0; k < 4 && !any; ++k)
+				{
+					const TriRef t(deck, cx, cy, k);
+					any = m_plan.Hull(t) && m_plan.Paint(t) != row;
+				}
+		if(!any)
+			return;
+		OnAboutToChange();
+		for(int cy = 0; cy < m_plan.Depth(); ++cy)
+			for(int cx = 0; cx < m_plan.Width(); ++cx)
+				for(int k = 0; k < 4; ++k)
+				{
+					const TriRef t(deck, cx, cy, k);
+					if(m_plan.Hull(t))
+						m_plan.SetPaint(t, row);
+				}
+		OnPlanChanged(true);
+		m_view->update();
+	});
 	QPushButton* style = new QPushButton("Apply a style...");
 	style->setToolTip("Adds the palette of a style (cozy neon, brutalist, art deco and more) to this one: the base "
 					  "coat and the colours to paint bands, trim, windows and neon with, most of them textures made "

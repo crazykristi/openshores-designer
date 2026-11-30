@@ -4539,8 +4539,11 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 		why = "the model has no triangles";
 		return false;
 	}
-	// The corners joined where they are within a ten thousandth of the
-	// model's size of each other.
+	// The corners joined where they are within 'weld' of each other: first
+	// nearly exactly (a closed model's corners are written the same each
+	// time), then, if that leaves it open, within a ten thousandth of the
+	// model's size. The looser join alone merged corners a hair apart on a
+	// fine model, which doubled and crumpled faces and made it look open.
 	AuPoint lo(tris.first().V0()), hi = lo;
 	for(const AuScTri& t : tris)
 		for(const AuPoint& p : { AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()) })
@@ -4548,37 +4551,45 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			lo = lo.Min(p);
 			hi = hi.Max(p);
 		}
-	const double weld = qMax(1e-6, (hi - lo).Length() * 1e-4);
-	QHash<QString, int> ids;		// Not hashed by number: keys of three rounded coordinates.
-	auto id = [&](const AuPoint& p) {
-		const QString key = QString("%1 %2 %3").arg(qRound64(p.x / weld)).arg(qRound64(p.y / weld)).arg(qRound64(p.z / weld));
-		auto it = ids.constFind(key);
-		if(it != ids.constEnd())
-			return it.value();
-		const int n = mesh.v.size();
-		mesh.v << p;
-		ids.insert(key, n);
-		return n;
-	};
-	for(const AuScTri& t : tris)
-	{
-		const int a = id(AuPoint(t.V0())), b = id(AuPoint(t.V1())), c = id(AuPoint(t.V2()));
-		if(a == b || b == c || a == c)
-			continue;
-		mesh.f << a << b << c;
-	}
-	// Closed: every edge has exactly one face each way along it.
-	QHash<qint64, int> directed;
-	auto key = [&mesh](int a, int b) { return qint64(a) * mesh.v.size() + b; };
-	for(int fi = 0; fi < mesh.Faces(); ++fi)
-		for(int j = 0; j < 3; ++j)
-			directed[key(mesh.f[fi * 3 + j], mesh.f[fi * 3 + (j + 1) % 3])] += 1;
+	const double size = (hi - lo).Length();
 	int open = 0;
-	for(auto it = directed.constBegin(); it != directed.constEnd(); ++it)
+	for(const double share : { 1e-7, 1e-4 })
 	{
-		const int a = int(it.key() / mesh.v.size()), b = int(it.key() % mesh.v.size());
-		if(it.value() != 1 || directed.value(key(b, a)) != 1)
-			++open;
+		mesh = IndexedMesh();
+		const double weld = qMax(1e-9, size * share);
+		QHash<QString, int> ids;		// Not hashed by number: keys of three rounded coordinates.
+		auto id = [&](const AuPoint& p) {
+			const QString key = QString("%1 %2 %3").arg(qRound64(p.x / weld)).arg(qRound64(p.y / weld)).arg(qRound64(p.z / weld));
+			auto it = ids.constFind(key);
+			if(it != ids.constEnd())
+				return it.value();
+			const int n = mesh.v.size();
+			mesh.v << p;
+			ids.insert(key, n);
+			return n;
+		};
+		for(const AuScTri& t : tris)
+		{
+			const int a = id(AuPoint(t.V0())), b = id(AuPoint(t.V1())), c = id(AuPoint(t.V2()));
+			if(a == b || b == c || a == c)
+				continue;
+			mesh.f << a << b << c;
+		}
+		// Closed: every edge has exactly one face each way along it.
+		QHash<qint64, int> directed;
+		auto key = [&mesh](int a, int b) { return qint64(a) * mesh.v.size() + b; };
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			for(int j = 0; j < 3; ++j)
+				directed[key(mesh.f[fi * 3 + j], mesh.f[fi * 3 + (j + 1) % 3])] += 1;
+		open = 0;
+		for(auto it = directed.constBegin(); it != directed.constEnd(); ++it)
+		{
+			const int a = int(it.key() / mesh.v.size()), b = int(it.key() % mesh.v.size());
+			if(it.value() != 1 || directed.value(key(b, a)) != 1)
+				++open;
+		}
+		if(open == 0)
+			break;
 	}
 	if(open > 0)
 	{

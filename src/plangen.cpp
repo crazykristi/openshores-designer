@@ -3633,6 +3633,25 @@ struct Builder
 			const int out = by.outSide == TRI_E ? 0 : by.outSide == TRI_N ? 1 : by.outSide == TRI_W ? 2 : 3;
 			const int facing = by.along ? (alongWallX ? 0 : 1) : out;		// Fore, or to port, along the wall.
 			const double wide = alongWallX ? by.cells.width() : by.cells.height();
+			// A spot moved a cell or two where it does not lie in the bay
+			// (a cell at its edge cut by the hull); false when none fits.
+			auto fit = [this](PlanParking& p) {
+				const int x = p.cx, y = p.cy;
+				for(int r = 0; r <= 2; ++r)
+					for(int dy = -r; dy <= r; ++dy)
+						for(int dx = -r; dx <= r; ++dx)
+						{
+							if(qMax(qAbs(dx), qAbs(dy)) != r)
+								continue;
+							p.cx = x + dx;
+							p.cy = y + dy;
+							if(plan.ParkingFits(p) && plan.ParkingAt(p.deck, p.cx, p.cy) < 0)
+								return true;
+						}
+				p.cx = x;
+				p.cy = y;
+				return false;
+			};
 			if(by.space && by.launcher && wide * plan.cellFeet >= 84)
 			{
 				// The launcher in one half along the bay door, the vehicle
@@ -3644,6 +3663,14 @@ struct Builder
 				(alongWallX ? launcher.cx : launcher.cy) = int(std::round((alongWallX ? mid.x() : mid.y()) + q));
 				launcher.launcher = true;
 				SetParkingFacing(launcher, out);
+				if(!fit(launcher))
+				{
+					log << QString("Deck %1: no room in %2 for its launcher; it has its bay door.").arg(d + 1).arg(plan.rooms.at(room).label);
+					SetParkingFacing(spot, facing);
+					fit(spot);
+					plan.parking << spot;
+					continue;
+				}
 				plan.parking << launcher;
 				PlanParking recovery;
 				recovery.deck = d;
@@ -3657,6 +3684,7 @@ struct Builder
 				plan.parking << recovery;
 			}
 			SetParkingFacing(spot, facing);
+			fit(spot);
 			plan.parking << spot;
 		}
 	}

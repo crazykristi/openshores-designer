@@ -2188,7 +2188,12 @@ struct Builder
 	QStringList&		log;
 	int					stairCells = 4;
 	// Per deck.
-	QVector<QSet<QPoint> >	corridor, core, solid, bay;
+	QVector<QSet<QPoint> >	corridor, core, solid, bay, lift;
+	// Ships: rooms only where the ship needs them, the rest of the hull left
+	// as volume for its systems (the halls cut back to what joins the rooms).
+	bool				volume = false;
+	int					hullCells = 0, usedCells = 0;
+	QVector<QList<QPoint> >	liftDoor;		// Per deck: the lift's cell with its door, and the hall cell it opens onto.
 	QVector<int>			hallRoom;
 	QVector<QList<Region> >	regions;
 	int					doorRow = 1, windowRow = 1;
@@ -2395,6 +2400,133 @@ struct Builder
 		}
 	}
 
+	// A turbolift (ships of three decks or more): a shaft of 2 by 2 cells on
+	// the same cells of every deck from the lowest with halls to the
+	// highest, each stop beside a hall with a door onto it, as near the
+	// ladders as it can be. The game runs the car straight up and down. A
+	// blueprint with a lift of 30 stops or more does not read back, so a
+	// taller ship has a lift for each 29 decks, the next starting where the
+	// last ends.
+	bool PlaceLift(int d0, int d1, int number)
+	{
+		QPointF aim(plan.Width() / 2.0, plan.Depth() / 2.0);
+		for(const Core& c : cv.cores)
+		{
+			aim = QPointF(G(c.x, c.y)) + QPointF(.5, .5);
+			break;
+		}
+		const QPoint quad[4] = { QPoint(0, 0), QPoint(1, 0), QPoint(0, 1), QPoint(1, 1) };
+		QPoint best(-1, -1);
+		double bestDist = 1e30;
+		QList<QPoint> bestDoors;
+		for(int cy = 0; cy + 1 < plan.Depth(); ++cy)
+			for(int cx = 0; cx + 1 < plan.Width(); ++cx)
+			{
+				const QPoint at(cx, cy);
+				const double dist = std::hypot(cx + 1 - aim.x(), cy + 1 - aim.y());
+				if(dist >= bestDist)
+					continue;
+				bool fits = true;
+				QList<QPoint> doors;
+				for(int d = d0; d <= d1 && fits; ++d)
+				{
+					for(const QPoint& q : quad)
+					{
+						const QPoint p = at + q;
+						fits = fits && Whole(d, p) && !corridor.at(d).contains(p) && !solid.at(d).contains(p)
+								&& !bay.at(d).contains(p) && !lift.at(d).contains(p) && !BySlope(d, p);
+					}
+					// A door from one of its cells onto a hall (not the
+					// ladders) on this deck.
+					bool door = false;
+					for(int i = 0; i < 4 && fits && !door; ++i)
+						for(int sd = 0; sd < 4 && !door; ++sd)
+						{
+							const QPoint p = at + quad[i], h = p + kSteps[sd];
+							if(h.x() >= at.x() && h.x() <= at.x() + 1 && h.y() >= at.y() && h.y() <= at.y() + 1)
+								continue;
+							if(corridor.at(d).contains(h) && !core.at(d).contains(h))
+							{
+								doors << p << h;
+								door = true;
+							}
+						}
+					fits = fits && door;
+				}
+				if(fits)
+				{
+					best = at;
+					bestDist = dist;
+					bestDoors = doors;
+				}
+			}
+		if(best.x() < 0)
+			return false;
+		PlanRoom shaft;
+		shaft.type = "Turbo Lift";
+		shaft.label = QString("Turbo Lift %1").arg(number);
+		shaft.colour = RoomColour("Turbo Lift");
+		const int room = plan.rooms.size();
+		plan.rooms << shaft;
+		for(int d = d0; d <= d1; ++d)
+		{
+			for(const QPoint& q : quad)
+			{
+				lift[d].insert(best + q);
+				for(int k = 0; k < 4; ++k)
+					plan.SetRoom(TriRef(d, best.x() + q.x(), best.y() + q.y(), k), room);
+			}
+			const int i = 2 * (d - d0);
+			liftDoor[d] << bestDoors.at(i) << bestDoors.at(i + 1);
+			PlanDoor door;
+			door.deck = d;
+			door.cx = bestDoors.at(i).x();
+			door.cy = bestDoors.at(i).y();
+			door.side = SideTowards(bestDoors.at(i), bestDoors.at(i + 1));
+			door.row = doorRow++;
+			plan.doors << door;
+		}
+		log << QString("A turbolift from deck %1 to deck %2.").arg(d0 + 1).arg(d1 + 1);
+		return true;
+	}
+
+	void Lifts()
+	{
+		const int decks = cv.decks.size(), most = 29;
+		lift.resize(decks);
+		liftDoor.resize(decks);
+		QList<int> roomed;
+		for(int d = 0; d < decks; ++d)
+			if(cv.decks.at(d).rooms && !corridor.at(d).isEmpty())
+				roomed << d;
+		if(roomed.size() < 3)
+			return;
+		if(roomed.last() - roomed.first() + 1 > most)
+		{
+			int number = 0;
+			for(int d0 = roomed.first(); d0 < roomed.last(); d0 += most - 1)
+			{
+				// As high as it goes, the top decks (the narrow nose) left
+				// out if need be.
+				const int d1 = qMin(roomed.last(), d0 + most - 1);
+				bool placed = false;
+				for(int e = d1; e >= d0 + 2 && !placed; --e)
+					placed = PlaceLift(d0, e, number + 1);
+				if(!placed)
+					log << QString("No place for a turbolift from deck %1 to deck %2.").arg(d0 + 1).arg(d1 + 1);
+				else
+					++number;
+			}
+			return;
+		}
+		// The longest run of decks first, then one deck fewer at either end.
+		for(int drop = 0; drop + 3 <= roomed.size(); ++drop)
+			for(int lo = 0; lo <= drop; ++lo)
+				if(PlaceLift(roomed.at(lo), roomed.at(roomed.size() - 1 - (drop - lo)), 1))
+					return;
+		log << "No place for a turbolift on the same cells of three decks or more, beside the halls.";
+	}
+
 	// Rooms off the corridors: a door every few cells along each corridor,
 	// and each door's room the floor nearest to it.
 	void Rooms()
@@ -2411,7 +2543,7 @@ struct Builder
 				{
 					const QPoint p(cx, cy);
 					if(Whole(d, p) && !corridor.at(d).contains(p) && !solid.at(d).contains(p) && !bay.at(d).contains(p)
-							&& !BySlope(d, p))
+							&& !lift.value(d).contains(p) && !BySlope(d, p))
 						floor.insert(p);
 				}
 			floorCells += floor.size();
@@ -2715,8 +2847,244 @@ struct Builder
 	// and berths in all the rest: a stateroom, officers' cabins on the upper
 	// decks, crew cabins. Stations with no room of their own go on the
 	// bridge (integrated desks). Returns the rooms that found no place.
+	// A room cut down to about 'want' cells, grown out from its door: the
+	// nearest cells first (a squarish room), or for the bridge the most
+	// forward ones first (so that it reaches the bow and its windows).
+	void Trim(Region& r, int want, bool forward)
+	{
+		if(r.cells.size() <= want)
+			return;
+		const QSet<QPoint> all(r.cells.begin(), r.cells.end());
+		QSet<QPoint> kept;
+		kept.insert(r.door);
+		QSet<QPoint> front;
+		auto key = [&](const QPoint& p) {
+			const QPoint d = p - r.door;
+			const double cheb = qMax(std::abs(d.x()), std::abs(d.y()));
+			return forward ? -p.x() * 100.0 + cheb : cheb * 100.0 + std::abs(d.x()) + std::abs(d.y());
+		};
+		auto grow = [&](const QPoint& p) {
+			for(const QPoint& st : kSteps)
+				if(all.contains(p + st) && !kept.contains(p + st))
+					front.insert(p + st);
+		};
+		grow(r.door);
+		while(kept.size() < want && !front.isEmpty())
+		{
+			QPoint pick = *front.begin();
+			for(const QPoint& q : front)
+				if(key(q) < key(pick) || (key(q) == key(pick) && (q.y() < pick.y() || (q.y() == pick.y() && q.x() < pick.x()))))
+					pick = q;
+			front.remove(pick);
+			kept.insert(pick);
+			grow(pick);
+		}
+		QList<QPoint> cells;
+		for(const QPoint& p : r.cells)
+			if(kept.contains(p))
+				cells << p;
+		r.cells = cells;
+	}
+
+	// Ships, volume first: the rooms the crew and the template need, each
+	// of about the size it needs, in the regions that suit it; the other
+	// regions stay empty hull, volume for the ship's systems.
+	QStringList NameShipRoomsForVolume(const QString& purpose)
+	{
+		const ShipTemplate* t = FindTemplate(purpose);
+		const double cellArea = plan.cellFeet * plan.cellFeet;
+		auto cells = [&](double sqft) { return qMax(4, int(std::ceil(sqft / cellArea))); };
+		int stations = 0, barracks = 0;
+		bool sick = false, transporter = false, galley = false;
+		BerthSpec berths;
+		if(t)
+		{
+			berths = t->berths;
+			stations = t->stations.size();
+			for(const RoomSpec& r : t->rooms)
+			{
+				if(r.type == "Barracks")
+					barracks += qMax(1, r.count);
+				sick = sick || r.type == "Sick Bay";
+				transporter = transporter || r.type == "Transporter Room";
+				galley = galley || r.type == "Galley";
+			}
+		}
+		struct Need { QString type; int cells; int place; };	// place: 0 top deck forward, 1 low aft, 2 low, 3 high, 4 any.
+		QList<Need> needs;
+		needs << Need{ "Bridge", qBound(cells(400), cells(250 + 60.0 * stations), cells(1500)), 0 };
+		needs << Need{ "Engine Room", cells(225), 1 };
+		if(sick)
+			needs << Need{ "Sick Bay", cells(300), 4 };
+		if(transporter)
+			needs << Need{ "Transporter Room", cells(225), 4 };
+		if(galley)
+			needs << Need{ "Galley", cells(225), 4 };
+		needs << Need{ "Stateroom", cells(225), 3 };
+		// Berths: a cabin for two officers, one for four of the crew or
+		// passengers, a barracks for eight troops (the berths need about 4 ft
+		// by 4 ft each and a walk round them).
+		for(int i = 0; i < (berths.officer + 1) / 2; ++i)
+			needs << Need{ "Officer Cabin", cells(150), 3 };
+		for(int i = 0; i < (berths.crew + berths.passenger + 3) / 4; ++i)
+			needs << Need{ "Crew Cabin", cells(225), 4 };
+		const int troopRooms = berths.troop > 0 ? (berths.troop + 7) / 8 : barracks;
+		for(int i = 0; i < troopRooms; ++i)
+			needs << Need{ "Barracks", cells(375), 2 };
+		struct Free { int deck; int index; };
+		QList<Free> spare;
+		int topDeck = -1;
+		for(int d = 0; d < regions.size(); ++d)
+			for(int i = 0; i < regions.at(d).size(); ++i)
+				if(regions.at(d).at(i).alive)
+				{
+					spare << Free{ d, i };
+					topDeck = qMax(topDeck, d);
+				}
+		QHash<QString, int> counts;
+		QStringList missing;
+		for(const Need& n : needs)
+		{
+			int best = -1;
+			double top = -1e30;
+			for(int f = 0; f < spare.size(); ++f)
+			{
+				const Region& r = regions.at(spare.at(f).deck).at(spare.at(f).index);
+				const int d = spare.at(f).deck;
+				const QPointF c = r.Centre();
+				// Big enough first, then as little left over as can be, then
+				// where it belongs.
+				double v = r.cells.size() >= n.cells ? 1000 - (r.cells.size() - n.cells) * .5 : r.cells.size() * 2.0;
+				switch(n.place)
+				{
+				case 0: v = (d == topDeck ? 1e6 : 0) + c.x() * 10 + qMin<double>(r.cells.size(), n.cells); break;
+				case 1: v += -c.x() * 4 - d * 40; break;
+				case 2: v += -d * 30; break;
+				case 3: v += d * 30; break;
+				default: break;
+				}
+				if(v > top)
+				{
+					top = v;
+					best = f;
+				}
+			}
+			if(best < 0)
+			{
+				missing << n.type;
+				continue;
+			}
+			const Free fr = spare.takeAt(best);
+			Region& r = regions[fr.deck][fr.index];
+			Trim(r, n.cells, n.place == 0);
+			PaintRegion(fr.deck, r, AddRoom(n.type, ++counts[n.type]));
+		}
+		// The rest is volume.
+		for(const Free& f : spare)
+		{
+			Region& r = regions[f.deck][f.index];
+			r.alive = false;
+			r.cells.clear();
+		}
+		return missing;
+	}
+
+	// The halls cut back to what joins the rooms, the lift, the bays and the
+	// way in to the ladders or stairs: on each deck the shortest ways from
+	// the ladders to each of those, a cell wider where the hall was wider.
+	// The rest becomes volume.
+	void PruneHalls()
+	{
+		for(int d = 0; d < corridor.size(); ++d)
+		{
+			const QSet<QPoint>& hall = corridor.at(d);
+			if(hall.isEmpty() || core.at(d).isEmpty())
+				continue;
+			QSet<QPoint> ends;
+			for(const Region& r : regions.value(d))
+				if(r.alive && r.room >= 0)
+					ends.insert(r.door + kSteps[r.doorSide]);
+			for(int i = 1; i < liftDoor.value(d).size(); i += 2)
+				ends.insert(liftDoor.at(d).at(i));
+			for(const QPoint& p : hall)
+				for(const QPoint& st : kSteps)
+					if(bay.at(d).contains(p + st))
+						ends.insert(p);
+			for(const Canvas::Passage& pa : cv.passages)
+				if(pa.deck == d)
+				{
+					QPoint c = G(pa.from.x(), pa.from.y());
+					while(hall.contains(c))
+					{
+						ends.insert(c);
+						c += pa.step;
+					}
+				}
+			// Out from the ladders, each cell's way back.
+			QHash<QPoint, QPoint> from;
+			QList<QPoint> todo = core.at(d).values();
+			std::sort(todo.begin(), todo.end(), [](const QPoint& a, const QPoint& b) {
+				return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
+			});
+			for(const QPoint& p : todo)
+				from.insert(p, p);
+			for(int i = 0; i < todo.size(); ++i)
+				for(const QPoint& st : kSteps)
+				{
+					const QPoint q = todo.at(i) + st;
+					if(hall.contains(q) && !from.contains(q))
+					{
+						from.insert(q, todo.at(i));
+						todo << q;
+					}
+				}
+			QSet<QPoint> keep = core.at(d);
+			for(QPoint p : ends)
+			{
+				if(!from.contains(p))
+					continue;
+				while(!keep.contains(p))
+				{
+					keep.insert(p);
+					p = from.value(p);
+				}
+			}
+			// A cell wider where the hall was.
+			QSet<QPoint> wide = keep;
+			for(const QPoint& p : keep)
+				for(const QPoint& st : kSteps)
+					if(hall.contains(p + st))
+						wide.insert(p + st);
+			int cut = 0;
+			for(const QPoint& p : hall)
+				if(!wide.contains(p))
+				{
+					for(int k = 0; k < 4; ++k)
+						plan.SetRoom(TriRef(d, p.x(), p.y(), k), -1);
+					++cut;
+				}
+			corridor[d] = wide;
+			if(cut > 0)
+				log << QString("Deck %1: the halls cut back by %2 cell(s) to what joins the rooms; the rest is volume.")
+						.arg(d + 1).arg(cut);
+		}
+		// What the rooms and halls take of the hull.
+		hullCells = usedCells = 0;
+		for(int d = 0; d < cv.decks.size(); ++d)
+			for(int cy = 0; cy < plan.Depth(); ++cy)
+				for(int cx = 0; cx < plan.Width(); ++cx)
+					if(Whole(d, QPoint(cx, cy)) && !solid.at(d).contains(QPoint(cx, cy)))
+					{
+						++hullCells;
+						if(plan.CellRoom(d, cx, cy) >= 0)
+							++usedCells;
+					}
+	}
+
 	QStringList NameShipRooms(const QString& purpose)
 	{
+		if(volume)
+			return NameShipRoomsForVolume(purpose);
 		const ShipTemplate* t = FindTemplate(purpose);
 		int holds = 0, barracks = 0;
 		bool sick = false, transporter = false, galley = false;
@@ -2982,7 +3350,7 @@ struct Builder
 			if(core.at(0).contains(c))
 				continue;
 			for(int s = 0; s < 4; ++s)
-				if(Outside(0, c, s))
+				if(OuterWall(0, c, s))
 				{
 					const double dist = std::hypot(c.x() + .5 - want.x(), c.y() + .5 - want.y());
 					if(dist < bestDist - 1e-9)
@@ -3011,7 +3379,7 @@ struct Builder
 		// Its neighbour along the wall, if that is corridor with outside too.
 		const QPoint along = (bestSide == TRI_S || bestSide == TRI_N) ? QPoint(1, 0) : QPoint(0, 1);
 		for(const QPoint& n : { best + along, best - along })
-			if(corridor.at(0).contains(n) && !core.at(0).contains(n) && Outside(0, n, bestSide))
+			if(corridor.at(0).contains(n) && !core.at(0).contains(n) && OuterWall(0, n, bestSide))
 			{
 				door.cx = n.x();
 				door.cy = n.y();
@@ -3455,11 +3823,9 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	if(!building)
 	{
 		plan.bridgeStyle = ShipConsoles(s, style);
-		// Fewer, bigger rooms: every room has a use (NameShipRooms), and
-		// walls and voids cost volume.
-		cv.doorEvery[0] = int(std::round(cv.doorEvery[0] * 1.5));
-		cv.doorEvery[1] = int(std::round(cv.doorEvery[1] * 1.5));
-		cv.smallest = qMax(8, cv.smallest);
+		// Rooms only where the ship needs them (NameShipRooms), each cut to
+		// its size; the rest of the hull is volume for the systems.
+		cv.smallest = qMax(6, cv.smallest);
 	}
 	if(building && !cv.industry.isEmpty())
 		plan.building.industry = cv.industry;
@@ -3472,7 +3838,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	const int roomBudget = 160;
 	const TriPlan base = plan;
 	const Rng start = rng;
-	int floorCells = 0, roomCells = 0, stairFailures = 0, noEntrance = 0, rooms = 0;
+	int floorCells = 0, roomCells = 0, stairFailures = 0, noEntrance = 0, rooms = 0, hullCells = 0, usedCells = 0, hallCells = 0;
 	QStringList missing;
 	int attempt = 0;
 	for(;; ++attempt)
@@ -3493,14 +3859,20 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 
 		Builder b(plan, c, rng, building, log);
 		b.stairCells = in.stairCells;
+		b.volume = !building;
 		b.Hull();
 		b.Corridors();
+		if(!building)
+			b.Lifts();
 		b.Rooms();
 		missing.clear();
 		if(building)
 			b.NameBuildingRooms(purpose);
 		else
+		{
 			missing = b.NameShipRooms(purpose);
+			b.PruneHalls();
+		}
 		b.Doors();
 		b.Bays();
 		b.Entrance();
@@ -3512,6 +3884,11 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		roomCells = b.roomCells;
 		stairFailures = b.stairFailures;
 		noEntrance = b.noEntrance;
+		hullCells = b.hullCells;
+		usedCells = b.usedCells;
+		hallCells = 0;
+		for(const QSet<QPoint>& h : b.corridor)
+			hallCells += h.size();
 		rooms = 0;
 		for(const QList<Region>& regs : b.regions)
 			for(const Region& r : regs)
@@ -3536,9 +3913,21 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	// decks not joined, no way in, more rooms than the game's size limit
 	// comfortably takes.
 	const double cover = floorCells > 0 ? double(roomCells) / floorCells : 0;
-	t.score = 100 * (1 - cover) + 60 * missing.size() + 300 * stairFailures + 500 * noEntrance + (rooms == 0 ? 1000 : 0)
-			+ 5 * qMax(0, plan.rooms.size() - roomBudget);
-	t.summary = QString("%1 decks, %2 rooms, %3 % of the floor in rooms").arg(decks).arg(rooms).arg(qRound(cover * 100));
+	if(building)
+	{
+		t.score = 100 * (1 - cover) + 60 * missing.size() + 300 * stairFailures + 500 * noEntrance + (rooms == 0 ? 1000 : 0)
+				+ 5 * qMax(0, plan.rooms.size() - roomBudget);
+		t.summary = QString("%1 decks, %2 rooms, %3 % of the floor in rooms").arg(decks).arg(rooms).arg(qRound(cover * 100));
+	}
+	else
+	{
+		// Ships: every room the crew needs, short halls, the most volume.
+		const double used = hullCells > 0 ? double(usedCells) / hullCells : 1;
+		t.score = 60 * missing.size() + 300 * stairFailures + 500 * noEntrance + (rooms == 0 ? 1000 : 0) + 40 * used
+				+ .02 * hallCells;
+		t.summary = QString("%1 decks, %2 rooms, %3 % of the hull in rooms and halls, %4 % volume").arg(decks).arg(rooms)
+				.arg(qRound(used * 100)).arg(100 - qRound(used * 100));
+	}
 	return t;
 }
 

@@ -3428,8 +3428,11 @@ struct Builder
 
 	// The halls cut back to what joins the rooms, the lift, the bays and the
 	// way in to the ladders or stairs: on each deck the shortest ways from
-	// the ladders to each of those, a cell wider where the hall was wider.
-	// The rest becomes volume.
+	// the ladders to each of those. Each straight corridor the style drew
+	// keeps its whole width between the furthest cells of those ways in it,
+	// so that the halls stay straight (the user found them erratic,
+	// 2026-12-01); elsewhere (rings, detours) the ways a cell wider where
+	// the hall was wider. The rest becomes volume.
 	void PruneHalls()
 	{
 		for(int d = 0; d < corridor.size(); ++d)
@@ -3486,12 +3489,46 @@ struct Builder
 					p = from.value(p);
 				}
 			}
-			// A cell wider where the hall was.
-			QSet<QPoint> wide = keep;
+			// The straight corridors (two cells or more each way: not the
+			// one-cell pieces of a ring), each from end to end of what is
+			// kept in it, its whole width.
+			QSet<QPoint> inRect, wide = core.at(d);
+			for(const QRect& r0 : cv.decks.at(d).corridors)
+			{
+				if(r0.width() < 2 || r0.height() < 2)
+					continue;
+				const QRect r = r0.translated(kMargin, kMargin);
+				const bool alongX = r.width() >= r.height();
+				int a = 1 << 20, b = -(1 << 20);
+				for(int y = r.top(); y <= r.bottom(); ++y)
+					for(int x = r.left(); x <= r.right(); ++x)
+					{
+						const QPoint p(x, y);
+						inRect.insert(p);
+						if(keep.contains(p))
+						{
+							a = qMin(a, alongX ? x : y);
+							b = qMax(b, alongX ? x : y);
+						}
+					}
+				for(int y = r.top(); y <= r.bottom(); ++y)
+					for(int x = r.left(); x <= r.right(); ++x)
+					{
+						const int t = alongX ? x : y;
+						if(t >= a && t <= b && hall.contains(QPoint(x, y)))
+							wide.insert(QPoint(x, y));
+					}
+			}
+			// Elsewhere a cell wider where the hall was.
 			for(const QPoint& p : keep)
+			{
+				if(inRect.contains(p))
+					continue;
+				wide.insert(p);
 				for(const QPoint& st : kSteps)
-					if(hall.contains(p + st))
+					if(hall.contains(p + st) && !inRect.contains(p + st))
 						wide.insert(p + st);
+			}
 			int cut = 0;
 			for(const QPoint& p : hall)
 				if(!wide.contains(p))

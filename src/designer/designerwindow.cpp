@@ -3846,6 +3846,18 @@ void DesignerWindow::OnGenerate()
 		console->addItem(b.second, b.first);
 	console->setToolTip("How a ship's stations look: the game's swivel chairs or integrated desks. Left as it is, "
 			"the consoles that suit the paint chosen, else the style's own.");
+	QComboBox* bays = new QComboBox;
+	bays->addItem("The style's own", QString());
+	bays->addItem("None", "none");
+	bays->addItem("Ground vehicles (a bay with a ramp)", "ground");
+	bays->addItem("Fighters (bays with a door into space)", "fighters");
+	bays->addItem("Both", "both");
+	bays->setToolTip("Ships: vehicle bays. Ground vehicles (bikes, SUVs, APCs) get a bay on the lowest deck with a "
+			"ramp; fighters a bay with a bay door out into space, a pair where they fit. The style's own: the "
+			"carrier's hangars, the dropship's bay.");
+	QCheckBox* launchers = new QCheckBox("Fighters launched: a launcher and a recovery runway");
+	launchers->setToolTip("Each fighter bay gets a space vehicle launcher beside the vehicle spot and a recovery "
+			"runway out of its bay door, instead of only the door.");
 	QSpinBox* seed = new QSpinBox;
 	seed->setRange(0, 999999);
 	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
@@ -3880,6 +3892,8 @@ void DesignerWindow::OnGenerate()
 		for(const PlanGenStyle& st : PlanGenStyles(k))
 			style->addItem(st.label, st.key);
 		console->setEnabled(k == "ship");
+		bays->setEnabled(k == "ship");
+		launchers->setEnabled(k == "ship");
 		purpose->clear();
 		purpose->addItem("The style's own", QString());
 		if(k == "building")
@@ -3913,6 +3927,8 @@ void DesignerWindow::OnGenerate()
 	form->addRow("For", purpose);
 	form->addRow("Look", look);
 	form->addRow("Consoles", console);
+	form->addRow("Vehicle bays", bays);
+	form->addRow("", launchers);
 	form->addRow("Seed", seed);
 	form->addRow("Length", length);
 	form->addRow("Width", width);
@@ -3933,6 +3949,8 @@ void DesignerWindow::OnGenerate()
 	settings.purpose = purpose->currentData().toString();
 	settings.look = look->currentData().toString();
 	settings.console = console->currentData().toString();
+	settings.bays = bays->currentData().toString();
+	settings.launchers = launchers->isChecked();
 	settings.transporter = !m_noTransporter->isChecked();	// The Ship page's "No transporter".
 	settings.seed = quint32(seed->value());
 	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();

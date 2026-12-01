@@ -204,6 +204,11 @@ QJsonArray PlanToolDefinitions()
 			p["console"] = Choice(keys, "Ships: how the stations look (as set_plan's bridgeStyle; hazeron for the game's "
 								  "swivel chairs); leave out for those that suit the look, else the style's own.");
 		}
+		p["bays"] = Choice({ "none", "ground", "fighters", "both" }, "Ships: vehicle bays. ground: a bay on the lowest deck "
+						   "with a ramp (bikes, SUVs, APCs); fighters: bays with a door out into space, a pair where they fit; "
+						   "leave out for the style's own (the carrier's hangars, the dropship's bay).");
+		p["launchers"] = Prop("boolean", "Ships: fighter bays get a space vehicle launcher beside the vehicle spot and a "
+							  "recovery runway out of the bay door.");
 		p["transporter"] = Prop("boolean", "Ships: a transporter room with its console and pads (default true); false: none.");
 		p["tries"] = Prop("integer", "Seeds tried, from 'seed' up (default 6); the best is kept.");
 		p["builds"] = Prop("integer", "How many of the best tries are built and checked (default 2, about 10 to 20 s each; 0: none).");
@@ -2838,6 +2843,8 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.wings = IntArg(args, "wings", -1);
 	st.look = StrArg(args, "look");
 	st.console = StrArg(args, "console");
+	st.bays = StrArg(args, "bays");
+	st.launchers = args.value("launchers").toBool(false);
 	st.transporter = args.value("transporter").toBool(true);
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);

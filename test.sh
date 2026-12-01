@@ -3280,6 +3280,42 @@ PY
 		echo "  FAIL  generated ships of the further layouts"
 		head -1 "$WORK"/gen/{saucer,tailsitter,expanse,carrier,lance,twin,hauler,ring,dropship,spaceplane}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring}-build.txt
 	fi
+	# Vehicle bays asked for: a ground bay with a ramp and a fighter bay
+	# with a door on a cruiser (with the halls still one network), the
+	# carrier's hangars with launchers and recovery runways; a transporter
+	# room on every ship (a spaceplane too), none when it is left out.
+	bays=1
+	"$SHIPGEN" generate-plan "$WORK/gen/bays.json" --kind ship --style cruiser --seed 1 --tries 6 --builds 0 --bays both > "$WORK/gen/bays.txt" 2>&1 || bays=0
+	"$SHIPGEN" build-plan "$WORK/gen/bays.json" --out "$WORK/gen/bays.SoH" > "$WORK/gen/bays-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/bays-build.txt" || bays=0
+	"$SHIPGEN" path-check "$WORK/gen/bays.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || bays=0
+	"$SHIPGEN" generate-plan "$WORK/gen/launch.json" --kind ship --style carrier --seed 1 --tries 1 --builds 0 --launchers > /dev/null 2>&1 || bays=0
+	"$SHIPGEN" generate-plan "$WORK/gen/plane.json" --kind ship --style spaceplane --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 || bays=0
+	"$SHIPGEN" generate-plan "$WORK/gen/notr.json" --kind ship --style cruiser --seed 1 --tries 1 --builds 0 --no-transporter > /dev/null 2>&1 || bays=0
+	python3 - "$WORK/gen" <<'PY' || bays=0
+import json, sys
+g = sys.argv[1]
+def load(n): return json.load(open(g + '/' + n + '.json'))
+d = load('bays')
+kinds = sorted(p['kind'] for p in d.get('parking', []))
+assert 'ground' in kinds and 'space' in kinds, kinds
+exits = [x.get('exit') for x in d['doors'] if x.get('exit')]
+assert 'ramp' in exits and 'none' in exits
+l = load('launch')
+lk = [p['kind'] for p in l.get('parking', [])]
+assert lk.count('launcher') >= 1 and lk.count('recovery') >= 1, lk
+assert any(r['type'] == 'Transporter Room' for r in load('plane')['rooms'])
+n = load('notr')
+assert not any(r['type'] == 'Transporter Room' for r in n['rooms']) and 'transporter' in n.get('leaveOut', [])
+PY
+	if [ $bays = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated vehicle bays (ground with a ramp, fighters with a door, launchers and recovery runways); a transporter room on every ship unless left out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated vehicle bays or transporter rooms"
+		grep -h 'No room\|Errors' "$WORK/gen/bays.txt" "$WORK/gen/bays-build.txt" | head -4
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

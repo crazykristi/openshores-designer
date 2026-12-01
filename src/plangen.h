@@ -56,6 +56,15 @@ struct PlanGenSettings
 	// the game's swivel chairs, or an integrated desk style); empty: those
 	// that suit the look, else the style's own.
 	QString	console;
+	// Ships: vehicle bays (the user, 2026-12-01). "" the style's own (the
+	// carrier's fighter hangars, the dropship's ground bay), "none",
+	// "ground" (a bay on the lowest deck with a ramp, for bikes, SUVs and
+	// APCs), "fighters" (bays with a bay door out into space, a mirrored
+	// pair where they fit) or "both".
+	QString	bays;
+	// Fighter bays with a space vehicle launcher beside the vehicle spot and
+	// a recovery runway out of the bay door, instead of only the door.
+	bool	launchers = false;
 	// Ships: a transporter room with its console and pads on every ship;
 	// false: none, and the transporter left out of the build.
 	bool	transporter = true;

@@ -203,6 +203,8 @@ struct Canvas
 		int		outSide = TRI_S;
 		bool	space = true;
 		QString	exit = "none";		// The bay door's way down (PlanDoor::exit).
+		bool	launcher = false;	// A space vehicle launcher beside the spot, a recovery runway out of the door.
+		bool	along = false;		// The vehicle stands along the outside wall, not facing out of it (a shallow bay).
 	};
 	QList<Bay>			bays;
 	void AddBay(int deck, int x0, int y0, int x1, int y1, int outSide, bool space, const QString& exit)
@@ -1481,7 +1483,9 @@ void StyleCarrier(Canvas& cv, const StyleInput& in)
 	Rng& rng = *in.rng;
 	const int decks = 4;
 	const int n = qBound(1, in.s->towers > 0 ? in.s->towers : rng.Chance(.3) ? 3 : 2, 3);	// Flight decks.
-	const int bw = 10, gap = 3, pod = 3;		// A hangar's width, between the decks, an engine pod's.
+	// A hangar's width (with launchers, room for one beside the vehicle
+	// spot), between the decks, an engine pod's.
+	const int bw = in.s->launchers ? 18 : 10, gap = 3, pod = 3;
 	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 300, in.cellFeet, 44);
 	cv.D = n * bw + (n - 1) * gap + 2 * (pod + 1);
 	cv.decks.resize(decks + 1);
@@ -2383,11 +2387,16 @@ struct Builder
 	QVector<int>			hallRoom;
 	QVector<QList<Region> >	regions;
 	int					doorRow = 1, windowRow = 1;
+	// The bays: the style's, then those asked for (AutoBays).
+	QList<Canvas::Bay>	bays;
+	QString				wantBays;			// PlanGenSettings::bays.
+	bool				launchers = false;
 	int					transporter = -1;	// Ships: -1 as the template has it, 0 none, 1 one.
+	int					baysMissing = 0;	// Bays asked for that found no room.
 	// For the score.
 	int					floorCells = 0, roomCells = 0, lostCells = 0, stairFailures = 0, noEntrance = 0;
 
-	Builder(TriPlan& p, const Canvas& c, Rng& r, bool b, QStringList& l) : plan(p), cv(c), rng(r), building(b), log(l) {}
+	Builder(TriPlan& p, const Canvas& c, Rng& r, bool b, QStringList& l) : plan(p), cv(c), rng(r), building(b), log(l), bays(c.bays) {}
 
 	QPoint G(int x, int y) const { return QPoint(x + kMargin, y + kMargin); }	// Footprint to grid cell.
 
@@ -2495,8 +2504,9 @@ struct Builder
 								solid[d].insert(QPoint(cx, cy));
 			}
 		// Bays: rooms of their own.
+		AutoBays();
 		bay.resize(decks);
-		for(const Canvas::Bay& by : cv.bays)
+		for(const Canvas::Bay& by : bays)
 			if(by.deck < decks)
 				for(int y = by.cells.top(); y <= by.cells.bottom(); ++y)
 					for(int x = by.cells.left(); x <= by.cells.right(); ++x)
@@ -3534,7 +3544,7 @@ struct Builder
 	void Bays()
 	{
 		QHash<QString, int> counts;
-		for(const Canvas::Bay& by : cv.bays)
+		for(const Canvas::Bay& by : bays)
 		{
 			const int d = by.deck;
 			if(d >= plan.Decks())
@@ -3587,7 +3597,7 @@ struct Builder
 			// The bay door: the cells along the outside wall, but the end ones.
 			QList<QPoint> wall;
 			for(const QPoint& c : cells)
-				if(Outside(d, c, by.outSide))
+				if(OuterWall(d, c, by.outSide))
 					wall << c;
 			const bool alongX = by.outSide == TRI_S || by.outSide == TRI_N;
 			std::sort(wall.begin(), wall.end(), [alongX](const QPoint& a, const QPoint& b) {
@@ -3619,10 +3629,365 @@ struct Builder
 			spot.cx = int(std::round(mid.x()));
 			spot.cy = int(std::round(mid.y()));
 			spot.space = by.space;
-			const int facing = by.outSide == TRI_E ? 0 : by.outSide == TRI_N ? 1 : by.outSide == TRI_W ? 2 : 3;
+			const bool alongWallX = by.outSide == TRI_S || by.outSide == TRI_N;
+			const int out = by.outSide == TRI_E ? 0 : by.outSide == TRI_N ? 1 : by.outSide == TRI_W ? 2 : 3;
+			const int facing = by.along ? (alongWallX ? 0 : 1) : out;		// Fore, or to port, along the wall.
+			const double wide = alongWallX ? by.cells.width() : by.cells.height();
+			if(by.space && by.launcher && wide * plan.cellFeet >= 84)
+			{
+				// The launcher in one half along the bay door, the vehicle
+				// spot in the other, both facing out; the recovery runway
+				// from the middle of the door's outside, out the same way.
+				const double q = wide / 4;
+				PlanParking launcher = spot;
+				(alongWallX ? spot.cx : spot.cy) = int(std::round((alongWallX ? mid.x() : mid.y()) - q));
+				(alongWallX ? launcher.cx : launcher.cy) = int(std::round((alongWallX ? mid.x() : mid.y()) + q));
+				launcher.launcher = true;
+				SetParkingFacing(launcher, out);
+				plan.parking << launcher;
+				PlanParking recovery;
+				recovery.deck = d;
+				recovery.recovery = true;
+				recovery.space = true;
+				recovery.cx = by.outSide == TRI_E ? G(by.cells.right(), 0).x() + 1 : by.outSide == TRI_W ? G(by.cells.left(), 0).x()
+						: int(std::round(mid.x()));
+				recovery.cy = by.outSide == TRI_N ? G(0, by.cells.bottom()).y() + 1 : by.outSide == TRI_S ? G(0, by.cells.top()).y()
+						: int(std::round(mid.y()));
+				SetParkingFacing(recovery, out);
+				plan.parking << recovery;
+			}
 			SetParkingFacing(spot, facing);
 			plan.parking << spot;
 		}
+	}
+
+	// Whether a cell of deck 'd' is a stair or ladder cell.
+	bool CoreHas(int d, const QPoint& p) const
+	{
+		for(const Core& c : cv.cores)
+			if(d >= c.deckLo && d <= c.deckHi && CoreCells(c).contains(p))
+				return true;
+		return false;
+	}
+
+	// The bays asked for (PlanGenSettings::bays), on top of or instead of
+	// the style's: the style's of a kind not wanted go; a ground bay on the
+	// lowest deck at the stern or a side, a fighter bay (and its mirror
+	// image where that fits) on the lowest deck it fits on, at a side. Each
+	// a box of whole cells against a straight outside wall, beside a
+	// corridor, clear of the stairs, the way in and the slopes. Called with
+	// the corridors and solids drawn, before the bays are taken out of the
+	// corridors.
+	void AutoBays()
+	{
+		if(building)
+			return;
+		const bool fighterLaunch = launchers;
+		for(Canvas::Bay& by : bays)
+			if(by.space && fighterLaunch)
+				by.launcher = true;
+		if(wantBays.isEmpty())
+			return;
+		const bool ground = wantBays == "ground" || wantBays == "both";
+		const bool fighters = wantBays == "fighters" || wantBays == "both";
+		for(int i = bays.size() - 1; i >= 0; --i)
+			if(bays.at(i).space ? !fighters : !ground)
+				bays.removeAt(i);
+		const int decks = plan.Decks();
+		// Cells to keep clear of: the stairs, the way in, the bays there are.
+		QVector<QSet<QPoint> > keep(decks);
+		for(const Core& c : cv.cores)
+			for(int d = c.deckLo; d <= c.deckHi && d < decks; ++d)
+				for(const QPoint& p : CoreCells(c))
+					for(int dy = -1; dy <= 1; ++dy)
+						for(int dx = -1; dx <= 1; ++dx)
+							keep[d].insert(p + QPoint(dx, dy));
+		for(const Canvas::Passage& pa : cv.passages)
+			if(pa.deck < decks)
+				for(QPoint c = G(pa.from.x(), pa.from.y()); Whole(pa.deck, c); c += pa.step)
+					keep[pa.deck].insert(c);
+		auto taken = [&](int d, const QPoint& c) {
+			for(const Canvas::Bay& by : bays)
+				if(by.deck == d && QRect(G(by.cells.left(), by.cells.top()), G(by.cells.right(), by.cells.bottom())).contains(c))
+					return true;
+			return false;
+		};
+		const double cf = plan.cellFeet;
+		auto cellsFor = [cf](double feet) { return int(std::ceil(feet / cf)); };
+		// The corridor cells joined to the stairs on deck 'd', without 'gone'
+		// and with 'extra'.
+		// Less 100000 for each group of stairs not joined to the others (the
+		// twin hull's two hulls are joined by corridors: a bay must not cut
+		// them apart).
+		auto joined = [&](int d, const QSet<QPoint>& gone, const QSet<QPoint>& extra) {
+			QSet<QPoint> seen;
+			int groups = 0;
+			for(const Core& c : cv.cores)
+				if(d >= c.deckLo && d <= c.deckHi)
+					for(const QPoint& seed : CoreCells(c))
+					{
+						if(seen.contains(seed))
+							continue;
+						++groups;
+						QList<QPoint> todo;
+						seen.insert(seed);
+						todo << seed;
+						while(!todo.isEmpty())
+						{
+							const QPoint p = todo.takeLast();
+							for(int k = 0; k < 4; ++k)
+							{
+								const QPoint q = p + kSteps[k];
+								if(!seen.contains(q) && !gone.contains(q)
+										&& (corridor.at(d).contains(q) || extra.contains(q) || CoreHas(d, q)))
+								{
+									seen.insert(q);
+									todo << q;
+								}
+							}
+						}
+					}
+			int n = 0;
+			for(const QPoint& p : seen)
+				n += corridor.at(d).contains(p) ? 1 : 0;
+			return n - 100000 * groups;
+		};
+		// A way round a bay that cuts a corridor: two rows along its inner
+		// side, two cells past each end. Empty when it does not fit.
+		auto detour = [&](int d, int side, const QList<QPoint>& cells, int width, int depth) {
+			QSet<QPoint> way;
+			if(cells.isEmpty())
+				return way;
+			const QPoint n = kSteps[side], t = kSteps[(side + 1) % 4], c0 = cells.first();
+			const QSet<QPoint> in(cells.begin(), cells.end());
+			for(int j = depth; j < depth + 2; ++j)
+				for(int i = -2; i < width + 2; ++i)
+				{
+					const QPoint c = c0 + t * i - n * j;
+					if(in.contains(c) || corridor.at(d).contains(c))
+						continue;
+					if(!Whole(d, c) || solid.at(d).contains(c) || BySlope(d, c) || taken(d, c))
+						return QSet<QPoint>();
+					way.insert(c);
+				}
+			return way;
+		};
+		QVector<QSet<QPoint> > ways(decks);		// The detours taken, added to the corridors with the bays.
+		// The box of 'width' cells along the wall on 'side' and 'depth' in
+		// from it, from wall cell 'c0' on: its cells, or none when it does
+		// not fit; 'hall' the corridor cells it takes.
+		auto box = [&](int d, int side, const QPoint& c0, int width, int depth, int& hall) {
+			QList<QPoint> cells;
+			const QPoint n = kSteps[side], t = kSteps[(side + 1) % 4];
+			hall = 0;
+			for(int j = 0; j < depth; ++j)
+				for(int i = 0; i < width; ++i)
+				{
+					const QPoint c = c0 + t * i - n * j;
+					// The wall row against the outside, or a cell of a slanted
+					// side only partly hull (OuterWall); the rest clear of
+					// those.
+					if(!Whole(d, c) || solid.at(d).contains(c) || keep.at(d).contains(c) || (j > 0 && BySlope(d, c))
+							|| taken(d, c) || (j == 0 && !OuterWall(d, c, side)))
+						return QList<QPoint>();
+					hall += corridor.at(d).contains(c) ? 1 : 0;
+					cells << c;
+				}
+			// A corridor beside it for its door.
+			const QSet<QPoint> in = QSet<QPoint>(cells.begin(), cells.end());
+			for(const QPoint& c : cells)
+				for(int k = 0; k < 4; ++k)
+					if(corridor.at(d).contains(c + kSteps[k]) && !in.contains(c + kSteps[k]))
+						return cells;
+			return QList<QPoint>();
+		};
+		// The best box on deck 'd': sides in the order given, nearest the
+		// middle of the hull along that wall, taking as few corridor cells
+		// as it can and only where the rest of the corridors stay joined to
+		// the stairs.
+		auto best = [&](int d, const QList<int>& sides, int width, int depth, int& side, QSet<QPoint>& way) {
+			struct Cand { double score; int side; QList<QPoint> cells; int hall; };
+			QList<Cand> cands;
+			for(int si = 0; si < sides.size(); ++si)
+			{
+				const int sd = sides.at(si);
+				for(int cy = 0; cy < plan.Depth(); ++cy)
+					for(int cx = 0; cx < plan.Width(); ++cx)
+					{
+						const QPoint c0(cx, cy);
+						if(!Whole(d, c0) || !OuterWall(d, c0, sd))
+							continue;
+						int hall = 0;
+						const QList<QPoint> cells = box(d, sd, c0, width, depth, hall);
+						if(cells.isEmpty())
+							continue;
+						QPointF mid;
+						for(const QPoint& c : cells)
+							mid += QPointF(c);
+						mid /= cells.size();
+						const bool alongX = sd == TRI_S || sd == TRI_N;
+						const double off = alongX ? std::fabs(mid.x() - plan.Width() * .4) : std::fabs(mid.y() - plan.Depth() / 2.0);
+						cands << Cand{ si * 1000 + hall * 4 + off, sd, cells, hall };
+					}
+			}
+			std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) { return x.score < y.score; });
+			const int before = joined(d, QSet<QPoint>(), ways.at(d));
+			for(int i = 0; i < cands.size() && i < 40; ++i)
+			{
+				const Cand& cd = cands.at(i);
+				way.clear();
+				if(cd.hall > 0)
+				{
+					const QSet<QPoint> gone(cd.cells.begin(), cd.cells.end());
+					int lost = 0;
+					for(const QPoint& c : cd.cells)
+						lost += corridor.at(d).contains(c) ? 1 : 0;
+					if(joined(d, gone, ways.at(d)) < before - lost)
+					{
+						// It cuts corridors off the stairs: a way round it?
+						way = detour(d, cd.side, cd.cells, width, depth);
+						if(way.isEmpty() || joined(d, gone, ways.at(d) + way) < before - lost)
+							continue;
+					}
+				}
+				side = cd.side;
+				return cd.cells;
+			}
+			return QList<QPoint>();
+		};
+		auto add = [&](int d, int side, const QList<QPoint>& cells, bool space, bool along) {
+			int x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
+			for(const QPoint& c : cells)
+			{
+				x0 = qMin(x0, c.x());
+				y0 = qMin(y0, c.y());
+				x1 = qMax(x1, c.x());
+				y1 = qMax(y1, c.y());
+			}
+			Canvas::Bay by;
+			by.deck = d;
+			by.cells = QRect(QPoint(x0 - kMargin, y0 - kMargin), QPoint(x1 - kMargin, y1 - kMargin));
+			by.outSide = side;
+			by.space = space;
+			by.exit = space ? "none" : "ramp";
+			by.launcher = space && fighterLaunch && !along;
+			by.along = along;
+			bays << by;
+		};
+		bool haveGround = false, haveFighters = false;
+		for(const Canvas::Bay& by : bays)
+			(by.space ? haveFighters : haveGround) = true;
+		if(ground && !haveGround)
+		{
+			// A ground vehicle spot is 12 by 6 m (an APC, an SUV, a bike).
+			// Facing out of the bay door, or else standing along it.
+			int side = 0;
+			bool along = false;
+			QSet<QPoint> way;
+			QList<QPoint> cells = best(0, { TRI_W, TRI_S, TRI_N }, cellsFor(26), cellsFor(45), side, way);
+			if(cells.isEmpty())
+			{
+				cells = best(0, { TRI_W, TRI_S, TRI_N }, cellsFor(45), cellsFor(26), side, way);
+				along = true;
+			}
+			if(cells.isEmpty())
+			{
+				log << "No room on the lowest deck for a ground vehicle bay with a ramp.";
+				++baysMissing;
+			}
+			else
+			{
+				add(0, side, cells, false, along);
+				ways[0] += way;
+			}
+		}
+		if(fighters && !haveFighters)
+		{
+			// A space vehicle spot (and a launcher) is 17 by 12 m.
+			const int width = cellsFor(fighterLaunch ? 88 : 44), depth = cellsFor(62);
+			bool placed = false;
+			for(int d = 0; d < decks && !placed; ++d)
+			{
+				if(!cv.decks.at(d).rooms)
+					continue;
+				// Facing out of the bay door (a launcher must), or else
+				// standing along it.
+				int side = 0;
+				bool along = false;
+				QSet<QPoint> way;
+				QList<QPoint> cells = best(d, { TRI_S, TRI_N, TRI_W }, width, depth, side, way);
+				if(cells.isEmpty())
+				{
+					cells = best(d, { TRI_S, TRI_N, TRI_W }, cellsFor(62), cellsFor(44), side, way);	// No launcher: it must face out.
+					along = true;
+				}
+				if(cells.isEmpty())
+					continue;
+				add(d, side, cells, true, along);
+				ways[d] += way;
+				placed = true;
+				// Its mirror image on the other side, where it fits.
+				if(side == TRI_S || side == TRI_N)
+				{
+					const int other = side == TRI_S ? TRI_N : TRI_S;
+					QList<QPoint> mirrored;
+					bool fits = true;
+					for(const QPoint& c : cells)
+					{
+						const QPoint m(c.x(), plan.Depth() - 1 - c.y());
+						fits = fits && Whole(d, m) && !solid.at(d).contains(m) && !keep.at(d).contains(m)
+								&& (OuterWall(d, m, other) || !BySlope(d, m)) && !taken(d, m);
+						mirrored << m;
+					}
+					bool wall = false;
+					for(const QPoint& m : mirrored)
+						wall = wall || OuterWall(d, m, other);
+					if(fits && wall)
+					{
+						// Its corridors stay joined to the stairs, the first
+						// bay's cells gone too.
+						QSet<QPoint> gone(mirrored.begin(), mirrored.end());
+						int lost = 0;
+						for(const QPoint& m : mirrored)
+							lost += corridor.at(d).contains(m) ? 1 : 0;
+						for(const QPoint& c : cells)
+						{
+							gone.insert(c);
+							lost += corridor.at(d).contains(c) ? 1 : 0;
+						}
+						QSet<QPoint> first(cells.begin(), cells.end());
+						int lostFirst = 0;
+						for(const QPoint& c : cells)
+							lostFirst += corridor.at(d).contains(c) ? 1 : 0;
+						const int need = joined(d, first, ways.at(d)) - (lost - lostFirst);
+						QSet<QPoint> way2;
+						bool ok = joined(d, gone, ways.at(d)) >= need;
+						if(!ok)
+						{
+							// Its own way round, as the first's mirror image.
+							for(const QPoint& w : ways.at(d))
+								way2.insert(QPoint(w.x(), plan.Depth() - 1 - w.y()));
+							way2 -= gone;
+							ok = joined(d, gone, ways.at(d) + way2) >= need;
+							for(const QPoint& w : way2)
+								ok = ok && Whole(d, w) && !solid.at(d).contains(w) && !taken(d, w);
+						}
+						if(ok)
+						{
+							add(d, other, mirrored, true, along);
+							ways[d] += way2;
+						}
+					}
+				}
+			}
+			if(!placed)
+			{
+				log << "No room for a fighter bay on any deck.";
+				++baysMissing;
+			}
+		}
+		for(int d = 0; d < decks; ++d)
+			corridor[d] += ways.at(d);
 	}
 
 	bool Outside(int deck, const QPoint& c, int side) const
@@ -4195,6 +4560,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	const TriPlan base = plan;
 	const Rng start = rng;
 	int floorCells = 0, roomCells = 0, stairFailures = 0, noEntrance = 0, rooms = 0, hullCells = 0, usedCells = 0, hallCells = 0;
+	int baysMissing = 0;
 	QStringList missing;
 	int attempt = 0;
 	for(;; ++attempt)
@@ -4215,6 +4581,8 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 
 		Builder b(plan, c, rng, building, log);
 		b.stairCells = in.stairCells;
+		b.wantBays = s.bays;
+		b.launchers = s.launchers;
 		b.transporter = s.transporter ? 1 : 0;
 		b.volume = !building;
 		b.Hull();
@@ -4241,6 +4609,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		roomCells = b.roomCells;
 		stairFailures = b.stairFailures;
 		noEntrance = b.noEntrance;
+		baysMissing = b.baysMissing;
 		hullCells = b.hullCells;
 		usedCells = b.usedCells;
 		hallCells = 0;
@@ -4281,6 +4650,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		// Ships: every room the crew needs, short halls, the most volume.
 		const double used = hullCells > 0 ? double(usedCells) / hullCells : 1;
 		t.score = 60 * missing.size() + 300 * stairFailures + 500 * noEntrance + (rooms == 0 ? 1000 : 0) + 40 * used
+				+ 150 * baysMissing
 				+ .02 * hallCells;
 		t.summary = QString("%1 decks, %2 rooms, %3 % of the hull in rooms and halls, %4 % volume").arg(decks).arg(rooms)
 				.arg(qRound(used * 100)).arg(100 - qRound(used * 100));

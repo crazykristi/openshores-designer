@@ -2463,6 +2463,97 @@ struct Builder
 		}
 	}
 
+	// A central shaft (the user, 2026-12-01): a ship's one set of ladders
+	// moved to where it is nearest the middle of the hull of its decks, as
+	// long as it stands on whole cells of every deck it joins (no solid, no
+	// bay) beside a corridor on each; the turbolift goes beside it
+	// (PlaceLift), so the two make one shaft. 'mine' is the canvas this
+	// builder reads (cv), to change. After Hull.
+	void CentreShaft(Canvas& mine)
+	{
+		if(&mine != &cv || building || mine.cores.size() != 1 || mine.cores.first().stairs)
+			return;
+		Core& c = mine.cores.first();
+		const int lo = c.deckLo, hi = qMin(c.deckHi, plan.Decks() - 1);
+		QVector<QSet<QPoint> > hall(plan.Decks()), solidCells(plan.Decks());
+		for(int d = lo; d <= hi; ++d)
+		{
+			for(const QRect& r : cv.decks.at(d).corridors)
+				for(int y = r.top(); y <= r.bottom(); ++y)
+					for(int x = r.left(); x <= r.right(); ++x)
+						hall[d].insert(G(x, y));
+			const QPointF origin = plan.Corner(0, 0);
+			for(const QPolygonF& poly : cv.decks.at(d).solid)
+			{
+				const QPolygonF p = poly.translated(kMargin, kMargin);
+				for(int cy = 0; cy < plan.Depth(); ++cy)
+					for(int cx = 0; cx < plan.Width(); ++cx)
+						for(int k = 0; k < 4; ++k)
+							if(Inside(p, (plan.TriCentre(TriRef(d, cx, cy, k)) - origin) / plan.cellFeet))
+								solidCells[d].insert(QPoint(cx, cy));
+			}
+		}
+		// The middle: of the cells whole on every deck it joins, else of all
+		// its decks' cells.
+		QPointF mid;
+		int n = 0;
+		for(int cy = 0; cy < plan.Depth(); ++cy)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+			{
+				bool all = true;
+				for(int d = lo; d <= hi && all; ++d)
+					all = Whole(d, QPoint(cx, cy));
+				if(all)
+				{
+					mid += QPointF(cx + .5, cy + .5);
+					++n;
+				}
+			}
+		if(n == 0)
+			return;
+		mid /= n;
+		auto fits = [&](int x, int y) {
+			for(int d = lo; d <= hi; ++d)
+			{
+				bool byHall = false;
+				for(int i = 0; i < 2; ++i)
+				{
+					const QPoint p = G(x + i, y);
+					if(!Whole(d, p) || solidCells.at(d).contains(p))
+						return false;
+					for(const Canvas::Bay& by : bays)
+						if(by.deck == d && by.cells.contains(QPoint(x + i, y)))
+							return false;
+					byHall = byHall || hall.at(d).contains(p);
+					for(const QPoint& st : kSteps)
+						byHall = byHall || hall.at(d).contains(p + st);
+				}
+				if(!byHall)
+					return false;
+			}
+			return true;
+		};
+		int bx = c.x, by = c.y;
+		double best = std::hypot(G(c.x, c.y).x() + 1 - mid.x(), G(c.x, c.y).y() + .5 - mid.y());
+		for(int y = -kMargin; y < plan.Depth() - kMargin; ++y)
+			for(int x = -kMargin; x < plan.Width() - kMargin - 1; ++x)
+			{
+				const double dist = std::hypot(G(x, y).x() + 1 - mid.x(), G(x, y).y() + .5 - mid.y());
+				if(dist < best - 1e-9 && fits(x, y))
+				{
+					best = dist;
+					bx = x;
+					by = y;
+				}
+			}
+		if(bx != c.x || by != c.y)
+		{
+			c.x = bx;
+			c.y = by;
+			log << "The ladders moved to the middle of the hull, a shaft with the turbolift beside them.";
+		}
+	}
+
 	// The cells of a core on its decks: stairs two lanes of stairCells + 2,
 	// ladders two cells.
 	QList<QPoint> CoreCells(const Core& c) const
@@ -4629,6 +4720,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		b.weaponBay = s.weapons ? 1 : 0;
 		b.volume = !building;
 		b.Hull();
+		b.CentreShaft(c);
 		b.Corridors();
 		if(!building)
 			b.Lifts();

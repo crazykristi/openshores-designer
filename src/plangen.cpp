@@ -1721,13 +1721,13 @@ void StyleSpaceplane(Canvas& cv, const StyleInput& in)
 		 << QPointF(cv.W - nose, yc + 4) << QPointF(0, yc + 4);
 	cv.Poly(0, body);
 	cv.Corridor(0, 4, yc - 1, cv.W - nose - 1, yc);
-	// The cockpit and the spine behind it.
-	QPolygonF top;
-	top << QPointF(3, yc - 3) << QPointF(cv.W - nose - 1, yc - 3) << QPointF(cv.W - 3, yc - 1) << QPointF(cv.W - 3, yc + 1)
-		<< QPointF(cv.W - nose - 1, yc + 3) << QPointF(3, yc + 3);
-	cv.Poly(1, top);
-	cv.Corridor(1, 5, yc - 1, cv.W - nose - 4, yc);
-	cv.ExtraPaint(PaintArgs("Canopy", "#1d3a5a", 600, .8), 1, Rect(cv.W - nose - 3, yc - 3, cv.W - 3, yc + 3));
+	// The spine, and the cockpit at its front: a block with a flat front
+	// and straight sides over the nose, so that the bridge fills it and has
+	// windows across the front and down both sides.
+	cv.Poly(1, Rect(3, yc - 3, cv.W - nose, yc + 3));
+	cv.Poly(1, Rect(cv.W - nose - 1, yc - 2, cv.W - 3, yc + 2));
+	cv.Corridor(1, 5, yc - 1, cv.W - nose - 2, yc);
+	cv.ExtraPaint(PaintArgs("Canopy", "#1d3a5a", 600, .8), 1, Rect(cv.W - nose - 1, yc - 2, cv.W - 3, yc + 2));
 	cv.bandDecks << 1;
 	// Delta wings, from the stern to past the middle.
 	const int root = qMax(10, int(cv.W * rng.Range(.55, .65)));
@@ -3003,6 +3003,135 @@ struct Builder
 		r.cells = cells;
 	}
 
+	// Any hull on the deck.
+	bool HasHull(int d) const
+	{
+		return d >= 0 && d < cv.decks.size() && !cv.decks.at(d).hull.isEmpty();
+	}
+
+	// The deck's cells with any hull.
+	int HullCells(int d) const
+	{
+		int n = 0;
+		for(int cy = 0; cy < plan.Depth(); ++cy)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+				for(int k = 0; k < 4; ++k)
+					if(plan.Hull(TriRef(d, cx, cy, k)))
+					{
+						++n;
+						break;
+					}
+		return n;
+	}
+
+	// A cell that a slanted side drawn as one straight line (not 45
+	// degrees) passes through a corner of: a room there would reach out of
+	// the hull.
+	bool NearCutSide(int d, const QPoint& q) const
+	{
+		const QPointF c(q.x() + .5, q.y() + .5);
+		for(const PlanLine& l : plan.lines)
+		{
+			if(d < qMin(l.deck0, l.deck1) || d > qMax(l.deck0, l.deck1))
+				continue;
+			const QPointF a(l.x0, l.y0), b(l.x1, l.y1), ab = b - a;
+			const double len2 = QPointF::dotProduct(ab, ab);
+			const double t = len2 > 0 ? qBound(0.0, QPointF::dotProduct(c - a, ab) / len2, 1.0) : 0;
+			const QPointF p = a + ab * t;
+			if(std::hypot(c.x() - p.x(), c.y() - p.y()) < .72)
+				return true;
+		}
+		return false;
+	}
+
+	// The bridge sees out: rooms keep a cell back from a slanted side of
+	// the hull, so the bridge takes the free cells between it and the hull
+	// wall (two rounds), and has windows there; not where a cut side passes
+	// through a cell's corner, nor under a deck above that does not cover
+	// the cell (the hull slopes in there), but under a broad cap with no
+	// rooms (a crown) for the view.
+	void ReachOut(int d, Region& r)
+	{
+		QSet<QPoint> mine(r.cells.begin(), r.cells.end());
+		// Rooms already given keep their cells; the others (not given yet)
+		// keep their doors, and lose to the bridge what it takes.
+		QSet<QPoint> taken;
+		for(const Region& o : regions.at(d))
+			if(&o != &r && o.alive)
+			{
+				if(o.room >= 0)
+					for(const QPoint& p : o.cells)
+						taken.insert(p);
+				taken.insert(o.door);
+			}
+		for(int round = 0; round < 2; ++round)
+		{
+			QList<QPoint> add;
+			for(const QPoint& p : mine)
+				for(const QPoint& st : kSteps)
+				{
+					const QPoint q = p + st;
+					if(mine.contains(q) || taken.contains(q) || !Whole(d, q) || corridor.at(d).contains(q)
+							|| solid.at(d).contains(q) || bay.at(d).contains(q) || lift.value(d).contains(q)
+							|| plan.CellRoom(d, q.x(), q.y()) >= 0 || NearCutSide(d, q)
+							|| (d + 1 < plan.Decks() && HasHull(d + 1) && !Whole(d + 1, q)
+								&& (cv.decks.at(d + 1).rooms || 2 * HullCells(d + 1) < HullCells(d))))
+						continue;
+					// Towards the hull: a cell beside the outside or a cut cell,
+					// or one more on the way to such a cell.
+					bool near = false;
+					for(int sd = 0; sd < 4 && !near; ++sd)
+						near = OuterWall(d, q, sd) || (round == 0 && !Whole(d, q + kSteps[sd]) && !mine.contains(q + kSteps[sd]));
+					for(int sd = 0; sd < 4 && !near && round == 0; ++sd)
+						for(int sd2 = 0; sd2 < 4 && !near; ++sd2)
+							near = OuterWall(d, q + kSteps[sd], sd2) && Whole(d, q + kSteps[sd]) && !taken.contains(q + kSteps[sd]);
+					if(near)
+						add << q;
+				}
+			if(add.isEmpty())
+				break;
+			for(const QPoint& q : add)
+				if(!mine.contains(q))
+				{
+					mine.insert(q);
+					r.cells << q;
+				}
+		}
+		// The rooms not given yet: without what the bridge took, and only the
+		// part still joined to their doors.
+		for(Region& o : regions[d])
+		{
+			if(&o == &r || !o.alive || o.room >= 0)
+				continue;
+			QSet<QPoint> left;
+			for(const QPoint& p : o.cells)
+				if(!mine.contains(p))
+					left.insert(p);
+			QSet<QPoint> joined;
+			QList<QPoint> todo;
+			if(left.contains(o.door))
+			{
+				todo << o.door;
+				joined.insert(o.door);
+			}
+			while(!todo.isEmpty())
+			{
+				const QPoint p = todo.takeLast();
+				for(const QPoint& st : kSteps)
+					if(left.contains(p + st) && !joined.contains(p + st))
+					{
+						joined.insert(p + st);
+						todo << p + st;
+					}
+			}
+			QList<QPoint> cells;
+			for(const QPoint& p : o.cells)
+				if(joined.contains(p))
+					cells << p;
+			o.cells = cells;
+		}
+	}
+
 	// Ships, volume first: the rooms the crew and the template need, each
 	// of about the size it needs, in the regions that suit it; the other
 	// regions stay empty hull, volume for the ship's systems.
@@ -3094,6 +3223,8 @@ struct Builder
 			const Free fr = spare.takeAt(best);
 			Region& r = regions[fr.deck][fr.index];
 			Trim(r, n.cells, n.place == 0);
+			if(n.type == "Bridge")
+				ReachOut(fr.deck, r);
 			PaintRegion(fr.deck, r, AddRoom(n.type, ++counts[n.type]));
 		}
 		// The rest is volume.

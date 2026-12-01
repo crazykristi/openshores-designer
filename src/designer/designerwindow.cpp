@@ -1700,6 +1700,36 @@ QWidget* DesignerWindow::MakeRoomPage()
 	shipTexForm->addRow("Doors", m_shipDoorTex);
 	for(QComboBox* box : { m_shipWallTex, m_shipFloorTex, m_shipCeilingTex, m_shipDoorTex })
 		connect(box, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
+	{
+		// The user's own defaults: what new and generated plans start with.
+		QWidget* row = new QWidget;
+		QHBoxLayout* lay = new QHBoxLayout(row);
+		lay->setContentsMargins(0, 0, 0, 0);
+		QPushButton* save = new QPushButton("Save as my defaults");
+		save->setToolTip("New ships, fighters and buildings, plans made from a model and generated plans start with "
+				"these four textures from now on (plans you open keep their own).");
+		QPushButton* clear = new QPushButton("Clear my defaults");
+		clear->setToolTip("New plans start with the usual look again.");
+		lay->addWidget(save);
+		lay->addWidget(clear);
+		lay->addStretch();
+		shipTexForm->addRow(row);
+		connect(save, &QPushButton::clicked, this, [this]() {
+			QSettings settings;
+			settings.setValue("designer/defaultWallTex", m_shipWallTex->currentData().toInt());
+			settings.setValue("designer/defaultFloorTex", m_shipFloorTex->currentData().toInt());
+			settings.setValue("designer/defaultCeilingTex", m_shipCeilingTex->currentData().toInt());
+			settings.setValue("designer/defaultDoorTex", m_shipDoorTex->currentData().toInt());
+			statusBar()->showMessage("New and generated plans start with these textures from now on.", 5000);
+		});
+		connect(clear, &QPushButton::clicked, this, [this]() {
+			QSettings settings;
+			for(const char* key : { "designer/defaultWallTex", "designer/defaultFloorTex", "designer/defaultCeilingTex",
+					"designer/defaultDoorTex" })
+				settings.remove(key);
+			statusBar()->showMessage("New plans start with the usual look again.", 5000);
+		});
+	}
 	layout->addWidget(shipTexBox);
 	layout->addStretch(1);
 
@@ -3269,6 +3299,18 @@ bool DesignerWindow::ReapplyDecals(bool ask)
 	return true;
 }
 
+// The user's default textures (Rooms step, "Save as my defaults") on a new
+// or generated plan: for walls, floors, ceilings and doors, -1 (the usual
+// look) where none is saved.
+void DesignerWindow::ApplyMyTextures(TriPlan& plan) const
+{
+	QSettings settings;
+	plan.wallTex = settings.value("designer/defaultWallTex", plan.wallTex).toInt();
+	plan.floorTex = settings.value("designer/defaultFloorTex", plan.floorTex).toInt();
+	plan.ceilingTex = settings.value("designer/defaultCeilingTex", plan.ceilingTex).toInt();
+	plan.doorTex = settings.value("designer/defaultDoorTex", plan.doorTex).toInt();
+}
+
 void DesignerWindow::SetPlan(const TriPlan& plan)
 {
 	m_plan = plan;
@@ -3741,6 +3783,7 @@ void DesignerWindow::OnNew()
 		return;
 	plan.cellFeet = Feet(cellSize->value());
 	plan.Resize(length->value(), beam->value());
+	ApplyMyTextures(plan);
 	SetPlan(plan);
 	m_planFile.clear();
 	m_dirty = false;
@@ -3757,6 +3800,7 @@ void DesignerWindow::OnNewFighter()
 	plan.Resize(24, 12);
 	while(plan.Decks() < 3)
 		plan.AddDeck();
+	ApplyMyTextures(plan);
 	SetPlan(plan);
 	m_planFile.clear();
 	m_dirty = false;
@@ -3992,6 +4036,7 @@ void DesignerWindow::ApplyGenerated(const PlanGenResult& res)
 {
 	OnAboutToChange();
 	m_plan = res.plan;
+	ApplyMyTextures(m_plan);
 	m_planFile.clear();
 	m_hullShaped = false;
 	m_view->SetDeck(0);
@@ -4030,6 +4075,7 @@ void DesignerWindow::OnNewBuilding()
 	plan.Resize(qBound(8, int(ceil(fx / plan.cellFeet)) + 2, int(TriPlan::kMaxCells)), qBound(8, int(ceil(fy / plan.cellFeet)) + 2, int(TriPlan::kMaxCells)));
 	while(plan.Decks() < qBound(1, t ? t->floors : 1, 20))
 		plan.AddDeck();
+	ApplyMyTextures(plan);
 	SetPlan(plan);
 	m_planFile.clear();
 	m_dirty = false;
@@ -4661,6 +4707,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	}
 	m_importBuilding.clear();
 	m_undo << m_plan;
+	ApplyMyTextures(plan);
 	SetPlan(plan);
 	m_planFile.clear();
 	m_dirty = true;

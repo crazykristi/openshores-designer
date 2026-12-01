@@ -122,6 +122,7 @@ private slots:
 	void	OnGenerate();
 	int		ChooseGenerated(const struct PlanGenResult& res);
 	void	ApplyGenerated(const struct PlanGenResult& res);
+	void	ApplyMyTextures(TriPlan& plan) const;
 	void	OnNewFighterFromModel();
 	void	OnMetric(bool metric);
 	void	ApplyTextUnits();

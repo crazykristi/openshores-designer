@@ -3213,6 +3213,44 @@ PY
 		echo "  FAIL  generated ships"
 		head -3 "$WORK"/gen/{cruiser,wedge,freighter}.txt "$WORK/gen/tool.txt"; grep -h 'Errors' "$WORK/gen/cruiser-build.txt"
 	fi
+	# More ship layouts: each with a bridge, ladders and a way in and nearly
+	# all its floor in rooms; the carrier's hangars each a room with a space
+	# vehicle spot and a bay door out, the dropship's vehicle bay with a ramp;
+	# the carrier and the ring station built have no errors and one network
+	# of walk paths.
+	moreships=1
+	for st in saucer tailsitter carrier lance twin hauler ring dropship; do
+		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --kind ship --style $st --seed 2 --tries 1 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || moreships=0
+		grep -qE '(9[3-9]|100) % of the floor in rooms\.$' "$WORK/gen/$st.txt" || moreships=0
+		grep -q 'No ladder\|no way in\|Not placed\|no corridor beside\|no outside wall' "$WORK/gen/$st.txt" && moreships=0
+		python3 - "$WORK/gen/$st.json" $st <<'PY' || moreships=0
+import json, sys
+d, st = json.load(open(sys.argv[1])), sys.argv[2]
+assert any(r['type'] == 'Bridge' for r in d['rooms'])
+assert len(d.get('ladders', [])) >= 1
+bays = [r for r in d['rooms'] if r['type'] == 'Vehicle Bay']
+spots = d.get('parking', [])
+exits = [x.get('exit') for x in d['doors'] if x.get('exit')]
+if st == 'carrier':
+    assert len(bays) >= 1 and len(spots) == len(bays) and all(s['kind'] == 'space' for s in spots)
+    assert exits.count('none') >= 8 * len(bays)
+if st == 'dropship':
+    assert len(bays) == 1 and len(spots) == 1 and spots[0]['kind'] == 'ground' and exits.count('ramp') >= 4
+PY
+	done
+	for st in carrier ring; do
+		"$SHIPGEN" build-plan "$WORK/gen/$st.json" --out "$WORK/gen/$st.SoH" > "$WORK/gen/$st-build.txt" 2>&1
+		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || moreships=0
+		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || moreships=0
+	done
+	if [ $moreships = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated ships of the further layouts"
+		head -1 "$WORK"/gen/{saucer,tailsitter,carrier,lance,twin,hauler,ring,dropship}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring}-build.txt
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

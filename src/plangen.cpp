@@ -159,6 +159,52 @@ struct Canvas
 	{
 		decks[deck].corridors << QRect(QPoint(qMin(x0, x1), qMin(y0, y1)), QPoint(qMax(x0, x1), qMax(y0, y1)));
 	}
+	// A corridor round a ring, about two cells wide: the cells whose
+	// middles are between r - 1 and r + 1 from (cx, cy).
+	void RingCorridor(int deck, double cx, double cy, double r)
+	{
+		for(int y = int(std::floor(cy - r - 2)); y <= int(cy + r + 2); ++y)
+			for(int x = int(std::floor(cx - r - 2)); x <= int(cx + r + 2); ++x)
+			{
+				const double d = std::hypot(x + .5 - cx, y + .5 - cy);
+				if(d >= r - 1 && d < r + 1)
+					Corridor(deck, x, y, x, y);
+			}
+	}
+	// A round hall: the cells whose middles are within r of (cx, cy).
+	void RoundHall(int deck, double cx, double cy, double r)
+	{
+		for(int y = int(std::floor(cy - r - 1)); y <= int(cy + r + 1); ++y)
+			for(int x = int(std::floor(cx - r - 1)); x <= int(cx + r + 1); ++x)
+				if(std::hypot(x + .5 - cx, y + .5 - cy) < r)
+					Corridor(deck, x, y, x, y);
+	}
+	// A room of its own, kept out of the rooms cut off the corridors: a
+	// hangar or a vehicle bay. It gets a door onto the corridor beside it, a
+	// bay door (doors side by side in one row) in its outside wall on
+	// 'outSide' (TRI_S...), and a vehicle spot in its middle facing out of
+	// that door: a space vehicle's, or a ground vehicle's.
+	struct Bay
+	{
+		int		deck = 0;
+		QRect	cells;				// Footprint cells, inclusive.
+		QString	type = "Vehicle Bay";
+		int		outSide = TRI_S;
+		bool	space = true;
+		QString	exit = "none";		// The bay door's way down (PlanDoor::exit).
+	};
+	QList<Bay>			bays;
+	void AddBay(int deck, int x0, int y0, int x1, int y1, int outSide, bool space, const QString& exit)
+	{
+		Bay b;
+		b.deck = deck;
+		b.cells = QRect(QPoint(x0, y0), QPoint(x1, y1));
+		b.outSide = outSide;
+		b.space = space;
+		b.exit = exit;
+		bays << b;
+	}
+	QString				entranceExit;	// The way in's way down (PlanDoor::exit); empty: the usual.
 };
 
 // A corridor two cells wide along x through the middle of a box, with room
@@ -417,6 +463,25 @@ QPolygonF Oct(double cx, double cy, double r)
 	QPolygonF p;
 	p << QPointF(cx - r + c, cy - r) << QPointF(cx + r - c, cy - r) << QPointF(cx + r, cy - r + c) << QPointF(cx + r, cy + r - c)
 	  << QPointF(cx + r - c, cy + r) << QPointF(cx - r + c, cy + r) << QPointF(cx - r, cy + r - c) << QPointF(cx - r, cy - r + c);
+	return p;
+}
+
+// A round outline of 16 sides on whole cells, 'r' cells from (cx, cy) to the
+// middle of each side, with straight sides across the ends of both axes (a
+// bridge's front wall, a door).
+QPolygonF Disc(double cx, double cy, double r)
+{
+	QPolygonF p;
+	const double R = r / std::cos(M_PI / 16);
+	for(int k = 0; k < 16; ++k)
+	{
+		const double a = (k + .5) * M_PI / 8;
+		const QPointF q(std::round(cx + R * std::cos(a)), std::round(cy + R * std::sin(a)));
+		if(p.isEmpty() || p.last() != q)
+			p << q;
+	}
+	if(p.size() > 1 && p.first() == p.last())
+		p.removeLast();
 	return p;
 }
 
@@ -1035,6 +1100,384 @@ void StyleFreighter(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, int(cv.W * .5), int(yc) - 2, 0, -1);
 }
 
+// Ladders joining decks lo to hi: two cells along x from (x, y).
+void AddLadders(Canvas& cv, int lo, int hi, int x, int y)
+{
+	Core c;
+	c.deckLo = lo;
+	c.deckHi = hi;
+	c.stairs = false;
+	c.x = x;
+	c.y = y;
+	cv.cores << c;
+}
+
+const QJsonObject& EngineGlow()
+{
+	static const QJsonObject o = PaintArgs("Drive glow", "#7fc4ff", 40, .1, .9);
+	return o;
+}
+
+// A saucer and an engineering hull: the saucer forward on the upper decks,
+// a ring corridor round its middle with rooms in and out of it; the
+// engineering hull below and aft, joined by a neck; two nacelles on pylons.
+void StyleSaucer(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 36);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 150, in.cellFeet, 24);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 5;
+	const int yc = cv.D / 2;
+	const int R = qMin(yc - 1, int(cv.W * .34));
+	const int sx = cv.W - R - 1;			// The saucer's middle.
+	// The engineering hull: decks 1 and 2, from the stern to under the saucer.
+	const int ew = qMin(rng.Int(4, 5), yc - 6);
+	const int ex1 = qMin(sx + R / 3, cv.W - 3);
+	cv.Box(0, 1, yc - ew, ex1, yc + ew, 2);
+	cv.Box(1, 3, yc - ew + 1, ex1 + 1, yc + ew - 1, 2);
+	cv.Corridor(0, 6, yc - 1, ex1 - 4, yc);
+	cv.Corridor(1, 6, yc - 1, ex1 - 3, yc);
+	// The navigational deflector at its bow.
+	cv.ExtraPaint(PaintArgs("Deflector", "#ffb347", 50, .1, .8), 0, Rect(ex1 - 2, yc - 2, ex1, yc + 2));
+	// The saucer: smaller each deck up.
+	const int coreX = sx - R + 5;
+	for(int d = 2; d < decks; ++d)
+	{
+		const int r = qMax(7, R - 2 * (d - 2));
+		cv.Poly(d, Disc(sx, yc, r));
+		const int rr = qMax(3, int(std::round(r * .5)));
+		cv.RingCorridor(d, sx, yc, rr);
+		cv.Corridor(d, coreX - 1, yc - 1, sx - rr + 1, yc);		// From the ladders to the ring.
+		if(d == decks - 1)
+			cv.bandDecks << d;
+	}
+	AddLadders(cv, 0, decks - 1, coreX, yc + 1);
+	// The nacelles, outboard of the engineering hull, on pylons.
+	const int nlen = qMax(10, sx - R + 2);
+	const int ny = ew + 3;
+	const QJsonObject warp = PaintArgs("Nacelle glow", "#4aa8ff", 50, .1, .9);
+	const QJsonObject collector = PaintArgs("Collector", "#d23a2a", 50, .1, .8);
+	for(int side = -1; side <= 1; side += 2)
+	{
+		const int y0 = side > 0 ? yc + ny : yc - ny - 3;
+		QPolygonF nac;
+		nac << QPointF(0, y0) << QPointF(nlen - 1, y0) << QPointF(nlen, y0 + 1) << QPointF(nlen, y0 + 2)
+			<< QPointF(nlen - 1, y0 + 3) << QPointF(0, y0 + 3);
+		cv.Solid(1, qMin(2, decks - 1), nac);
+		cv.accent << qMakePair(1, nac);
+		const QPolygonF pylon = side > 0 ? Rect(5, yc + ew - 2, 8, y0 + 1) : Rect(5, y0 + 2, 8, yc - ew + 2);
+		cv.Solid(1, 1, pylon);
+		cv.accent << qMakePair(1, pylon);
+		const int top = qMin(2, decks - 1);
+		cv.ExtraPaint(warp, top, Rect(1, y0 + 1, nlen - 3, y0 + 2));
+		cv.ExtraPaint(collector, top, Rect(nlen - 2, y0, nlen, y0 + 3));
+	}
+	cv.PassageOut(0, 9, yc - 2, 0, -1);
+}
+
+// A tall ship standing on its tail: round decks stacked one above the
+// other round a ladder shaft, the drive at the bottom, fins for legs, the
+// bridge in the narrower crown.
+void StyleTailSitter(Canvas& cv, const StyleInput& in)
+{
+	const int decks = qMax(4, in.s->decks > 0 ? in.s->decks : 8);
+	const int r = qBound(6, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 80, in.cellFeet, 12) / 2, 10);
+	cv.W = cv.D = 2 * r + 6;
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 4;
+	cv.smallest = 6;
+	const int c = cv.W / 2;
+	for(int d = 0; d < decks; ++d)
+	{
+		const int rd = d == decks - 1 ? r - 2 : (d >= decks - 3 ? r - 1 : r);
+		cv.Poly(d, Oct(c, c, rd));
+		cv.RoundHall(d, c, c, d == decks - 1 ? 2.1 : 2.6);
+		if(d == 0 || d == decks - 1)
+			cv.bandDecks << d;
+	}
+	AddLadders(cv, 0, decks - 1, c - 1, c);
+	// Four fins at the corners, the landing legs, on the lowest two decks.
+	for(int sx = -1; sx <= 1; sx += 2)
+		for(int sy = -1; sy <= 1; sy += 2)
+		{
+			auto P = [&](int a, int b) { return QPointF(c + sx * a, c + sy * b); };
+			QPolygonF fin;
+			fin << P(r - 4, r - 2) << P(r - 2, r - 4) << P(r + 2, r) << P(r, r + 2);
+			cv.Solid(0, 1, fin);
+			cv.accent << qMakePair(0, fin) << qMakePair(1, fin);
+		}
+	// The drive under the lowest deck.
+	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, 3));
+	cv.PassageOut(0, c, c - 3, 0, -1);
+}
+
+// A carrier: hangars along the starboard side of the lowest deck, each with
+// a space vehicle spot and a bay door, the flight deck over them, and an
+// island on the port side with the bridge.
+void StyleCarrier(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = 3;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 40);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 130, in.cellFeet, 26);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 4;
+	cv.doorEvery[1] = 5;
+	const int bays = qBound(1, in.s->towers > 0 ? in.s->towers : rng.Int(2, 3), (cv.W - 16) / 10);
+	const int row = 15;					// The corridor along deck 1 and 2: rows 15 and 16.
+	// The hull, the flight deck on top running out over the bow; the
+	// sides straight down, so the bay doors are in the hull's side.
+	cv.Box(0, 1, 0, cv.W - 4, cv.D, 2);
+	cv.Box(1, 0, 0, cv.W, cv.D, 3);
+	cv.Corridor(0, 4, row, cv.W - 8, row + 1);
+	for(int i = 0; i < bays; ++i)
+	{
+		const int x0 = 9 + 10 * i;
+		cv.AddBay(0, x0, 0, x0 + 9, row - 1, TRI_S, true, "none");
+	}
+	cv.Corridor(1, 4, row, cv.W - 5, row + 1);
+	cv.Corridor(1, 4, 6, cv.W - 5, 7);
+	cv.Corridor(1, 4, 6, 5, row + 1);
+	cv.Corridor(1, cv.W - 6, 6, cv.W - 5, row + 1);
+	// The island.
+	const int ix0 = int(cv.W * rng.Range(.5, .58)), ix1 = ix0 + 15;
+	const int iy0 = row - 1, iy1 = qMin(cv.D - 1, iy0 + 12);
+	cv.Box(2, ix0, iy0, ix1, iy1, 1);
+	cv.Corridor(2, ix0 + 1, row + 3, ix1 - 6, row + 4);
+	cv.accent << qMakePair(2, Rect(ix0, iy0, ix1, iy1));
+	cv.bandDecks << 2;
+	AddLadders(cv, 0, 2, ix0 + 2, row + 2);
+	// The flight deck's markings.
+	const QJsonObject marks = PaintArgs("Deck markings", "#e3c23c", 10, .02);
+	for(int x = 4; x + 3 < cv.W - 3; x += 6)
+		cv.ExtraPaint(marks, 1, Rect(x, 6.4, x + 3, 7.6));
+	cv.ExtraPaint(EngineGlow(), 0, Rect(1, 6, 2, cv.D - 6));
+	cv.PassageOut(0, cv.W - 9, row + 2, 0, 1);
+}
+
+// A long, slim hull with a spinal gun down its middle, a flat bow, a ridge
+// with the bridge on top and the drives clustered at the stern.
+void StyleLance(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = 3;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 36);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 70, in.cellFeet, 14);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 5;
+	const int yc = cv.D / 2;
+	const int x0 = 4;					// The drives aft of this.
+	cv.Box(0, x0 + 2, 1, cv.W, cv.D - 1, 1);
+	cv.Box(1, x0, 0, cv.W, cv.D, 1);
+	const int ridge = qMin(yc - 1, rng.Int(3, 4));
+	cv.Box(2, x0 + 4, yc - ridge, cv.W - rng.Int(5, 7), yc + ridge, 1);
+	// The drives: nozzles at the stern.
+	for(int k = -1; k <= 1; ++k)
+	{
+		const int y = yc - 1 + k * 4;
+		cv.Solid(1, 1, Rect(0, y, x0 + 1, y + 2));
+		cv.ExtraPaint(EngineGlow(), 1, Rect(0, y, 1, y + 2));
+	}
+	// The gun: down the middle of deck 2 from a third of the way aft to the bow.
+	const int gx = int(cv.W * .35);
+	cv.Solid(1, 1, Rect(gx, yc - 1, cv.W, yc + 1));
+	cv.accent << qMakePair(1, Rect(gx, yc - 1, cv.W, yc + 1));
+	cv.ExtraPaint(PaintArgs("Muzzle", "#6ff3ff", 60, .1, .9), 1, Rect(cv.W - 1, yc - 1, cv.W, yc + 1));
+	const QJsonObject ports = PaintArgs("Gun ports", "#ff6a3a", 40, .1, .7);
+	cv.ExtraPaint(ports, 1, Rect(cv.W - 1, 1, cv.W, 3));
+	cv.ExtraPaint(ports, 1, Rect(cv.W - 1, cv.D - 3, cv.W, cv.D - 1));
+	// Corridors: one down deck 1 and the ridge, two either side of the gun.
+	cv.Corridor(0, x0 + 6, yc - 1, cv.W - 5, yc);
+	cv.Corridor(1, x0 + 4, yc - 3, cv.W - 5, yc - 2);
+	cv.Corridor(1, x0 + 4, yc + 1, cv.W - 5, yc + 2);
+	cv.Corridor(1, x0 + 4, yc - 3, x0 + 5, yc + 2);
+	cv.Corridor(2, x0 + 6, yc - 1, cv.W - 12, yc);
+	cv.bandDecks << 2;
+	AddLadders(cv, 0, 2, x0 + 7, yc + 1);
+	cv.PassageOut(0, cv.W / 2, yc - 2, 0, -1);
+}
+
+// Two hulls side by side, a bridge deck across them on top.
+void StyleTwinHull(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = 3;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 220, in.cellFeet, 32);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 130, in.cellFeet, 22);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 5;
+	const int hw = qMin(rng.Int(8, 9), (cv.D - 4) / 2);
+	const int cx = cv.W / 2 - 1;			// The bridge deck's corridor across, columns cx and cx + 1.
+	for(int h = 0; h < 2; ++h)
+	{
+		const int y0 = h == 0 ? 0 : cv.D - hw;
+		const int mid = y0 + hw / 2;		// The hull's corridor: rows mid - 1 and mid.
+		for(int d = 0; d < 2; ++d)
+		{
+			const int xb = cv.W - d * 2;
+			QPolygonF p;
+			p << QPointF(2, y0) << QPointF(xb - 9, y0) << QPointF(xb, mid - 1) << QPointF(xb, mid + 1)
+			  << QPointF(xb - 9, y0 + hw) << QPointF(2, y0 + hw) << QPointF(0, y0 + hw - 2) << QPointF(0, y0 + 2);
+			cv.Poly(d, p);
+			cv.Corridor(d, 5, mid - 1, xb - 10, mid);
+			cv.ExtraPaint(EngineGlow(), d, Rect(0, y0 + 3, 1, y0 + hw - 3));
+		}
+		AddLadders(cv, 0, 2, cx + 2, h == 0 ? mid + 1 : mid - 2);
+	}
+	const int bx0 = int(cv.W * .25), bx1 = int(cv.W * rng.Range(.72, .78));
+	cv.Box(2, bx0, 1, bx1, cv.D - 1, 2);
+	cv.Corridor(2, cx, 2, cx + 1, cv.D - 3);
+	cv.Corridor(2, bx0 + 2, cv.D / 2 - 1, bx1 - 6, cv.D / 2);
+	cv.accent << qMakePair(2, Rect(bx0, 1, bx1, cv.D - 1));
+	cv.bandDecks << 2;
+	cv.PassageOut(0, cv.W / 2 - 6, hw / 2 - 2, 0, -1);
+}
+
+// A container hauler: a crew module at the bow, the drive module at the
+// stern, and between them a spine with containers stacked along it: the
+// ones beside the walkway on deck 2 are holds, the rest solid.
+void StyleHauler(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = 3;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 34);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 70, in.cellFeet, 14);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 6;
+	cv.doorEvery[1] = 7;
+	cv.smallest = 10;
+	const int yc = cv.D / 2;
+	const int fx = cv.W - 12;				// The crew module from here.
+	const int ax = 10;						// The drive module up to here.
+	for(int d = 0; d < 3; ++d)
+	{
+		if(d < 2)
+			cv.Box(d, fx, yc - 5, cv.W, yc + 5, 2);
+		else
+			cv.Box(d, fx + 1, yc - 4, cv.W - 1, yc + 4, 1);
+		cv.Corridor(d, fx + 1, yc - 1, cv.W - (d == 2 ? 6 : 5), yc);
+	}
+	for(int d = 0; d < 2; ++d)
+	{
+		cv.Box(d, 1, yc - 5, ax, yc + 5, 1);
+		cv.ExtraPaint(EngineGlow(), d, Rect(1, yc - 3, 2, yc + 3));
+	}
+	cv.Corridor(0, 3, yc - 1, ax - 2, yc);
+	cv.Box(1, ax, yc - 1, fx, yc + 1);
+	cv.Solid(0, 0, Rect(ax, yc - 1, fx, yc + 1));
+	cv.Solid(2, 2, Rect(ax, yc - 1, fx, yc + 1));
+	cv.Corridor(1, 3, yc - 1, cv.W - 5, yc);
+	cv.bandDecks << 2;
+	AddLadders(cv, 0, 2, fx + 2, yc + 1);
+	AddLadders(cv, 0, 1, 3, yc + 1);
+	// The containers.
+	const char* colours[] = { "#9b3a2a", "#2f5a8a", "#4a7a3a", "#c9a227", "#7a7f86", "#c46a2a" };
+	const int L = 6, span = fx - ax - 1, n = qMax(1, (span + 1) / (L + 1));
+	const int start = ax + 1 + (span - (n * (L + 1) - 1)) / 2;
+	for(int i = 0; i < n; ++i)
+		for(int side = -1; side <= 1; side += 2)
+		{
+			const int x = start + i * (L + 1);
+			const QPolygonF box = side < 0 ? Rect(x, yc - 6, x + L, yc - 1) : Rect(x, yc + 1, x + L, yc + 6);
+			cv.Poly(1, box);
+			cv.Solid(0, 0, box);
+			if(rng.Chance(.75))
+				cv.Solid(2, 2, box);
+			const int ci = rng.Int(0, 5);
+			const QJsonObject paint = PaintArgs(QString("Container %1").arg(ci + 1).toUtf8().constData(), colours[ci], 15, .03);
+			for(int d = 0; d < 3; ++d)
+				cv.ExtraPaint(paint, d, box);
+		}
+	cv.PassageOut(0, cv.W - 7, yc - 2, 0, -1);
+}
+
+// A ring station: a wheel on the two lowest decks with a ring corridor,
+// spokes to the hub, and the hub rising above it with the bridge on top.
+void StyleRing(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
+	cv.W = cv.D = 2 * (Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 34) / 2);
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 4;
+	cv.doorEvery[1] = 5;
+	const int c = cv.W / 2;
+	const int Ro = c - 1, Ri = Ro - rng.Int(7, 8), Rm = (Ro + Ri) / 2, Rh = 6;
+	const int ringDecks = qMin(2, decks - 1);
+	for(int d = 0; d < decks; ++d)
+	{
+		cv.Poly(d, Disc(c, c, d == decks - 1 ? Rh - 1 : Rh));
+		cv.RoundHall(d, c, c, 2.6);
+		if(d >= ringDecks)
+			continue;
+		// The ring: sixteen pieces between the 16-sided outlines.
+		const QPolygonF outer = Disc(c, c, Ro), inner = Disc(c, c, Ri);
+		if(outer.size() == 16 && inner.size() == 16)
+			for(int k = 0; k < 16; ++k)
+			{
+				QPolygonF seg;
+				seg << inner.at(k) << outer.at(k) << outer.at((k + 1) % 16) << inner.at((k + 1) % 16);
+				cv.Poly(d, seg);
+			}
+		cv.RingCorridor(d, c, c, Rm);
+		// The spokes, a corridor each.
+		cv.Poly(d, Rect(c + Rh - 1, c - 1, c + Ri + 1, c + 1));
+		cv.Poly(d, Rect(c - Ri - 1, c - 1, c - Rh + 1, c + 1));
+		cv.Poly(d, Rect(c - 1, c + Rh - 1, c + 1, c + Ri + 1));
+		cv.Poly(d, Rect(c - 1, c - Ri - 1, c + 1, c - Rh + 1));
+		cv.Corridor(d, c + 2, c - 1, c + Rm, c);
+		cv.Corridor(d, c - Rm - 1, c - 1, c - 3, c);
+		cv.Corridor(d, c - 1, c + 2, c, c + Rm);
+		cv.Corridor(d, c - 1, c - Rm - 1, c, c - 3);
+		cv.accent << qMakePair(d, Rect(c + Rh, c - 1, c + Ri, c + 1)) << qMakePair(d, Rect(c - Ri, c - 1, c - Rh, c + 1))
+				  << qMakePair(d, Rect(c - 1, c + Rh, c + 1, c + Ri)) << qMakePair(d, Rect(c - 1, c - Ri, c + 1, c - Rh));
+	}
+	cv.bandDecks << decks - 1;
+	AddLadders(cv, 0, decks - 1, c - 1, c);
+	cv.ExtraPaint(PaintArgs("Docking lights", "#9fe8ff", 40, .1, .8), decks - 1, Disc(c, c, 2));
+	cv.PassageOut(0, c + 3, c - Rm, 0, -1);
+}
+
+// A small dropship: a vehicle bay at the stern with a ramp down, the
+// cockpit raised at the bow, engine pods either side.
+void StyleDropship(Canvas& cv, const StyleInput& in)
+{
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 110, in.cellFeet, 20);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 70, in.cellFeet, 14);
+	cv.decks.resize(2);
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 4;
+	const int yc = cv.D / 2;
+	const int y0 = 2, y1 = cv.D - 2;		// The hull between the pods.
+	QPolygonF hull;
+	hull << QPointF(0, y0) << QPointF(cv.W - 6, y0) << QPointF(cv.W, yc - 2) << QPointF(cv.W, yc + 2)
+		 << QPointF(cv.W - 6, y1) << QPointF(0, y1);
+	cv.Poly(0, hull);
+	const int bx = 9;						// The bay: columns 0 to bx - 1.
+	cv.AddBay(0, 0, yc - 3, bx - 1, yc + 2, TRI_W, false, "ramp");
+	cv.Corridor(0, bx, yc - 1, cv.W - 7, yc);
+	const int kx0 = cv.W - 10, kx1 = cv.W - 1;
+	cv.Box(1, kx0, yc - 3, kx1, yc + 3, 1);
+	cv.Corridor(1, kx0 + 1, yc - 1, kx1 - 4, yc);
+	cv.accent << qMakePair(1, Rect(kx0, yc - 3, kx1, yc + 3));
+	AddLadders(cv, 0, 1, kx0 + 2, yc + 1);
+	for(int side = -1; side <= 1; side += 2)
+	{
+		const QPolygonF pod = side < 0 ? Rect(1, 0, 9, y0) : Rect(1, y1, 9, cv.D);
+		cv.Solid(0, 1, pod);
+		cv.accent << qMakePair(0, pod) << qMakePair(1, pod);
+		cv.ExtraPaint(EngineGlow(), 0, side < 0 ? Rect(1, 0, 2, y0) : Rect(1, y1, 2, cv.D));
+		cv.ExtraPaint(EngineGlow(), 1, side < 0 ? Rect(1, 0, 2, y0) : Rect(1, y1, 2, cv.D));
+	}
+	cv.PassageOut(0, bx + 3, yc - 2, 0, -1);
+}
+
 struct StyleDef
 {
 	PlanGenStyle	info;
@@ -1086,6 +1529,22 @@ const QList<StyleDef>& Styles()
 				"with the bridge.", "military_frigate", "", StyleWedge);
 		add("ship", "freighter", "Freighter", "A boxy hull with big holds and a bridge block on top at the bow.",
 				"cargo_hauler", "", StyleFreighter);
+		add("ship", "saucer", "Saucer and engineering hull", "A round saucer forward with a ring corridor, the "
+				"engineering hull under it and aft, two nacelles on pylons.", "science_lab", "", StyleSaucer);
+		add("ship", "tailsitter", "Tail-sitter tower", "Round decks stacked round a ladder shaft, the drive at the "
+				"bottom, fins for legs, the bridge in the crown.", "patrol_cutter", "", StyleTailSitter);
+		add("ship", "carrier", "Carrier", "Hangars with space vehicle spots and bay doors under a flight deck, an "
+				"island with the bridge.", "military_frigate", "", StyleCarrier);
+		add("ship", "lance", "Long-gun hull", "A long, slim hull with a spinal gun down its middle, a flat bow and "
+				"the drives clustered at the stern.", "military_frigate", "", StyleLance);
+		add("ship", "twin", "Twin hull", "Two hulls side by side with a bridge deck across them.", "colony_transport",
+				"", StyleTwinHull);
+		add("ship", "hauler", "Container hauler", "A crew module, a drive module and a spine between them with "
+				"containers stacked along it.", "cargo_hauler", "", StyleHauler);
+		add("ship", "ring", "Ring station", "A wheel with a ring corridor, spokes to the hub and the bridge on top "
+				"of the hub.", "science_lab", "", StyleRing);
+		add("ship", "dropship", "Dropship", "A small ship with a vehicle bay and a ramp at the stern, the cockpit "
+				"raised at the bow.", "shuttle", "", StyleDropship);
 	}
 	return list;
 }
@@ -1184,7 +1643,7 @@ struct Builder
 	QStringList&		log;
 	int					stairCells = 4;
 	// Per deck.
-	QVector<QSet<QPoint> >	corridor, core, solid;
+	QVector<QSet<QPoint> >	corridor, core, solid, bay;
 	QVector<int>			hallRoom;
 	QVector<QList<Region> >	regions;
 	int					doorRow = 1, windowRow = 1;
@@ -1232,12 +1691,18 @@ struct Builder
 					}
 			// Slanted sides that are not 45 degrees: a straight line each
 			// (PlanLine), so the hull is one flat side there and not steps.
+			// A side two outlines share (the pieces of a ring) is inside the
+			// hull, not a side of it.
+			QSet<QPair<QPoint, QPoint> > sides;
+			for(const QPolygonF& poly : polys)
+				for(int i = 0; i < poly.size(); ++i)
+					sides.insert(qMakePair(poly.at(i).toPoint(), poly.at((i + 1) % poly.size()).toPoint()));
 			for(const QPolygonF& poly : polys)
 				for(int i = 0; i < poly.size(); ++i)
 				{
 					const QPoint a = poly.at(i).toPoint(), b = poly.at((i + 1) % poly.size()).toPoint();
 					const int dx = std::abs(b.x() - a.x()), dy = std::abs(b.y() - a.y());
-					if(dx == 0 || dy == 0 || dx == dy)
+					if(dx == 0 || dy == 0 || dx == dy || sides.contains(qMakePair(b, a)))
 						continue;
 					PlanLine line;
 					line.deck0 = line.deck1 = d;
@@ -1292,15 +1757,25 @@ struct Builder
 							if(Inside(p, (plan.TriCentre(TriRef(d, cx, cy, k)) - origin) / plan.cellFeet))
 								solid[d].insert(QPoint(cx, cy));
 			}
+		// Bays: rooms of their own.
+		bay.resize(decks);
+		for(const Canvas::Bay& by : cv.bays)
+			if(by.deck < decks)
+				for(int y = by.cells.top(); y <= by.cells.bottom(); ++y)
+					for(int x = by.cells.left(); x <= by.cells.right(); ++x)
+						bay[by.deck].insert(G(x, y));
 		for(int d = 0; d < decks; ++d)
+		{
 			corridor[d] -= solid.at(d);
+			corridor[d] -= bay.at(d);
+		}
 		// Passages: out from their cell until the hull ends.
 		for(const Canvas::Passage& pa : cv.passages)
 		{
 			if(pa.deck >= decks)
 				continue;
 			QPoint c = G(pa.from.x(), pa.from.y());
-			while(Whole(pa.deck, c) && !solid.at(pa.deck).contains(c))
+			while(Whole(pa.deck, c) && !solid.at(pa.deck).contains(c) && !bay.at(pa.deck).contains(c))
 			{
 				corridor[pa.deck].insert(c);
 				c += pa.step;
@@ -1309,7 +1784,7 @@ struct Builder
 		for(const Core& c : cv.cores)
 			for(int d = c.deckLo; d <= c.deckHi && d < decks; ++d)
 				for(const QPoint& p : CoreCells(c))
-					if(Whole(d, p))
+					if(Whole(d, p) && !bay.at(d).contains(p))
 					{
 						corridor[d].insert(p);
 						core[d].insert(p);
@@ -1390,7 +1865,8 @@ struct Builder
 				for(int cx = 0; cx < plan.Width(); ++cx)
 				{
 					const QPoint p(cx, cy);
-					if(Whole(d, p) && !corridor.at(d).contains(p) && !solid.at(d).contains(p) && !BySlope(d, p))
+					if(Whole(d, p) && !corridor.at(d).contains(p) && !solid.at(d).contains(p) && !bay.at(d).contains(p)
+							&& !BySlope(d, p))
 						floor.insert(p);
 				}
 			floorCells += floor.size();
@@ -1801,6 +2277,102 @@ struct Builder
 			}
 	}
 
+	// The bays: each a room, a door onto the corridor beside it, a bay door
+	// out, and its vehicle spot.
+	void Bays()
+	{
+		QHash<QString, int> counts;
+		for(const Canvas::Bay& by : cv.bays)
+		{
+			const int d = by.deck;
+			if(d >= plan.Decks())
+				continue;
+			QList<QPoint> cells;
+			for(int y = by.cells.top(); y <= by.cells.bottom(); ++y)
+				for(int x = by.cells.left(); x <= by.cells.right(); ++x)
+					if(Whole(d, G(x, y)) && !solid.at(d).contains(G(x, y)))
+						cells << G(x, y);
+			if(cells.isEmpty())
+				continue;
+			const int room = AddRoom(by.type, ++counts[by.type]);
+			for(const QPoint& p : cells)
+				for(int k = 0; k < 4; ++k)
+					plan.SetRoom(TriRef(d, p.x(), p.y(), k), room);
+			const QPointF mid = QPointF(G(by.cells.left(), by.cells.top())) + QPointF(by.cells.width(), by.cells.height()) / 2.0;
+			// The door onto the corridor: nearest the middle of the bay.
+			QPoint best(-1, -1);
+			int bestSide = 0;
+			double bestDist = 1e30;
+			for(const QPoint& c : cells)
+				for(int s = 0; s < 4; ++s)
+				{
+					const QPoint n = c + kSteps[s];
+					if(!corridor.at(d).contains(n) || core.at(d).contains(n))
+						continue;
+					const double dist = std::hypot(c.x() + .5 - mid.x(), c.y() + .5 - mid.y());
+					if(dist < bestDist - 1e-9)
+					{
+						bestDist = dist;
+						best = c;
+						bestSide = s;
+					}
+				}
+			if(best.x() < 0)
+			{
+				log << QString("Deck %1: %2 has no corridor beside it for a door.").arg(d + 1).arg(plan.rooms.at(room).label);
+				++stairFailures;
+			}
+			else
+			{
+				PlanDoor door;
+				door.deck = d;
+				door.cx = best.x();
+				door.cy = best.y();
+				door.side = bestSide;
+				door.row = doorRow++;
+				plan.doors << door;
+			}
+			// The bay door: the cells along the outside wall, but the end ones.
+			QList<QPoint> wall;
+			for(const QPoint& c : cells)
+				if(Outside(d, c, by.outSide))
+					wall << c;
+			const bool alongX = by.outSide == TRI_S || by.outSide == TRI_N;
+			std::sort(wall.begin(), wall.end(), [alongX](const QPoint& a, const QPoint& b) {
+				return alongX ? a.x() < b.x() : a.y() < b.y();
+			});
+			if(wall.size() > 4)
+			{
+				wall.removeFirst();
+				wall.removeLast();
+			}
+			if(wall.isEmpty())
+				log << QString("Deck %1: %2 has no outside wall for its bay door.").arg(d + 1).arg(plan.rooms.at(room).label);
+			const int row = doorRow++;
+			for(const QPoint& c : wall)
+			{
+				PlanDoor door;
+				door.deck = d;
+				door.cx = c.x();
+				door.cy = c.y();
+				door.side = by.outSide;
+				door.row = row;
+				door.exit = by.exit;
+				plan.doors << door;
+			}
+			// The vehicle spot, on the cell corner nearest the middle,
+			// facing out of the bay door.
+			PlanParking spot;
+			spot.deck = d;
+			spot.cx = int(std::round(mid.x()));
+			spot.cy = int(std::round(mid.y()));
+			spot.space = by.space;
+			const int facing = by.outSide == TRI_E ? 0 : by.outSide == TRI_N ? 1 : by.outSide == TRI_W ? 2 : 3;
+			SetParkingFacing(spot, facing);
+			plan.parking << spot;
+		}
+	}
+
 	bool Outside(int deck, const QPoint& c, int side) const
 	{
 		const TriRef across = plan.AcrossCellEdge(deck, c.x(), c.y(), side);
@@ -1879,6 +2451,7 @@ struct Builder
 		door.cy = best.y();
 		door.side = bestSide;
 		door.row = row;
+		door.exit = cv.entranceExit;
 		plan.doors << door;
 		// Its neighbour along the wall, if that is corridor with outside too.
 		const QPoint along = (bestSide == TRI_S || bestSide == TRI_N) ? QPoint(1, 0) : QPoint(0, 1);
@@ -2298,6 +2871,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		else
 			missing = b.NameShipRooms(purpose);
 		b.Doors();
+		b.Bays();
 		b.Entrance();
 		b.Windows();
 		b.JoinDecks();

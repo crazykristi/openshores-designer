@@ -1215,8 +1215,13 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 		const int rxd = qMax(7, rx - in2), ryd = qMax(6, ry - in2);
 		cv.Poly(d, Oval(sx, yc, rxd, ryd));
 		const int rr = qMax(3, int(std::round(qMin(rxd, ryd) * .5)));
-		cv.RingCorridor(d, sx, yc, rr);
-		cv.Corridor(d, coreX - 1, yc - 1, sx - rr + 1, yc);		// From the ladders to the ring.
+		if(d == decks - 1 && saucerDecks >= 2)
+			cv.Corridor(d, coreX - 1, yc - 1, sx, yc);	// The top deck: the bridge round a hall from the ladders.
+		else
+		{
+			cv.RingCorridor(d, sx, yc, rr);
+			cv.Corridor(d, coreX - 1, yc - 1, sx - rr + 1, yc);		// From the ladders to the ring.
+		}
 		if(d == decks - 1)
 			cv.bandDecks << d;
 	}
@@ -3336,25 +3341,19 @@ struct Builder
 		const bool weapons = weaponBay == 1;
 		struct Need { QString type; int cells; int place; };	// place: 0 top deck forward, 1 low aft, 2 low, 3 high, 4 any.
 		QList<Need> needs;
-		needs << Need{ "Bridge", qBound(cells(400), cells(250 + 60.0 * stations), cells(1500)), 0 };
+		// A small craft: under 600 whole cells of hull.
+		int whole = 0;
+		for(int d = 0; d < plan.Decks(); ++d)
+			for(int cy = 0; cy < plan.Depth(); ++cy)
+				for(int cx = 0; cx < plan.Width(); ++cx)
+					whole += Whole(d, QPoint(cx, cy)) ? 1 : 0;
+		const bool small = whole < 600;
+		// Roomy: about 450 sq ft and 100 more for each station (the user found
+		// them too small, 2026-12-01); a small craft's from 300 sq ft.
+		needs << Need{ "Bridge", qBound(cells(small ? 300 : 700), cells(450 + 100.0 * stations), cells(small ? 900 : 2400)), 0 };
 		needs << Need{ "Engine Room", cells(225), 1 };
-		if(sick)
-			needs << Need{ "Sick Bay", cells(300), 4 };
-		if(weapons)
-			needs << Need{ "Weapon Bay", cells(300), 4 };		// Its fire control stations.
-		if(transporter)
-		{
-			// Its console and about six pads; a small craft's (under 600
-			// whole cells of hull) its console and two.
-			int whole = 0;
-			for(int d = 0; d < plan.Decks(); ++d)
-				for(int cy = 0; cy < plan.Depth(); ++cy)
-					for(int cx = 0; cx < plan.Width(); ++cx)
-						whole += Whole(d, QPoint(cx, cy)) ? 1 : 0;
-			needs << Need{ "Transporter Room", cells(whole < 600 ? 160 : 400), 4 };
-		}
-		if(galley)
-			needs << Need{ "Galley", cells(225), 4 };
+		// The berths before the rooms that are nice to have: the crew must
+		// sleep somewhere.
 		needs << Need{ "Stateroom", cells(225), 3 };
 		// Berths: a cabin for two officers, one for four of the crew or
 		// passengers, a barracks for eight troops (the berths need about 4 ft
@@ -3366,6 +3365,16 @@ struct Builder
 		const int troopRooms = berths.troop > 0 ? (berths.troop + 7) / 8 : barracks;
 		for(int i = 0; i < troopRooms; ++i)
 			needs << Need{ "Barracks", cells(375), 2 };
+		if(sick)
+			needs << Need{ "Sick Bay", cells(small ? 160 : 300), 4 };
+		if(weapons)
+			needs << Need{ "Weapon Bay", cells(small ? 160 : 300), 4 };		// Its fire control stations.
+		// The transporter's console and about six pads; a small craft's its
+		// console and two.
+		if(transporter)
+			needs << Need{ "Transporter Room", cells(small ? 160 : 400), 4 };
+		if(galley)
+			needs << Need{ "Galley", cells(225), 4 };
 		struct Free { int deck; int index; };
 		QList<Free> spare;
 		int topDeck = -1;
@@ -3406,11 +3415,52 @@ struct Builder
 			}
 			if(best < 0)
 			{
-				missing << n.type;
+				// The rooms that are nice to have are left out of a craft too
+				// small for them; the rest are missing.
+				if(n.type == "Sick Bay" || n.type == "Weapon Bay" || n.type == "Transporter Room" || n.type == "Galley")
+					log << QString("No room left for a %1 on so small a ship: left out.").arg(n.type.toLower());
+				else
+					missing << n.type;
 				continue;
 			}
 			const Free fr = spare.takeAt(best);
 			Region& r = regions[fr.deck][fr.index];
+			if(n.type == "Bridge")
+			{
+				// Too small: the free spaces beside it on its deck (no hall
+				// between) join it, the most forward first, up to its size.
+				while(r.cells.size() < n.cells)
+				{
+					const QSet<QPoint> mine(r.cells.begin(), r.cells.end());
+					int pick = -1;
+					double front = -1e30;
+					for(int f = 0; f < spare.size(); ++f)
+					{
+						if(spare.at(f).deck != fr.deck)
+							continue;
+						const Region& o = regions.at(fr.deck).at(spare.at(f).index);
+						bool touches = false;
+						for(const QPoint& p : o.cells)
+						{
+							for(const QPoint& st : kSteps)
+								touches = touches || mine.contains(p + st);
+							if(touches)
+								break;
+						}
+						if(touches && o.Centre().x() > front)
+						{
+							front = o.Centre().x();
+							pick = f;
+						}
+					}
+					if(pick < 0)
+						break;
+					Region& o = regions[fr.deck][spare.takeAt(pick).index];
+					r.cells << o.cells;
+					o.cells.clear();
+					o.alive = false;
+				}
+			}
 			Trim(r, n.cells, n.place == 0);
 			if(n.type == "Bridge")
 				ReachOut(fr.deck, r);

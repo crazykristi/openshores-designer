@@ -3163,7 +3163,7 @@ struct Builder
 		if(sick)
 			needs << Need{ "Sick Bay", cells(300), 4 };
 		if(transporter)
-			needs << Need{ "Transporter Room", cells(225), 4 };
+			needs << Need{ "Transporter Room", cells(400), 4 };	// Room for its console and about six pads.
 		if(galley)
 			needs << Need{ "Galley", cells(225), 4 };
 		needs << Need{ "Stateroom", cells(225), 3 };

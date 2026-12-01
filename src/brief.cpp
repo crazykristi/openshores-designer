@@ -175,13 +175,15 @@ QList<ShipTemplate> AllTemplates()
 			<< RoomSpec("Sick Bay", "Medical", 1, 28, 24, 11)
 			<< RoomSpec("Crew Quarters", "Crew Quarters", 1, 40, 30, 11)
 			<< RoomSpec("Galley", "Galley", 1, 24, 20, 10)
-			<< RoomSpec("Workshop", "Workshop", 1, 32, 26, 11);
+			<< RoomSpec("Workshop", "Workshop", 1, 32, 26, 11)
+			<< RoomSpec("Transporter Room", "Transporter", 1, 30, 26, 12);
 		t.stations
 			<< StationSpec("helm", 1, "Bridge")
 			<< StationSpec("navigator", 1, "Bridge")
 			<< StationSpec("engineer", 1, "Engine Room")
 			<< StationSpec("sensor", 1, "Sensor Room")
-			<< StationSpec("medic", 1, "Sick Bay");
+			<< StationSpec("medic", 1, "Sick Bay")
+			<< StationSpec("transporter", 1, "Transporter Room");
 		t.berths.officer = 8;
 		t.berths.crew = 24;
 		t.modules.powerPlant = 80;

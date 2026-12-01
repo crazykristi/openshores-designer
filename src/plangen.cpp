@@ -1166,36 +1166,47 @@ const QJsonObject& EngineGlow()
 // and clear of the saucer.
 void StyleSaucer(Canvas& cv, const StyleInput& in)
 {
+	// After the user's references (hullsheets/saucer-engineering, the STL
+	// models measured 1 December 2026), L the whole length: a saucer at the
+	// bow 0.4 to 0.5 L long, round (the original, NX), wider than long
+	// (Galaxy, about 1.45 times) or a little narrower (Sovereign, Intrepid);
+	// a slim engineering hull 0.12 to 0.2 L wide from under the saucer's aft
+	// half to short of the stern; the nacelles 0.4 to 0.55 L long making the
+	// stern, 0.14 to 0.19 L out from the middle, level with the saucer or
+	// above it on pylons from the engineering hull.
 	Rng& rng = *in.rng;
 	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
 	const int saucerDecks = decks == 3 ? 1 : decks <= 5 ? 2 : 3;
 	const int eng = decks - saucerDecks;		// The engineering hull: decks 0 to eng - 1.
-	const bool oval = rng.Chance(.4);
-	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : oval ? 210 : 225, in.cellFeet, 30);
+	const int kind = rng.Int(0, 2);				// 0 round, 1 wide (Galaxy), 2 long (Sovereign, Intrepid).
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : kind == 1 ? 240 : kind == 2 ? 200 : 180, in.cellFeet, 30);
 	// The saucer's half length and half width.
-	const int rx = oval ? int(std::round(cv.W * .29)) : int(std::round(cv.W * .36));
-	int ry = oval ? int(std::round(rx * .78)) : rx;
-	cv.D = in.s->widthFeet > 0 ? Cells(in.s->widthFeet, in.cellFeet, 20) : 2 * ry + (oval ? 6 : 2);
+	const int rx = qMax(6, int(std::round(cv.W * (kind == 2 ? rng.Range(.24, .27) : rng.Range(.2, .245)))));
+	int ry = int(std::round(rx * (kind == 1 ? rng.Range(1.3, 1.45) : kind == 2 ? rng.Range(.8, .9) : 1.0)));
+	const int ny0 = int(std::round(cv.W * rng.Range(.14, .19)));	// The nacelles' middle line, out from the middle.
+	cv.D = in.s->widthFeet > 0 ? Cells(in.s->widthFeet, in.cellFeet, 20) : 2 * qMax(ry, ny0 + 3) + 4;
 	ry = qMin(ry, cv.D / 2 - 1);
 	cv.decks.resize(decks);
 	cv.doorEvery[0] = 3;
 	cv.doorEvery[1] = 5;
 	const int yc = cv.D / 2;
 	const int sx = cv.W - rx - 1;			// The saucer's middle.
-	const int ew = qBound(4, int(std::round(ry * rng.Range(.3, .36))), yc - 6);
-	const int ex1 = qMin(sx + rx / 3, cv.W - 3);
-	const int ex0 = oval ? 3 : 1;
+	const int coreX = sx - rx + 5;			// The ladders, in the saucer's aft part.
+	// The engineering hull: its bow under the saucer's aft half (with the
+	// ladders over it), its stern short of the nacelles'.
+	const int ew = qBound(3, int(std::round(cv.W * rng.Range(.06, .1))), yc - 5);
+	const int ex1 = qBound(coreX + 7, sx - int(std::round(rx * rng.Range(0, .45))), cv.W - 3);
+	const int ex0 = qBound(2, int(std::round(cv.W * rng.Range(.08, .18))), ex1 - 16);
 	for(int d = 0; d < eng; ++d)
 	{
 		// Narrower and shorter towards the keel.
 		const int below = eng - 1 - d;
-		const int half = ew - (below >= 2 ? 1 : 0);
+		const int half = qMax(2, ew - (below >= 2 ? 1 : 0));
 		cv.Box(d, ex0 + qMin(below, 3), yc - half, ex1 + (below == 0 ? 1 : 0) - qMin(below, 2), yc + half, 2);
-		cv.Corridor(d, ex0 + 5, yc - 1, ex1 - 4 - qMin(below, 2), yc);
+		cv.Corridor(d, ex0 + 5, yc - 1, qMax(coreX + 1, ex1 - 4 - qMin(below, 2)), yc);	// On past the ladders.
 	}
 	// The navigational deflector at its bow.
 	cv.ExtraPaint(PaintArgs("Deflector", "#ffb347", 50, .1, .8), qMax(0, eng - 2), Rect(ex1 - 4, yc - 2, ex1 - 2, yc + 2));
-	const int coreX = sx - rx + 5;
 	for(int d = eng; d < decks; ++d)
 	{
 		const int in2 = 2 * (d - eng);
@@ -1208,25 +1219,31 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 			cv.bandDecks << d;
 	}
 	AddLadders(cv, 0, decks - 1, coreX, yc + 1);
-	// The nacelles well out to the sides of the engineering hull, on
-	// pylons, below the saucer and ending clear of its rim.
-	const int nlen = qMax(8, sx - rx - 2);
-	const int ny = qMin(qMax(ew + 3, int(std::round(ry * rng.Range(.55, .7)))), yc - 4);
-	const int hi = qMax(0, eng - 1), lo = qMax(0, hi - 1);
+	// The nacelles: level with the saucer's lowest deck and the one under it
+	// (Galaxy), or the saucer's decks (the original, Sovereign), from the
+	// stern, ending clear of the saucer's rim where they pass it; pylons
+	// from the engineering hull's top deck.
+	const bool high = saucerDecks >= 2 && rng.Chance(.5);
+	const int lo = high ? eng : qMax(0, eng - 1), hi = high ? eng + 1 : eng;
+	const int ny = qBound(ew + 3, ny0, yc - 4);
+	const double across = qMin(1.0, double(ny + 3) / qMax(1, ry));
+	const int rim = sx - int(std::floor(rx * std::sqrt(qMax(0.0, 1 - across * across))));	// The saucer's aft edge out there.
+	const int nlen = qMax(8, qMin(int(std::round(cv.W * rng.Range(.4, .55))), rim - 3));
 	const QJsonObject warp = PaintArgs("Nacelle glow", "#4aa8ff", 50, .1, .9);
 	const QJsonObject collector = PaintArgs("Collector", "#d23a2a", 50, .1, .8);
+	const int pd = qMax(0, eng - 1);		// The pylons' deck.
+	const int px = qBound(ex0 + 1, ex0 + 3, qMax(ex0 + 1, nlen - 4));
 	for(int side = -1; side <= 1; side += 2)
 	{
-		const int y0 = side > 0 ? yc + ny : yc - ny - 3;
+		const int y0 = side > 0 ? yc + ny - 1 : yc - ny - 2;
 		QPolygonF nac;
 		nac << QPointF(0, y0) << QPointF(nlen - 1, y0) << QPointF(nlen, y0 + 1) << QPointF(nlen, y0 + 2)
 			<< QPointF(nlen - 1, y0 + 3) << QPointF(0, y0 + 3);
 		cv.Solid(lo, hi, nac);
 		cv.accent << qMakePair(lo, nac) << qMakePair(hi, nac);
-		const int px = qMax(0, qMin(ex0 + 4, nlen - 4));
 		const QPolygonF pylon = side > 0 ? Rect(px, yc + ew - 2, px + 3, y0 + 1) : Rect(px, y0 + 2, px + 3, yc - ew + 2);
-		cv.Solid(lo, lo, pylon);
-		cv.accent << qMakePair(lo, pylon);
+		cv.Solid(pd, pd, pylon);
+		cv.accent << qMakePair(pd, pylon);
 		cv.ExtraPaint(warp, hi, Rect(1, y0 + 1, nlen - 3, y0 + 2));
 		cv.ExtraPaint(collector, hi, Rect(nlen - 2, y0, nlen, y0 + 3));
 	}

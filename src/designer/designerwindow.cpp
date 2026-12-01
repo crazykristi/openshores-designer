@@ -35,6 +35,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -3814,10 +3815,10 @@ void DesignerWindow::OnGenerate()
 	tries->setRange(1, 30);
 	tries->setValue(6);
 	QSpinBox* builds = new QSpinBox;
-	builds->setRange(0, 5);
-	builds->setValue(1);
-	builds->setToolTip("The best tries are built and checked with the game's report (10 to 20 seconds each); the "
-			"one with the fewest problems is kept.");
+	builds->setRange(0, 6);
+	builds->setValue(3);
+	builds->setToolTip("The best tries are built and checked with the game's report (10 to 20 seconds each). With "
+			"more than one, they are shown from three sides to choose from; the one with the fewest problems first.");
 	auto fill = [=]() {
 		const QString k = kind->currentData().toString();
 		style->clear();
@@ -3883,6 +3884,7 @@ void DesignerWindow::OnGenerate()
 	settings.decks = decks->value();
 	settings.tries = tries->value();
 	settings.builds = builds->value();
+	settings.keepDesigns = true;
 	QProgressDialog progress("Generating...", "Stop", 0, settings.tries + settings.builds, this);
 	progress.setWindowModality(Qt::WindowModal);
 	progress.setMinimumDuration(0);
@@ -3899,6 +3901,95 @@ void DesignerWindow::OnGenerate()
 		QMessageBox::warning(this, "Generate", res.error);
 		return;
 	}
+	PlanGenResult picked = res;
+	if(res.options.size() > 1)
+	{
+		const int i = ChooseGenerated(res);
+		if(i < 0)
+			return;
+		const PlanGenResult::Option& o = res.options.at(i);
+		picked.plan = o.plan;
+		picked.seed = o.seed;
+		picked.warnings = o.warnings;
+		if(i > 0)
+			picked.notes.prepend(QString("Chosen by hand: seed %1 (%2).").arg(o.seed).arg(o.summary));
+	}
+	ApplyGenerated(picked);
+}
+
+// The plans the generator built, each from three sides, and a 3D view of
+// the one picked: the user chooses one. Its index in res.options, or -1.
+int DesignerWindow::ChooseGenerated(const PlanGenResult& res)
+{
+	QDialog dialog(this);
+	dialog.setWindowTitle("Choose a design");
+	QHBoxLayout* row = new QHBoxLayout(&dialog);
+	QVBoxLayout* left = new QVBoxLayout;
+	QLabel* intro = new QLabel("The designs that were built and checked, the best first. Pick one to look at it in the "
+			"view on the right (drag to turn it), then press Use.");
+	intro->setWordWrap(true);
+	left->addWidget(intro);
+	QListWidget* list = new QListWidget;
+	list->setIconSize(QSize(540, 150));
+	list->setMinimumWidth(580);
+	left->addWidget(list, 1);
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	buttons->button(QDialogButtonBox::Ok)->setText("Use");
+	connect(buttons, SIGNAL(accepted()), &dialog, SLOT(accept()));
+	connect(buttons, SIGNAL(rejected()), &dialog, SLOT(reject()));
+	left->addWidget(buttons);
+	row->addLayout(left);
+	DesignPreview* view = new DesignPreview;
+	view->setMinimumSize(560, 420);
+	view->SetHullOpacity(1.f);
+	row->addWidget(view, 1);
+	for(const PlanGenResult::Option& o : res.options)
+	{
+		QListWidgetItem* item = new QListWidgetItem(QString("Seed %1: %2\n%3 error(s), %4 warning(s)")
+				.arg(o.seed).arg(o.summary).arg(o.errors).arg(o.warnings.size() - o.errors));
+		list->addItem(item);
+	}
+	dialog.resize(1280, 720);
+	dialog.show();
+	QApplication::processEvents();
+	// Three pictures of each: from fore and above to port, from aft and
+	// above to starboard, and from straight above.
+	const float angles[3][2] = { { 35.f, 25.f }, { 215.f, 25.f }, { 0.f, 89.f } };
+	for(int i = 0; i < res.options.size(); ++i)
+	{
+		const AuDesign* design = res.options.at(i).design.data();
+		if(!design)
+			continue;
+		view->SetDesign(design, true);
+		QImage strip(540, 150, QImage::Format_RGB32);
+		strip.fill(Qt::black);
+		QPainter painter(&strip);
+		for(int k = 0; k < 3; ++k)
+		{
+			view->FrameAll();
+			view->SetViewAngles(angles[k][0], angles[k][1]);
+			const QImage shot = view->grabFramebuffer().scaled(178, 150, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+			painter.drawImage(k * 181 + (178 - shot.width()) / 2, (150 - shot.height()) / 2, shot);
+		}
+		painter.end();
+		list->item(i)->setIcon(QIcon(QPixmap::fromImage(strip)));
+		QApplication::processEvents();
+	}
+	connect(list, &QListWidget::currentRowChanged, &dialog, [&res, view](int i) {
+		if(i >= 0 && i < res.options.size() && res.options.at(i).design)
+		{
+			view->SetDesign(res.options.at(i).design.data(), true);
+			view->SetViewAngles(35.f, 25.f);
+		}
+	});
+	list->setCurrentRow(0);
+	if(dialog.exec() != QDialog::Accepted)
+		return -1;
+	return qMax(0, list->currentRow());
+}
+
+void DesignerWindow::ApplyGenerated(const PlanGenResult& res)
+{
 	OnAboutToChange();
 	m_plan = res.plan;
 	m_planFile.clear();

@@ -22,11 +22,14 @@
 #define SHIPGEN_PLANGEN_H
 
 #include <QList>
+#include <QSharedPointer>
 #include <QString>
 #include <QStringList>
 #include <functional>
 
 #include "triplan.h"
+
+class AuDesign;
 
 struct PlanGenSettings
 {
@@ -55,6 +58,9 @@ struct PlanGenSettings
 	QString	console;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
+	// Keep each built plan's blueprint in the result's options (to show
+	// them, so that the user can choose one).
+	bool	keepDesigns = false;
 };
 
 struct PlanGenStyle
@@ -79,6 +85,19 @@ struct PlanGenResult
 	double		score = 0;		// Lower is better.
 	QStringList	notes;			// How it was made and how each try scored.
 	QStringList	warnings;		// From the build check of the chosen plan.
+	// Every plan that was built and checked, the best first (the chosen one
+	// is the first): to choose another.
+	struct Option
+	{
+		TriPlan		plan;
+		quint32		seed = 0;
+		double		score = 0;
+		int			errors = 0;
+		QString		summary;
+		QStringList	warnings;
+		QSharedPointer<AuDesign>	design;		// With keepDesigns.
+	};
+	QList<Option>	options;
 };
 
 // Makes the plan. 'progress', if given, is told how far it is (step, steps)

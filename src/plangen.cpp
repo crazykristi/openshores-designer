@@ -3344,6 +3344,7 @@ struct Try
 	double		buildScore = 0;
 	QStringList	warnings;
 	int			errors = 0;
+	QSharedPointer<AuDesign>	design;		// The blueprint built, when kept.
 };
 
 // A power plant's generator and battery for its kind: the game wants the
@@ -3502,11 +3503,14 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	return t;
 }
 
-void BuildTry(Try& t)
+void BuildTry(Try& t, bool keep)
 {
 	PlanBuildReport report;
 	AuDesign* design = BuildPlanDesign(t.plan, PlanBuildOptions(), report);
-	delete design;
+	if(keep && design)
+		t.design = QSharedPointer<AuDesign>(design);
+	else
+		delete design;
 	t.built = true;
 	t.errors = report.errors.size() + (design ? 0 : 1);
 	t.warnings = report.warnings + report.engineWarnings;
@@ -3590,7 +3594,7 @@ PlanGenResult GeneratePlan(const PlanGenSettings& s, const std::function<bool(in
 	{
 		if(progress && !progress(step, steps, QString("Building and checking seed %1").arg(all.at(i).seed)))
 			break;
-		BuildTry(all[i]);
+		BuildTry(all[i], s.keepDesigns);
 		++step;
 	}
 	int best = 0;
@@ -3623,6 +3627,28 @@ PlanGenResult GeneratePlan(const PlanGenSettings& s, const std::function<bool(in
 	for(const QString& l : chosen.log)
 		result.notes << "  " + l;
 	result.warnings = chosen.warnings;
+	// The plans built, the chosen one first, then by their score.
+	QList<const Try*> built;
+	for(const Try& t : all)
+		if(t.built)
+			built << &t;
+	std::stable_sort(built.begin(), built.end(), [&chosen](const Try* a, const Try* b) {
+		if((a == &chosen) != (b == &chosen))
+			return a == &chosen;
+		return a->buildScore < b->buildScore;
+	});
+	for(const Try* t : built)
+	{
+		PlanGenResult::Option o;
+		o.plan = t->plan;
+		o.seed = t->seed;
+		o.score = t->buildScore;
+		o.errors = t->errors;
+		o.summary = t->summary;
+		o.warnings = t->warnings;
+		o.design = t->design;
+		result.options << o;
+	}
 	if(progress)
 		progress(steps, steps, "Done");
 	return result;

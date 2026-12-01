@@ -3233,7 +3233,7 @@ spots = d.get('parking', [])
 exits = [x.get('exit') for x in d['doors'] if x.get('exit')]
 if st == 'carrier':
     assert len(bays) >= 1 and len(spots) == len(bays) and all(s['kind'] == 'space' for s in spots)
-    assert exits.count('none') >= 8 * len(bays)
+    assert exits.count('none') >= 6 * len(bays)
 if st == 'dropship':
     assert len(bays) == 1 and len(spots) == 1 and spots[0]['kind'] == 'ground' and exits.count('ramp') >= 4
 PY

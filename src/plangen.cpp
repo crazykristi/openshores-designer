@@ -479,23 +479,28 @@ QPolygonF Oct(double cx, double cy, double r)
 	return p;
 }
 
-// A round outline of 16 sides on whole cells, 'r' cells from (cx, cy) to the
-// middle of each side, with straight sides across the ends of both axes (a
-// bridge's front wall, a door).
-QPolygonF Disc(double cx, double cy, double r)
+// An oval outline of 16 sides on whole cells, 'rx' and 'ry' cells from
+// (cx, cy) to the middle of the sides at the ends of the axes, which are
+// straight (a bridge's front wall, a door); Disc is the round one.
+QPolygonF Oval(double cx, double cy, double rx, double ry)
 {
 	QPolygonF p;
-	const double R = r / std::cos(M_PI / 16);
+	const double k16 = 1 / std::cos(M_PI / 16);
 	for(int k = 0; k < 16; ++k)
 	{
 		const double a = (k + .5) * M_PI / 8;
-		const QPointF q(std::round(cx + R * std::cos(a)), std::round(cy + R * std::sin(a)));
+		const QPointF q(std::round(cx + rx * k16 * std::cos(a)), std::round(cy + ry * k16 * std::sin(a)));
 		if(p.isEmpty() || p.last() != q)
 			p << q;
 	}
 	if(p.size() > 1 && p.first() == p.last())
 		p.removeLast();
 	return p;
+}
+
+QPolygonF Disc(double cx, double cy, double r)
+{
+	return Oval(cx, cy, r, r);
 }
 
 QJsonObject PaintArgs(const char* name, const char* colour, double shine = 20, double reflect = .05, double selfLit = 0)
@@ -1151,50 +1156,60 @@ const QJsonObject& EngineGlow()
 	return o;
 }
 
-// A saucer and an engineering hull: the saucer forward on the upper decks
-// (two, three with six decks or more), a ring corridor round its middle
-// with rooms in and out of it; the engineering hull below and aft, taking
-// the other decks, joined by a neck; two nacelles on pylons.
+// A saucer and an engineering hull, in the proportions of two kinds of
+// starship, picked by the seed: a big round saucer some seven tenths of the
+// ship's length over a shorter engineering hull (as the Galaxy and the
+// Enterprise-D), or a smaller ship with a longer, oval saucer (as Voyager).
+// The saucer has a ring corridor round its middle with rooms in and out of
+// it, on two decks (three from six decks up); more decks make the
+// engineering hull deeper. Two nacelles on pylons.
 void StyleSaucer(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
 	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
 	const int saucerDecks = decks == 3 ? 1 : decks <= 5 ? 2 : 3;
 	const int eng = decks - saucerDecks;		// The engineering hull: decks 0 to eng - 1.
-	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 36);
-	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 150, in.cellFeet, 24);
+	const bool oval = rng.Chance(.4);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : oval ? 210 : 225, in.cellFeet, 30);
+	// The saucer's half length and half width.
+	const int rx = oval ? int(std::round(cv.W * .29)) : int(std::round(cv.W * .36));
+	int ry = oval ? int(std::round(rx * .78)) : rx;
+	cv.D = in.s->widthFeet > 0 ? Cells(in.s->widthFeet, in.cellFeet, 20) : 2 * ry + (oval ? 6 : 2);
+	ry = qMin(ry, cv.D / 2 - 1);
 	cv.decks.resize(decks);
 	cv.doorEvery[0] = 3;
 	cv.doorEvery[1] = 5;
 	const int yc = cv.D / 2;
-	const int R = qMin(yc - 1, int(cv.W * .34));
-	const int sx = cv.W - R - 1;			// The saucer's middle.
-	const int ew = qMin(rng.Int(4, 5), yc - 6);
-	const int ex1 = qMin(sx + R / 3, cv.W - 3);
+	const int sx = cv.W - rx - 1;			// The saucer's middle.
+	const int ew = qBound(4, int(std::round(ry * rng.Range(.3, .36))), yc - 6);
+	const int ex1 = qMin(sx + rx / 3, cv.W - 3);
+	const int ex0 = oval ? 3 : 1;
 	for(int d = 0; d < eng; ++d)
 	{
 		// Narrower and shorter towards the keel.
 		const int below = eng - 1 - d;
 		const int half = ew - (below >= 2 ? 1 : 0);
-		cv.Box(d, 1 + qMin(below, 3), yc - half, ex1 + (below == 0 ? 1 : 0) - qMin(below, 2), yc + half, 2);
-		cv.Corridor(d, 6, yc - 1, ex1 - 4 - qMin(below, 2), yc);
+		cv.Box(d, ex0 + qMin(below, 3), yc - half, ex1 + (below == 0 ? 1 : 0) - qMin(below, 2), yc + half, 2);
+		cv.Corridor(d, ex0 + 5, yc - 1, ex1 - 4 - qMin(below, 2), yc);
 	}
 	// The navigational deflector at its bow.
 	cv.ExtraPaint(PaintArgs("Deflector", "#ffb347", 50, .1, .8), qMax(0, eng - 2), Rect(ex1 - 4, yc - 2, ex1 - 2, yc + 2));
-	const int coreX = sx - R + 5;
+	const int coreX = sx - rx + 5;
 	for(int d = eng; d < decks; ++d)
 	{
-		const int r = qMax(7, R - 2 * (d - eng));
-		cv.Poly(d, Disc(sx, yc, r));
-		const int rr = qMax(3, int(std::round(r * .5)));
+		const int in2 = 2 * (d - eng);
+		const int rxd = qMax(7, rx - in2), ryd = qMax(6, ry - in2);
+		cv.Poly(d, Oval(sx, yc, rxd, ryd));
+		const int rr = qMax(3, int(std::round(qMin(rxd, ryd) * .5)));
 		cv.RingCorridor(d, sx, yc, rr);
 		cv.Corridor(d, coreX - 1, yc - 1, sx - rr + 1, yc);		// From the ladders to the ring.
 		if(d == decks - 1)
 			cv.bandDecks << d;
 	}
 	AddLadders(cv, 0, decks - 1, coreX, yc + 1);
-	// The nacelles at the top of the engineering hull, on pylons.
-	const int nlen = qMax(10, sx - R + 2);
+	// The nacelles at the top of the engineering hull, on pylons, reaching
+	// to the saucer's rim.
+	const int nlen = qMax(10, sx - rx + (oval ? 4 : 2));
 	const int ny = ew + 3;
 	const int lo = eng - 1, hi = qMin(eng, decks - 1);
 	const QJsonObject warp = PaintArgs("Nacelle glow", "#4aa8ff", 50, .1, .9);
@@ -1207,13 +1222,14 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 			<< QPointF(nlen - 1, y0 + 3) << QPointF(0, y0 + 3);
 		cv.Solid(lo, hi, nac);
 		cv.accent << qMakePair(lo, nac) << qMakePair(hi, nac);
-		const QPolygonF pylon = side > 0 ? Rect(5, yc + ew - 2, 8, y0 + 1) : Rect(5, y0 + 2, 8, yc - ew + 2);
+		const int px = ex0 + 4;
+		const QPolygonF pylon = side > 0 ? Rect(px, yc + ew - 2, px + 3, y0 + 1) : Rect(px, y0 + 2, px + 3, yc - ew + 2);
 		cv.Solid(lo, lo, pylon);
 		cv.accent << qMakePair(lo, pylon);
 		cv.ExtraPaint(warp, hi, Rect(1, y0 + 1, nlen - 3, y0 + 2));
 		cv.ExtraPaint(collector, hi, Rect(nlen - 2, y0, nlen, y0 + 3));
 	}
-	cv.PassageOut(0, 9, yc - 2, 0, -1);
+	cv.PassageOut(0, ex0 + 8, yc - 2, 0, -1);
 }
 
 // A tall ship standing on its tail, decks across its thrust as in The
@@ -1273,48 +1289,71 @@ void StyleTailSitter(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, c - 1, c - 2, 0, -1);		// Clear of the strut.
 }
 
-// A carrier: hangars along the starboard side of the lowest deck, each with
-// a space vehicle spot and a bay door, the flight deck over them, and an
-// island on the port side with the bridge.
+// A carrier: a tall block aft with the hangars in its front face, opening
+// forward onto two or three long flight decks running out to the bow; on
+// the block a superstructure with the bridge and a mast, engine pods on its
+// sides and the drives at the stern.
 void StyleCarrier(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
-	const int decks = 3;
-	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 40);
-	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 130, in.cellFeet, 26);
-	cv.decks.resize(decks);
+	const int decks = 4;
+	const int n = qBound(1, in.s->towers > 0 ? in.s->towers : rng.Chance(.3) ? 3 : 2, 3);	// Flight decks.
+	const int bw = 10, gap = 3, pod = 3;		// A hangar's width, between the decks, an engine pod's.
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 300, in.cellFeet, 44);
+	cv.D = n * bw + (n - 1) * gap + 2 * (pod + 1);
+	cv.decks.resize(decks + 1);
+	cv.decks[decks].rooms = false;				// The mast.
 	cv.doorEvery[0] = 4;
 	cv.doorEvery[1] = 5;
-	const int bays = qBound(1, in.s->towers > 0 ? in.s->towers : rng.Int(2, 3), (cv.W - 16) / 10);
-	const int row = 15;					// The corridor along deck 1 and 2: rows 15 and 16.
-	// The hull, the flight deck on top running out over the bow; the
-	// sides straight down, so the bay doors are in the hull's side.
-	cv.Box(0, 1, 0, cv.W - 4, cv.D, 2);
-	cv.Box(1, 0, 0, cv.W, cv.D, 3);
-	cv.Corridor(0, 4, row, cv.W - 8, row + 1);
-	for(int i = 0; i < bays; ++i)
-	{
-		const int x0 = 9 + 10 * i;
-		cv.AddBay(0, x0, 0, x0 + 9, row - 1, TRI_S, true, "none");
-	}
-	cv.Corridor(1, 4, row, cv.W - 5, row + 1);
-	cv.Corridor(1, 4, 6, cv.W - 5, 7);
-	cv.Corridor(1, 4, 6, 5, row + 1);
-	cv.Corridor(1, cv.W - 6, 6, cv.W - 5, row + 1);
-	// The island.
-	const int ix0 = int(cv.W * rng.Range(.5, .58)), ix1 = ix0 + 15;
-	const int iy0 = row - 1, iy1 = qMin(cv.D - 1, iy0 + 12);
-	cv.Box(2, ix0, iy0, ix1, iy1, 1);
-	cv.Corridor(2, ix0 + 1, row + 3, ix1 - 6, row + 4);
-	cv.accent << qMakePair(2, Rect(ix0, iy0, ix1, iy1));
-	cv.bandDecks << 2;
-	AddLadders(cv, 0, 2, ix0 + 2, row + 2);
-	// The flight deck's markings.
+	const int yc = cv.D / 2;
+	const int A = qMax(28, int(std::round(cv.W * rng.Range(.46, .52))));		// The block from the stern to here.
+	const int y0 = pod + 1, y1 = cv.D - pod - 1;					// The block across.
+	const int hb = 12;												// A hangar's depth.
+	// The block: decks 1 to 3, the top one set back.
+	cv.Box(0, 1, y0, A, y1, 1);
+	cv.Box(1, 0, y0, A, y1, 1);
+	cv.Box(2, 2, y0 + 1, A - 3, y1 - 1, 1);
+	// The flight decks: long and low, from the block to the bow, with a
+	// hangar behind each opening onto it.
 	const QJsonObject marks = PaintArgs("Deck markings", "#e3c23c", 10, .02);
-	for(int x = 4; x + 3 < cv.W - 3; x += 6)
-		cv.ExtraPaint(marks, 1, Rect(x, 6.4, x + 3, 7.6));
-	cv.ExtraPaint(EngineGlow(), 0, Rect(1, 6, 2, cv.D - 6));
-	cv.PassageOut(0, cv.W - 9, row + 2, 0, 1);
+	for(int i = 0; i < n; ++i)
+	{
+		const int fy = y0 + i * (bw + gap);
+		const int tip = cv.W - (n == 3 && i == 1 ? 0 : rng.Int(0, 3));
+		QPolygonF deck;
+		deck << QPointF(A - 1, fy) << QPointF(tip - 4, fy) << QPointF(tip, fy + 3) << QPointF(tip, fy + bw - 3)
+			 << QPointF(tip - 4, fy + bw) << QPointF(A - 1, fy + bw);
+		cv.Solid(0, 0, deck);
+		for(int x = A + 2; x + 3 < tip - 4; x += 6)
+			cv.ExtraPaint(marks, 0, Rect(x, fy + bw / 2 - .4, x + 3, fy + bw / 2 + .4));
+		cv.AddBay(1, A - hb, fy, A - 1, fy + bw - 1, TRI_E, true, "none");
+	}
+	// Corridors: down the middle of each deck of the block, and across
+	// behind the hangars.
+	cv.Corridor(0, 2, yc - 1, A - 4, yc);
+	cv.Corridor(1, 3, yc - 1, A - hb - 1, yc);
+	cv.Corridor(1, A - hb - 2, y0 + 1, A - hb - 1, y1 - 2);
+	cv.Corridor(2, 4, yc - 1, A - 6, yc);
+	// The superstructure with the bridge, and the mast on it.
+	const int sx0 = int(std::round(A * rng.Range(.25, .35))), sx1 = qMin(A - 5, sx0 + 13);
+	cv.Box(3, sx0, yc - 4, sx1, yc + 4, 1);
+	cv.Corridor(3, sx0 + 1, yc - 1, sx1 - 6, yc);
+	cv.accent << qMakePair(3, Rect(sx0, yc - 4, sx1, yc + 4));
+	cv.Solid(4, 4, Rect(sx0 + 2, yc - 1, sx0 + 4, yc + 1));
+	cv.bandDecks << 3;
+	AddLadders(cv, 0, 3, sx0 + 2, yc + 1);
+	// The engine pods on the block's sides, the drives at the stern.
+	for(int side = -1; side <= 1; side += 2)
+	{
+		const QPolygonF p = side < 0 ? Rect(0, 0, A - 6, pod + 1) : Rect(0, cv.D - pod - 1, A - 6, cv.D);
+		cv.Solid(0, 2, p);
+		cv.accent << qMakePair(0, p) << qMakePair(1, p) << qMakePair(2, p);
+		for(int d = 0; d <= 2; ++d)
+			cv.ExtraPaint(EngineGlow(), d, side < 0 ? Rect(0, 0, 1, pod + 1) : Rect(0, cv.D - pod - 1, 1, cv.D));
+	}
+	cv.ExtraPaint(EngineGlow(), 1, Rect(0, yc - 3, 1, yc + 3));
+	// The way in: at the stern, under the drives.
+	cv.PassageOut(0, 2, yc - 1, -1, 0);
 }
 
 // A long-gun hull: a long midsection between a wide, flat bow block and a

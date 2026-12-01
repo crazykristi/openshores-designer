@@ -1332,17 +1332,19 @@ void StyleTailSitter(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, int(c), int(c) - 2, 0, -1);		// Beside the fin under the hall, not in it.
 }
 
-// After the ships of The Expanse: a tower of decks across the thrust,
-// slim and angular, flat-sided, a wider drive section at the foot, a
-// waist, a tapering crown and a nose cap. By the seed (or the width) a
-// corvette (the Rocinante: a keel gun up one side, thruster pods), a
-// light cruiser (the Scirocco: broader, flanks of armour) or a battleship
-// (the Donnager: tall and wide, rings of point defence turrets).
+// After the ships of The Expanse (the user's references and STL models in
+// hullsheets/expanse, measured 1 December 2026): a tower of decks across
+// the thrust about three times as tall as it is wide, the drive at the
+// foot. By the seed (or the width) a corvette (the Rocinante: an octagon,
+// its upper third narrower, a keel gun up one side, pods on the
+// diagonals), a light cruiser (the Morrigan: three-sided, pods on the
+// corners) or a battleship (the Donnager: a wide aft block with four big
+// drive pods on its corners, a narrower middle and a long slim bow).
 void StyleExpanse(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
 	const int kind = in.s->widthFeet > 0 ? (in.s->widthFeet < 60 ? 0 : in.s->widthFeet < 90 ? 1 : 2) : rng.Int(0, 2);
-	static const int widths[3] = { 50, 70, 100 }, deckCount[3] = { 12, 16, 24 };
+	static const int widths[3] = { 50, 70, 100 }, deckCount[3] = { 15, 20, 26 };
 	const int decks = qMax(6, in.s->decks > 0 ? in.s->decks : deckCount[kind]);
 	const int r = qBound(4, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : widths[kind], in.cellFeet, 10) / 2, 11);
 	cv.W = cv.D = 2 * r + 12;
@@ -1354,66 +1356,116 @@ void StyleExpanse(Canvas& cv, const StyleInput& in)
 	cv.windows = "none";
 	const int c = cv.W / 2;
 	const int drive = kind == 2 ? 4 : 3;		// Decks of the drive section.
+	// The three-sided hull: corners cut, 'rr' to the middle of its long sides.
+	auto tri = [c](double rr) {
+		QPolygonF p;
+		for(int k = 0; k < 3; ++k)
+			for(int side = -1; side <= 1; side += 2)
+			{
+				const double a = (k * 120 + side * 16) * M_PI / 180;
+				p << QPointF(c + 1.38 * rr * std::cos(a), c + 1.38 * rr * std::sin(a));
+			}
+		return p;
+	};
+	const int upper = qMax(2, int(std::round((decks - drive) * .3)));		// The corvette's narrower top.
+	const int aft = drive + qMax(2, int(std::round((decks - drive) * .25)));	// The battleship's wide block, to here,
+	const int mid = aft + qMax(2, int(std::round((decks - drive) * .25)));	// its middle to here, then the bow.
+	QVector<double> rd(decks, r);			// Each deck's half width.
 	for(int d = 0; d < decks; ++d)
 	{
 		const int fromTop = decks - 1 - d;
-		if(d < drive)
-			cv.Poly(d, Oct(c, c, r + 1));		// The drive section.
-		else if(d == drive || fromTop == 2)
-			cv.Poly(d, Oct(c, c, r - 1));		// The waist, the upper decks.
-		else if(fromTop <= 1)
-			cv.Poly(d, Oct(c, c, r - 2 + fromTop));
-		else if(kind == 1)
-			cv.Box(d, c - r - 1, c - r + 1, c + r + 1, c + r - 1, 3);	// Broad, with flanks.
+		double rr = r;
+		if(kind == 2)
+			rr = d < aft ? r : d < mid ? qMax(4.0, std::round(r * .62)) : qMax(4.0, std::round(r * .44));
+		else if(d < drive)
+			rr = r + 1;
+		else if(d == drive)
+			rr = r - 1;						// The waist.
+		else if(kind == 0 && fromTop < upper)
+			rr = r - 2;
+		if(fromTop <= 1)
+			rr = qMax(3.0, rr - 2 + fromTop);	// The crown.
+		rd[d] = rr;
+		if(kind == 1)
+			cv.Poly(d, tri(rr));
+		else if(kind == 2 && d < aft && fromTop > 1)
+			cv.Box(d, c - r, c - r, c + r, c + r, 2);			// Flat sided.
 		else
-			cv.Box(d, c - r, c - r, c + r, c + r, 2);		// The main body, flat sided.
+			cv.Poly(d, Oct(c, c, rr));
 		cv.RoundHall(d, c, c, 1.6);
-		if(d == drive || fromTop == 0)
+		if(d == drive || (kind == 2 && (d == aft || d == mid)) || (kind == 0 && fromTop == upper) || fromTop == 0)
 			cv.bandDecks << d;
 	}
-	cv.Poly(decks, Oct(c, c, qMax(1.0, r - 3.0)));
-	cv.decks[decks].solid << Oct(c, c, qMax(1.0, r - 3.0));
+	const double cap = qMax(1.0, rd[decks - 1] - 1);
+	cv.Poly(decks, Oct(c, c, cap));
+	cv.decks[decks].solid << Oct(c, c, cap);
 	AddLadders(cv, 0, decks - 1, c - 1, c);
 	// Landing struts on the drive section, fore, aft and to the sides.
-	for(int k = 0; k < 4; ++k)
-	{
-		const QPolygonF strut = k == 0 ? Rect(c + r + 1, c, c + r + 4, c + 1) : k == 1 ? Rect(c - r - 4, c, c - r - 1, c + 1)
-				: k == 2 ? Rect(c + 2, c + r + 1, c + 3, c + r + 4) : Rect(c + 2, c - r - 4, c + 3, c - r - 1);
-		cv.Solid(0, drive - 1, strut);
-		for(int d = 0; d < drive; ++d)
-			cv.accent << qMakePair(d, strut);
-	}
-	// The corvette's keel gun up the starboard side, its muzzle under the
-	// crown; thruster pods on the flanks.
+	if(kind != 2)
+		for(int k = 0; k < 4; ++k)
+		{
+			const QPolygonF strut = k == 0 ? Rect(c + r + 1, c, c + r + 4, c + 1) : k == 1 ? Rect(c - r - 4, c, c - r - 1, c + 1)
+					: k == 2 ? Rect(c + 2, c + r + 1, c + 3, c + r + 4) : Rect(c + 2, c - r - 4, c + 3, c - r - 1);
+			cv.Solid(0, drive - 1, strut);
+			for(int d = 0; d < drive; ++d)
+				cv.accent << qMakePair(d, strut);
+		}
+	auto pod = [&cv](int d0, int d1, const QPolygonF& p) {
+		cv.Solid(d0, d1, p);
+		for(int d = d0; d <= d1; ++d)
+			cv.accent << qMakePair(d, p);
+	};
 	if(kind == 0)
 	{
-		const QPolygonF keel = Rect(c - 1, c + r, c + 1, c + r + 2);
-		cv.Solid(drive, decks - 3, keel);
-		for(int d = drive; d <= decks - 3; ++d)
-			cv.accent << qMakePair(d, keel);
+		// The keel gun up the starboard side, its muzzle under the crown;
+		// thruster and point defence pods on the four diagonals, low and
+		// high.
+		pod(drive, decks - 3, Rect(c - 1, c + r, c + 1, c + r + 2));
+		for(int d : { drive + 1, decks - upper - 2 })
+		{
+			if(d < drive || d + 1 >= decks - 1)
+				continue;
+			const double q = rd[d] - std::round(rd[d] * .59) / 2 + 1;
+			for(int sx = -1; sx <= 1; sx += 2)
+				for(int sy = -1; sy <= 1; sy += 2)
+					pod(d, d + 1, Rect(c + sx * q - 1, c + sy * q - 1, c + sx * q + 1, c + sy * q + 1));
+		}
 	}
-	for(int d : { drive, decks - 4 })
-		if(d >= drive && d < decks - 2)
-			for(int side = -1; side <= 1; side += 2)
-			{
-				const QPolygonF pod = side > 0 ? Rect(c + r, c - 2, c + r + 2, c + 1) : Rect(c - r - 2, c - 2, c - r, c + 1);
-				cv.Solid(d, d + 1, pod);
-				cv.accent << qMakePair(d, pod) << qMakePair(d + 1, pod);
-			}
-	// Point defence turrets on the main body: a pair here and there, rings
-	// of four on the battleship.
+	else if(kind == 1)
+	{
+		// Pods on the three corners, low and high.
+		for(int d : { drive, decks - 4 })
+			if(d >= drive && d + 1 < decks - 1)
+				for(int k = 0; k < 3; ++k)
+				{
+					const double a = k * 120 * M_PI / 180, q = 1.45 * rd[d];
+					const double x = c + q * std::cos(a), y = c + q * std::sin(a);
+					pod(d, d + 1, Rect(std::round(x) - 1, std::round(y) - 1, std::round(x) + 1, std::round(y) + 1));
+				}
+	}
+	else
+	{
+		// The four big drive pods on the corners of the aft block, from the
+		// foot to its top.
+		const double q = r - 1;
+		for(int sx = -1; sx <= 1; sx += 2)
+			for(int sy = -1; sy <= 1; sy += 2)
+				pod(0, aft - 1, Rect(c + sx * q - 2, c + sy * q - 2, c + sx * q + 2, c + sy * q + 2));
+	}
+	// Point defence turrets on the body: a pair here and there, rings of
+	// four on the battleship, each on its deck's side.
 	const int every = kind == 2 ? 4 : qMax(4, decks / 3);
 	for(int d = drive + 2; d < decks - 3; d += every)
 	{
+		const double q = kind == 1 ? std::round(rd[d] * .95) : rd[d];
 		QList<QPolygonF> turrets;
-		turrets << Rect(c + r, c - 1, c + r + 1, c) << Rect(c - r - 1, c, c - r, c + 1);
+		turrets << Rect(c + q, c - 1, c + q + 1, c) << Rect(c - q - 1, c, c - q, c + 1);
 		if(kind == 2)
-			turrets << Rect(c - 1, c + r, c, c + r + 1) << Rect(c, c - r - 1, c + 1, c - r);
+			turrets << Rect(c - 1, c + q, c, c + q + 1) << Rect(c, c - q - 1, c + 1, c - q);
+		if(kind == 1)
+			turrets.removeFirst();			// That one is on a corner, where the pods are.
 		for(const QPolygonF& t : turrets)
-		{
-			cv.Solid(d, d, t);
-			cv.accent << qMakePair(d, t);
-		}
+			pod(d, d, t);
 	}
 	// The drive under the lowest deck, its bell wider on the battleship.
 	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, kind == 2 ? 3 : 2));

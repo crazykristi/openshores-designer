@@ -2065,9 +2065,9 @@ const QList<StyleDef>& Styles()
 				"raised at the bow.", "shuttle", "", StyleDropship);
 		// The ships' consoles: the integrated desk style that suits each.
 		const QHash<QString, QString> consoles = {
-			{ "cruiser", "angular" }, { "wedge", "angular" }, { "freighter", "slab" }, { "saucer", "curved" },
-			{ "tailsitter", "slab" }, { "carrier", "angular" }, { "lance", "upright" }, { "twin", "desks" },
-			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" }, { "spaceplane", "angular" } };
+			{ "cruiser", "angular" }, { "wedge", "angular" }, { "freighter", "slab" }, { "saucer", "lcars" },
+			{ "tailsitter", "slab" }, { "carrier", "stargate" }, { "lance", "upright" }, { "twin", "desks" },
+			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" }, { "spaceplane", "starwars" } };
 		for(StyleDef& d : list)
 			if(d.info.kind == "ship")
 				d.info.console = consoles.value(d.info.key);
@@ -2091,7 +2091,7 @@ QString ShipConsoles(const PlanGenSettings& s, const StyleDef& style)
 		return s.console;
 	static const char* byLook[][2] = {
 		{ "Cozy_neon", "desks" }, { "Cyberpunk_Neon-noir", "angular" }, { "Brutalist_Neo-brutalist", "angular" },
-		{ "Chrome_High-tech", "curved" }, { "Art_Deco_Streamline", "upright" }, { "Gothic_Vertical", "upright" },
+		{ "Chrome_High-tech", "holographic" }, { "Art_Deco_Streamline", "upright" }, { "Gothic_Vertical", "upright" },
 		{ "Steampunk_Victorian-industrial", "upright" }, { "Solarpunk_Eco-futurist", "curved" },
 		{ "Minimalist_Modernist", "curved" }, { "Industrial_decay_Rust", "slab" }, { "Gritty_street-level", "slab" },
 		{ "Corporate_Brutal_corporate", "angular" }, { "Fantasy_Medieval", "upright" },

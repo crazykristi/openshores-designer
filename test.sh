@@ -3254,8 +3254,8 @@ PY
 	grep -q 'The look steps' "$WORK/gen/solarpunk.txt" && grep -q 'for the look: garden' "$WORK/gen/solarpunk.txt" || moreships=0
 	grep -q 'for the look: pinnacles' "$WORK/gen/gothic.txt" || moreships=0
 	grep -q 'do not fit\|No ladder\|no way in' "$WORK"/gen/{deco,solarpunk,gothic}.txt && moreships=0
-	grep -q 'Consoles: curved\.' "$WORK/gen/saucer.txt" && grep -q 'Consoles: upright\.' "$WORK/gen/lance.txt" || moreships=0
-	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | grep -q 'Consoles: curved\.' || moreships=0
+	grep -q 'Consoles: lcars\.' "$WORK/gen/saucer.txt" && grep -q 'Consoles: starwars\.' "$WORK/gen/spaceplane.txt" && grep -q 'Consoles: upright\.' "$WORK/gen/lance.txt" || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | grep -q 'Consoles: holographic\.' || moreships=0
 	"$SHIPGEN" generate-plan "$WORK/gen/chairs.json" --kind ship --style wedge --console hazeron --tries 1 --builds 0 2>&1 | grep -q 'Consoles: hazeron\.' || moreships=0
 	# Ships get only rooms the game does something with; a length in meters
 	# is taken as meters (60 m: 39 cells of 5 ft, and the 2 cells round).

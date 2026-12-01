@@ -72,6 +72,63 @@ const QList<ConsoleStyle>& ConsoleStyles()
 		upright.screenMargin = .14;
 		upright.picture = 3;
 		styles << upright;
+
+		// Black glass with rounded blocks of orange, lilac, blue and peach, an
+		// elbow bar framing the screen, on the rounded desk.
+		ConsoleStyle lcars;
+		lcars.key = "lcars";
+		lcars.label = "Panel-block consoles (LCARS-inspired, experimental)";
+		lcars.shape = CONSOLE_Curved;
+		lcars.ownColours = true;
+		lcars.body = QColor(170, 160, 146);
+		lcars.trim = QColor(60, 56, 64);
+		lcars.seat = QColor(120, 40, 46);
+		lcars.screenWidth = 3.0;
+		lcars.screenMargin = .22;
+		lcars.picture = 4;
+		styles << lcars;
+
+		// Light grey blocks with white-blue backlit grilles.
+		ConsoleStyle gate;
+		gate.key = "stargate";
+		gate.label = "Grey block consoles (Stargate-inspired, experimental)";
+		gate.shape = CONSOLE_Angular;
+		gate.ownColours = true;
+		gate.body = QColor(118, 120, 124);
+		gate.trim = QColor(66, 68, 72);
+		gate.seat = QColor(40, 42, 46);
+		gate.screenWidth = 3.0;
+		gate.screenMargin = .2;
+		gate.picture = 5;
+		styles << gate;
+
+		// A cockpit panel thick with switches, square lamps and a round gauge.
+		ConsoleStyle wars;
+		wars.key = "starwars";
+		wars.label = "Switch-panel consoles (Star Wars-inspired, experimental)";
+		wars.shape = CONSOLE_Slope;
+		wars.ownColours = true;
+		wars.body = QColor(128, 126, 120);
+		wars.trim = QColor(54, 54, 56);
+		wars.seat = QColor(150, 128, 100);
+		wars.screenWidth = 2.6;
+		wars.screenMargin = .14;
+		wars.picture = 6;
+		styles << wars;
+
+		// A thin dark panel with glowing frame lines, as a holographic display.
+		ConsoleStyle holo;
+		holo.key = "holographic";
+		holo.label = "Holographic-look consoles (experimental)";
+		holo.shape = CONSOLE_Slab;
+		holo.ownColours = true;
+		holo.body = QColor(30, 34, 44);
+		holo.trim = QColor(20, 22, 28);
+		holo.seat = QColor(36, 38, 46);
+		holo.screenWidth = 3.4;
+		holo.screenMargin = .1;
+		holo.picture = 7;
+		styles << holo;
 	}
 	return styles;
 }
@@ -91,10 +148,13 @@ const ConsoleStyle& FindConsoleStyle(const QString& key)
 
 const char* ConsolePictureImageName()
 {
-	return "consoles-1.png";
+	return "consoles-2.png";
 }
 
-// Each style has a block of 128 by 128 pixels: its panel above, its deck below.
+// Each style has a block of 128 by 128 pixels: its panel above, its deck
+// below; two blocks across, four down.
+static const int kConsolePictures = 8, kConsolePicturesHigh = 512;
+
 static QRect PictureRect(int picture, ConsolePicture which)
 {
 	const int x = (picture % 2) * 128, y = (picture / 2) * 128 + (which == CONSOLEPIC_Deck ? 64 : 0);
@@ -104,11 +164,11 @@ static QRect PictureRect(int picture, ConsolePicture which)
 void ConsolePictureArea(int picture, ConsolePicture which, double& u0, double& v0, double& u1, double& v1)
 {
 	// Half a pixel in from each edge, so the neighbours never bleed in.
-	const QRect r = PictureRect(qBound(0, picture, 3), which);
+	const QRect r = PictureRect(qBound(0, picture, kConsolePictures - 1), which);
 	u0 = (r.left() + .5) / 256.0;
 	u1 = (r.right() + .5) / 256.0;
-	v1 = 1.0 - (r.top() + .5) / 256.0;
-	v0 = 1.0 - (r.bottom() + .5) / 256.0;
+	v1 = 1.0 - (r.top() + .5) / double(kConsolePicturesHigh);
+	v0 = 1.0 - (r.bottom() + .5) / double(kConsolePicturesHigh);
 }
 
 namespace {
@@ -222,7 +282,10 @@ void DrawSlab(QPainter& p, const QRect& r, ConsolePicture which)
 	Q_UNUSED(which);
 	const Face f = FaceFor(r, 3.2, -1, .08);
 	p.fillRect(f.all, QColor(86, 90, 94));
-	// Worn: faint scuffs.
+	// Worn: faint scuffs; a cold blue light strip along the top and bottom
+	// edges, as the lit frames of the bridge round it.
+	p.fillRect(QRectF(f.all.left(), f.all.top(), f.all.width(), 2), QColor(90, 170, 230));
+	p.fillRect(QRectF(f.all.left(), f.all.bottom() - 2, f.all.width(), 2), QColor(90, 170, 230));
 	Lcg rng(13);
 	for(int i = 0; i < 40; ++i)
 	{
@@ -283,15 +346,167 @@ void DrawUpright(QPainter& p, const QRect& r, ConsolePicture which)
 	}
 }
 
+
+void DrawLcars(QPainter& p, const QRect& r, ConsolePicture which)
+{
+	Q_UNUSED(which);
+	const Face f = FaceFor(r, 3.0, -1, .12);
+	p.fillRect(f.all, QColor(4, 4, 6));
+	const QColor orange(255, 153, 0), lilac(204, 153, 204), blue(153, 153, 255), peach(255, 204, 153), red(204, 102, 102);
+	const QColor colours[] = { orange, lilac, blue, peach, red, orange };
+	p.setPen(Qt::NoPen);
+	// The elbow: a thick bar down the left of the screen, turning along the
+	// top, its inner corner rounded.
+	const double bar = 5, x0 = f.screen.left() - 9;
+	QPainterPath elbow;
+	elbow.addRoundedRect(QRectF(x0, f.all.top() + 2, 8, f.all.height() - 4), 4, 4);
+	elbow.addRect(QRectF(x0 + 4, f.all.top() + 2, f.screen.width() * .6, bar));
+	p.setBrush(lilac);
+	p.drawPath(elbow.simplified());
+	p.setBrush(orange);
+	p.drawRoundedRect(QRectF(x0 + 6 + f.screen.width() * .6, f.all.top() + 2, f.screen.width() * .35, bar), 2.5, 2.5);
+	// Rows of rounded blocks either side, each a pill of one colour.
+	Lcg rng(23);
+	auto blocks = [&](const QRectF& area) {
+		for(double y = area.top() + 2; y + 4 <= area.bottom() - 1; y += 6.5)
+		{
+			double x = area.left() + 1;
+			while(x + 5 < area.right())
+			{
+				const double w = qMin(5 + rng.Next() * 10, area.right() - x);
+				if(rng.Next() < .8)
+				{
+					p.setBrush(colours[int(rng.Next() * 6) % 6]);
+					p.drawRoundedRect(QRectF(x, y, w, 4.5), 2.2, 2.2);
+				}
+				x += w + 1.5;
+			}
+		}
+	};
+	blocks(QRectF(f.all.left() + 1, f.all.top() + 1, x0 - f.all.left() - 3, f.all.height() - 2));
+	blocks(QRectF(f.screen.right() + 3, f.all.top() + 1, f.all.right() - f.screen.right() - 4, f.all.height() - 2));
+	blocks(QRectF(f.screen.left(), f.screen.bottom() + 2, f.screen.width(), f.all.bottom() - f.screen.bottom() - 3));
+	p.setBrush(QColor(0, 0, 0));
+	p.drawRect(f.screen);
+}
+
+void DrawStargate(QPainter& p, const QRect& r, ConsolePicture which)
+{
+	const Face f = FaceFor(r, 3.0, -1, .16);
+	p.fillRect(f.all, QColor(108, 110, 114));
+	// Panel seams and a dark recess round the screen.
+	p.setPen(QPen(QColor(80, 82, 86), 1));
+	p.drawRect(f.all.adjusted(1.5, 1.5, -1.5, -1.5));
+	p.setBrush(QColor(10, 12, 16));
+	p.drawRect(f.screen.adjusted(-2, -2, 2, 2));
+	// Backlit grilles: short white-blue bars in blocks either side, a long
+	// one under the screen.
+	p.setPen(Qt::NoPen);
+	Lcg rng(which == CONSOLEPIC_Deck ? 31 : 29);
+	auto grille = [&](const QRectF& area) {
+		p.setBrush(QColor(40, 44, 52));
+		p.drawRect(area);
+		for(double y = area.top() + 1.5; y + 1.5 <= area.bottom() - 1; y += 3)
+		{
+			const double t = rng.Next();
+			p.setBrush(t < .75 ? QColor(200, 225, 255) : QColor(110, 160, 230));
+			p.drawRect(QRectF(area.left() + 1.5, y, area.width() - 3, 1.5));
+		}
+	};
+	const double sideW = f.screen.left() - f.all.left() - 8;
+	grille(QRectF(f.all.left() + 4, f.all.top() + 6, sideW, f.all.height() * .45));
+	grille(QRectF(f.screen.right() + 4, f.all.top() + 6, sideW, f.all.height() * .45));
+	grille(QRectF(f.screen.left() + 6, f.screen.bottom() + 3, f.screen.width() - 12, f.all.bottom() - f.screen.bottom() - 5));
+	// A few dark keys below the grilles.
+	p.setBrush(QColor(70, 72, 76));
+	for(double y = f.all.top() + f.all.height() * .55 + 6; y + 4 < f.all.bottom() - 3; y += 6)
+		for(const double x0 : { f.all.left() + 4, f.screen.right() + 4 })
+			for(double x = x0; x + 4 <= x0 + sideW; x += 6)
+				p.drawRect(QRectF(x, y, 4, 4));
+}
+
+void DrawStarWars(QPainter& p, const QRect& r, ConsolePicture which)
+{
+	const Face f = FaceFor(r, 2.6, -1, .1);
+	p.fillRect(f.all, QColor(112, 110, 106));
+	// Panels with thin red lines round them.
+	p.setPen(QPen(QColor(170, 50, 44), 1));
+	p.setBrush(QColor(44, 44, 46));
+	const QRectF left(f.all.left() + 3, f.all.top() + 3, f.screen.left() - f.all.left() - 7, f.all.height() - 6);
+	const QRectF right(f.screen.right() + 4, f.all.top() + 3, f.all.right() - f.screen.right() - 7, f.all.height() - 6);
+	p.drawRect(left);
+	p.drawRect(right);
+	p.setPen(QPen(QColor(150, 148, 140), 1));
+	p.setBrush(QColor(6, 8, 10));
+	p.drawRect(f.screen.adjusted(-2, -2, 2, 2));
+	Lcg rng(which == CONSOLEPIC_Deck ? 41 : 37);
+	// Square lamps, mostly white and blue, some red, and rows of toggles.
+	auto lamps = [&](const QRectF& area) {
+		p.setPen(Qt::NoPen);
+		for(double y = area.top() + 2; y + 3 <= area.top() + area.height() * .55; y += 4.5)
+			for(double x = area.left() + 2; x + 3 <= area.right() - 1; x += 4.5)
+			{
+				const double t = rng.Next();
+				if(t < .3)
+					continue;
+				p.setBrush(t < .6 ? QColor(235, 235, 230) : t < .82 ? QColor(60, 110, 230) : QColor(230, 50, 40));
+				p.drawRect(QRectF(x, y, 3, 3));
+			}
+		p.setPen(QPen(QColor(200, 200, 196), 1));
+		for(double y = area.top() + area.height() * .6; y + 4 <= area.bottom() - 1; y += 6)
+			for(double x = area.left() + 3; x <= area.right() - 2; x += 3.5)
+				p.drawLine(QPointF(x, y + 4), QPointF(x + (rng.Next() < .5 ? -1 : 1), y));
+	};
+	lamps(left);
+	lamps(right);
+	// A round gauge below the screen, red-ringed.
+	const double d = qMin(f.all.bottom() - f.screen.bottom() - 3, 9.0);
+	if(d > 3)
+	{
+		p.setPen(QPen(QColor(200, 60, 50), 1));
+		p.setBrush(QColor(20, 24, 22));
+		p.drawEllipse(QRectF(f.screen.center().x() - d / 2, f.screen.bottom() + 2.5, d, d));
+	}
+}
+
+void DrawHolographic(QPainter& p, const QRect& r, ConsolePicture which)
+{
+	Q_UNUSED(which);
+	const Face f = FaceFor(r, 3.4, -1, .08);
+	p.fillRect(f.all, QColor(14, 18, 28));
+	// Glowing frame lines round the edge and the screen, a faint grid
+	// between, magenta marks at the corners.
+	const QColor cyan(90, 220, 255), faint(40, 90, 120), magenta(240, 70, 200);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(faint, 1));
+	for(double x = f.all.left() + 4; x < f.all.right(); x += 6)
+		p.drawLine(QPointF(x, f.all.top() + 2), QPointF(x, f.all.bottom() - 2));
+	for(double y = f.all.top() + 4; y < f.all.bottom(); y += 6)
+		p.drawLine(QPointF(f.all.left() + 2, y), QPointF(f.all.right() - 2, y));
+	p.setPen(QPen(cyan, 1.5));
+	p.drawRect(f.all.adjusted(1.5, 1.5, -1.5, -1.5));
+	p.setBrush(QColor(4, 8, 14));
+	p.drawRect(f.screen.adjusted(-2, -2, 2, 2));
+	p.setPen(QPen(magenta, 1.5));
+	const double k = 5;
+	for(const QPointF& c : { f.all.topLeft() + QPointF(3, 3), f.all.topRight() + QPointF(-3, 3),
+							 f.all.bottomLeft() + QPointF(3, -3), f.all.bottomRight() + QPointF(-3, -3) })
+	{
+		const double sx = c.x() < f.all.center().x() ? 1 : -1, sy = c.y() < f.all.center().y() ? 1 : -1;
+		p.drawLine(c, c + QPointF(sx * k, 0));
+		p.drawLine(c, c + QPointF(0, sy * k));
+	}
+}
+
 }
 
 QImage MakeConsolePictures()
 {
-	QImage image(256, 256, QImage::Format_ARGB32);
+	QImage image(256, kConsolePicturesHigh, QImage::Format_ARGB32);
 	image.fill(QColor(90, 92, 96));
 	QPainter p(&image);
 	p.setRenderHint(QPainter::Antialiasing, true);
-	for(int picture = 0; picture < 4; ++picture)
+	for(int picture = 0; picture < kConsolePictures; ++picture)
 		for(ConsolePicture which : { CONSOLEPIC_Panel, CONSOLEPIC_Deck })
 		{
 			const QRect r = PictureRect(picture, which);
@@ -302,7 +517,11 @@ QImage MakeConsolePictures()
 			case 0: DrawCurved(p, r, which); break;
 			case 1: DrawAngular(p, r, which); break;
 			case 2: DrawSlab(p, r, which); break;
-			default: DrawUpright(p, r, which); break;
+			case 3: DrawUpright(p, r, which); break;
+			case 4: DrawLcars(p, r, which); break;
+			case 5: DrawStargate(p, r, which); break;
+			case 6: DrawStarWars(p, r, which); break;
+			default: DrawHolographic(p, r, which); break;
 			}
 			p.restore();
 		}

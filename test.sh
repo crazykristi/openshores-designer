@@ -3219,7 +3219,7 @@ PY
 	# the carrier and the ring station built have no errors and one network
 	# of walk paths.
 	moreships=1
-	for st in saucer tailsitter carrier lance twin hauler ring dropship; do
+	for st in saucer tailsitter carrier lance twin hauler ring dropship spaceplane; do
 		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --kind ship --style $st --seed 2 --tries 1 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || moreships=0
 		grep -qE '(9[3-9]|100) % of the floor in rooms\.$' "$WORK/gen/$st.txt" || moreships=0
 		grep -q 'No ladder\|no way in\|Not placed\|no corridor beside\|no outside wall' "$WORK/gen/$st.txt" && moreships=0
@@ -3272,11 +3272,11 @@ PY
 	python3 -c "import json,sys; sys.exit(0 if json.load(open('$WORK/gen/metric.json'))['width'] == 43 else 1)" || moreships=0
 	if [ $moreships = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles and only rooms of use; lengths in meters"
+		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station, dropship and spaceplane; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles and only rooms of use; lengths in meters"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated ships of the further layouts"
-		head -1 "$WORK"/gen/{saucer,tailsitter,carrier,lance,twin,hauler,ring,dropship}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring}-build.txt
+		head -1 "$WORK"/gen/{saucer,tailsitter,carrier,lance,twin,hauler,ring,dropship,spaceplane}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring}-build.txt
 	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are

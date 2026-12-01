@@ -1025,12 +1025,15 @@ void StyleCruiser(Canvas& cv, const StyleInput& in)
 void StyleWedge(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
-	const int decks = qMax(2, in.s->decks > 0 ? in.s->decks : 3);
+	const int decks = qMax(2, in.s->decks > 0 ? in.s->decks : 4);
 	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 220, in.cellFeet, 28);
 	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 110, in.cellFeet, 16);
-	cv.decks.resize(decks);
+	const bool head = decks >= 4;			// The tower: a neck and a bridge head.
+	cv.decks.resize(decks + (head ? 1 : 0));
+	if(head)
+		cv.decks[decks].rooms = false;		// The sensor domes.
 	const double yc = cv.D / 2.0, h0 = std::floor(cv.D / 2.0);
-	const int layers = decks - 1;
+	const int layers = decks - (head ? 2 : 1);
 	for(int d = 0; d < layers; ++d)
 	{
 		// Each layer smaller: in from the sides and back from the bow.
@@ -1050,20 +1053,37 @@ void StyleWedge(Canvas& cv, const StyleInput& in)
 		if(d > 0)
 			cv.bandDecks << d;
 	}
-	// The tower over the aft part: the bridge on top.
-	// On whole cells, so that its walls are straight cell edges the bridge's
-	// windows can go in.
+	// The tower over the aft part: the bridge on top. On whole cells, so
+	// that its walls are straight cell edges the bridge's windows can go
+	// in. With four decks or more it is a neck and a wider bridge head over
+	// it, with two sensor domes on top.
 	const int tw = 2 * int(qBound(3.0, std::round(cv.D * rng.Range(.15, .2)), h0 - 3));
 	const double tx0 = std::round(cv.W * rng.Range(.05, .09)) + (layers - 1) * 2;
 	const double tx1 = tx0 + std::round(qMax(14.0, cv.W * rng.Range(.18, .24)));
 	const double ty0 = std::floor(yc) - tw / 2;
-	cv.Box(layers, tx0, ty0, tx1, ty0 + tw, 1);
 	const int r = int(yc) - 1;
-	cv.Corridor(layers, int(tx0) + 1, r, int(tx1) - 6, r + 1);
-	cv.accent << qMakePair(layers, QPolygonF(QRectF(tx0, ty0, tx1 - tx0, tw)));
+	cv.Box(layers, tx0, ty0, tx1, ty0 + tw, 1);
+	cv.Corridor(layers, int(tx0) + 1, r, int(tx1) - (head ? 2 : 6), r + 1);
+	int top = layers;
+	if(head)
+	{
+		top = layers + 1;
+		const double hx0 = tx0 - 1, hx1 = tx1 + 3, hy0 = qMax(0.0, ty0 - 3), hy1 = qMin(double(cv.D), ty0 + tw + 3);
+		cv.Box(top, hx0, hy0, hx1, hy1, 2);
+		cv.Corridor(top, int(hx0) + 2, r, int(hx1) - 6, r + 1);
+		cv.accent << qMakePair(top, Rect(hx0, hy0, hx1, hy1));
+		for(const double y : { hy0 + 1, hy1 - 4 })
+		{
+			const QPolygonF dome = Canvas::BoxOutline(hx0 + 2, y, hx0 + 5, y + 3, 1);
+			cv.Solid(top + 1, top + 1, dome);
+			cv.accent << qMakePair(top + 1, dome);
+		}
+	}
+	else
+		cv.accent << qMakePair(layers, QPolygonF(QRectF(tx0, ty0, tx1 - tx0, tw)));
 	Core c;
 	c.deckLo = 0;
-	c.deckHi = layers;
+	c.deckHi = top;
 	c.stairs = false;
 	c.x = int(tx0) + 3;
 	c.y = int(yc) + 1;
@@ -1131,13 +1151,16 @@ const QJsonObject& EngineGlow()
 	return o;
 }
 
-// A saucer and an engineering hull: the saucer forward on the upper decks,
-// a ring corridor round its middle with rooms in and out of it; the
-// engineering hull below and aft, joined by a neck; two nacelles on pylons.
+// A saucer and an engineering hull: the saucer forward on the upper decks
+// (two, three with six decks or more), a ring corridor round its middle
+// with rooms in and out of it; the engineering hull below and aft, taking
+// the other decks, joined by a neck; two nacelles on pylons.
 void StyleSaucer(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
 	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
+	const int saucerDecks = decks == 3 ? 1 : decks <= 5 ? 2 : 3;
+	const int eng = decks - saucerDecks;		// The engineering hull: decks 0 to eng - 1.
 	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 36);
 	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 150, in.cellFeet, 24);
 	cv.decks.resize(decks);
@@ -1146,20 +1169,22 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 	const int yc = cv.D / 2;
 	const int R = qMin(yc - 1, int(cv.W * .34));
 	const int sx = cv.W - R - 1;			// The saucer's middle.
-	// The engineering hull: decks 1 and 2, from the stern to under the saucer.
 	const int ew = qMin(rng.Int(4, 5), yc - 6);
 	const int ex1 = qMin(sx + R / 3, cv.W - 3);
-	cv.Box(0, 1, yc - ew, ex1, yc + ew, 2);
-	cv.Box(1, 3, yc - ew + 1, ex1 + 1, yc + ew - 1, 2);
-	cv.Corridor(0, 6, yc - 1, ex1 - 4, yc);
-	cv.Corridor(1, 6, yc - 1, ex1 - 3, yc);
-	// The navigational deflector at its bow.
-	cv.ExtraPaint(PaintArgs("Deflector", "#ffb347", 50, .1, .8), 0, Rect(ex1 - 2, yc - 2, ex1, yc + 2));
-	// The saucer: smaller each deck up.
-	const int coreX = sx - R + 5;
-	for(int d = 2; d < decks; ++d)
+	for(int d = 0; d < eng; ++d)
 	{
-		const int r = qMax(7, R - 2 * (d - 2));
+		// Narrower and shorter towards the keel.
+		const int below = eng - 1 - d;
+		const int half = ew - (below >= 2 ? 1 : 0);
+		cv.Box(d, 1 + qMin(below, 3), yc - half, ex1 + (below == 0 ? 1 : 0) - qMin(below, 2), yc + half, 2);
+		cv.Corridor(d, 6, yc - 1, ex1 - 4 - qMin(below, 2), yc);
+	}
+	// The navigational deflector at its bow.
+	cv.ExtraPaint(PaintArgs("Deflector", "#ffb347", 50, .1, .8), qMax(0, eng - 2), Rect(ex1 - 4, yc - 2, ex1 - 2, yc + 2));
+	const int coreX = sx - R + 5;
+	for(int d = eng; d < decks; ++d)
+	{
+		const int r = qMax(7, R - 2 * (d - eng));
 		cv.Poly(d, Disc(sx, yc, r));
 		const int rr = qMax(3, int(std::round(r * .5)));
 		cv.RingCorridor(d, sx, yc, rr);
@@ -1168,9 +1193,10 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 			cv.bandDecks << d;
 	}
 	AddLadders(cv, 0, decks - 1, coreX, yc + 1);
-	// The nacelles, outboard of the engineering hull, on pylons.
+	// The nacelles at the top of the engineering hull, on pylons.
 	const int nlen = qMax(10, sx - R + 2);
 	const int ny = ew + 3;
+	const int lo = eng - 1, hi = qMin(eng, decks - 1);
 	const QJsonObject warp = PaintArgs("Nacelle glow", "#4aa8ff", 50, .1, .9);
 	const QJsonObject collector = PaintArgs("Collector", "#d23a2a", 50, .1, .8);
 	for(int side = -1; side <= 1; side += 2)
@@ -1179,53 +1205,72 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 		QPolygonF nac;
 		nac << QPointF(0, y0) << QPointF(nlen - 1, y0) << QPointF(nlen, y0 + 1) << QPointF(nlen, y0 + 2)
 			<< QPointF(nlen - 1, y0 + 3) << QPointF(0, y0 + 3);
-		cv.Solid(1, qMin(2, decks - 1), nac);
-		cv.accent << qMakePair(1, nac);
+		cv.Solid(lo, hi, nac);
+		cv.accent << qMakePair(lo, nac) << qMakePair(hi, nac);
 		const QPolygonF pylon = side > 0 ? Rect(5, yc + ew - 2, 8, y0 + 1) : Rect(5, y0 + 2, 8, yc - ew + 2);
-		cv.Solid(1, 1, pylon);
-		cv.accent << qMakePair(1, pylon);
-		const int top = qMin(2, decks - 1);
-		cv.ExtraPaint(warp, top, Rect(1, y0 + 1, nlen - 3, y0 + 2));
-		cv.ExtraPaint(collector, top, Rect(nlen - 2, y0, nlen, y0 + 3));
+		cv.Solid(lo, lo, pylon);
+		cv.accent << qMakePair(lo, pylon);
+		cv.ExtraPaint(warp, hi, Rect(1, y0 + 1, nlen - 3, y0 + 2));
+		cv.ExtraPaint(collector, hi, Rect(nlen - 2, y0, nlen, y0 + 3));
 	}
 	cv.PassageOut(0, 9, yc - 2, 0, -1);
 }
 
-// A tall ship standing on its tail: round decks stacked one above the
-// other round a ladder shaft, the drive at the bottom, fins for legs, the
-// bridge in the narrower crown.
+// A tall ship standing on its tail, decks across its thrust as in The
+// Expanse: slim and angular, the drive section at the bottom a little
+// wider, a waist, the long main body with flat sides, the upper decks
+// narrowing to the bridge and a nose cap; landing struts, point defence
+// turrets on the sides, few windows.
 void StyleTailSitter(Canvas& cv, const StyleInput& in)
 {
-	const int decks = qMax(4, in.s->decks > 0 ? in.s->decks : 8);
-	const int r = qBound(6, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 80, in.cellFeet, 12) / 2, 10);
-	cv.W = cv.D = 2 * r + 6;
-	cv.decks.resize(decks);
-	cv.doorEvery[0] = 3;
-	cv.doorEvery[1] = 4;
-	cv.smallest = 6;
+	// Ten decks: the game takes a ship of up to 119 ft above its base.
+	const int decks = qMax(6, in.s->decks > 0 ? in.s->decks : 10);
+	const int r = qBound(4, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 60, in.cellFeet, 10) / 2, 8);
+	cv.W = cv.D = 2 * r + 10;
+	cv.decks.resize(decks + 1);
+	cv.decks[decks].rooms = false;			// The nose cap.
+	cv.doorEvery[0] = 2;
+	cv.doorEvery[1] = 3;
+	cv.smallest = 5;
+	cv.windows = "none";
 	const int c = cv.W / 2;
 	for(int d = 0; d < decks; ++d)
 	{
-		const int rd = d == decks - 1 ? r - 2 : (d >= decks - 3 ? r - 1 : r);
-		cv.Poly(d, Oct(c, c, rd));
-		cv.RoundHall(d, c, c, d == decks - 1 ? 2.1 : 2.6);
-		if(d == 0 || d == decks - 1)
+		const int fromTop = decks - 1 - d;
+		if(d <= 2)
+			cv.Poly(d, Oct(c, c, r + 1));		// The drive section.
+		else if(d == 3 || fromTop == 2)
+			cv.Poly(d, Oct(c, c, r - 1));		// The waist, the upper decks.
+		else if(fromTop <= 1)
+			cv.Poly(d, Oct(c, c, r - 2 + fromTop));
+		else
+			cv.Box(d, c - r, c - r, c + r, c + r, 2);		// The main body, flat sided.
+		cv.RoundHall(d, c, c, 1.6);
+		if(d == 3 || fromTop == 0)
 			cv.bandDecks << d;
 	}
+	cv.Poly(decks, Oct(c, c, qMax(1.0, r - 3.0)));
+	cv.decks[decks].solid << Oct(c, c, qMax(1.0, r - 3.0));
 	AddLadders(cv, 0, decks - 1, c - 1, c);
-	// Four fins at the corners, the landing legs, on the lowest two decks.
-	for(int sx = -1; sx <= 1; sx += 2)
-		for(int sy = -1; sy <= 1; sy += 2)
+	// Landing struts on the drive section, fore, aft and to the sides.
+	for(int k = 0; k < 4; ++k)
+	{
+		const QPolygonF strut = k == 0 ? Rect(c + r + 1, c, c + r + 4, c + 1) : k == 1 ? Rect(c - r - 4, c, c - r - 1, c + 1)
+				: k == 2 ? Rect(c + 2, c + r + 1, c + 3, c + r + 4) : Rect(c + 2, c - r - 4, c + 3, c - r - 1);
+		cv.Solid(0, 2, strut);
+		cv.accent << qMakePair(0, strut) << qMakePair(1, strut) << qMakePair(2, strut);
+	}
+	// Point defence turrets on the main body.
+	for(int d : { 5, decks - 4 })
+		if(d > 3 && d < decks - 3)
 		{
-			auto P = [&](int a, int b) { return QPointF(c + sx * a, c + sy * b); };
-			QPolygonF fin;
-			fin << P(r - 4, r - 2) << P(r - 2, r - 4) << P(r + 2, r) << P(r, r + 2);
-			cv.Solid(0, 1, fin);
-			cv.accent << qMakePair(0, fin) << qMakePair(1, fin);
+			cv.Solid(d, d, Rect(c + r, c - 1, c + r + 1, c));
+			cv.Solid(d, d, Rect(c - r - 1, c, c - r, c + 1));
+			cv.accent << qMakePair(d, Rect(c + r, c - 1, c + r + 1, c)) << qMakePair(d, Rect(c - r - 1, c, c - r, c + 1));
 		}
 	// The drive under the lowest deck.
-	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, 3));
-	cv.PassageOut(0, c, c - 3, 0, -1);
+	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, 2));
+	cv.PassageOut(0, c - 1, c - 2, 0, -1);		// Clear of the strut.
 }
 
 // A carrier: hangars along the starboard side of the lowest deck, each with
@@ -1272,46 +1317,59 @@ void StyleCarrier(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, cv.W - 9, row + 2, 0, 1);
 }
 
-// A long, slim hull with a spinal gun down its middle, a flat bow, a ridge
-// with the bridge on top and the drives clustered at the stern.
+// A long-gun hull: a long midsection between a wide, flat bow block and a
+// broad drive block with a cluster of nozzles at the stern, a spinal gun
+// down the middle of deck 2 out to the bow, and a ridge on top with the
+// bridge.
 void StyleLance(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
-	const int decks = 3;
-	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, 36);
-	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 70, in.cellFeet, 14);
+	const int decks = qMax(3, in.s->decks > 0 ? in.s->decks : 4);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 225, in.cellFeet, 36);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 100, in.cellFeet, 16);
 	cv.decks.resize(decks);
 	cv.doorEvery[0] = 3;
 	cv.doorEvery[1] = 5;
 	const int yc = cv.D / 2;
-	const int x0 = 4;					// The drives aft of this.
-	cv.Box(0, x0 + 2, 1, cv.W, cv.D - 1, 1);
-	cv.Box(1, x0, 0, cv.W, cv.D, 1);
-	const int ridge = qMin(yc - 1, rng.Int(3, 4));
-	cv.Box(2, x0 + 4, yc - ridge, cv.W - rng.Int(5, 7), yc + ridge, 1);
-	// The drives: nozzles at the stern.
-	for(int k = -1; k <= 1; ++k)
+	const int ex = 10;							// The drive block from x 3 to here.
+	const int bx = cv.W - rng.Int(9, 11);		// The bow block from here.
+	const int mid = qMax(4, yc - 3);			// The midsection's half width.
+	for(int d = 0; d + 1 < decks; ++d)
 	{
-		const int y = yc - 1 + k * 4;
-		cv.Solid(1, 1, Rect(0, y, x0 + 1, y + 2));
-		cv.ExtraPaint(EngineGlow(), 1, Rect(0, y, 1, y + 2));
+		cv.Box(d, ex - 1, yc - mid, bx + 1, yc + mid, 1);
+		cv.Box(d, bx, yc - (d == 0 ? mid : yc), cv.W, yc + (d == 0 ? mid : yc), 2);
+		cv.Box(d, 3, 1, ex + 1, cv.D - 1, 1);
+		// The nozzles.
+		for(int k = -1; k <= 1; ++k)
+		{
+			const int y = yc - 1 + k * 4;
+			cv.Solid(d, d, Rect(0, y, 3, y + 2));
+			cv.ExtraPaint(EngineGlow(), d, Rect(0, y, 1, y + 2));
+		}
+		if(d != 1)
+			cv.Corridor(d, 4, yc - 1, cv.W - 5, yc);
 	}
-	// The gun: down the middle of deck 2 from a third of the way aft to the bow.
-	const int gx = int(cv.W * .35);
+	// The ridge with the bridge at its front.
+	cv.Box(decks - 1, ex + 2, yc - 3, bx - 1, yc + 3, 1);
+	cv.Corridor(decks - 1, ex + 3, yc - 1, bx - 7, yc);
+	cv.bandDecks << decks - 1;
+	// The gun down the middle of deck 2, corridors either side of it.
+	const int gx = ex + 7;
 	cv.Solid(1, 1, Rect(gx, yc - 1, cv.W, yc + 1));
 	cv.accent << qMakePair(1, Rect(gx, yc - 1, cv.W, yc + 1));
 	cv.ExtraPaint(PaintArgs("Muzzle", "#6ff3ff", 60, .1, .9), 1, Rect(cv.W - 1, yc - 1, cv.W, yc + 1));
+	cv.Corridor(1, 4, yc - 1, ex + 2, yc);
+	cv.Corridor(1, ex + 1, yc - 3, cv.W - 5, yc - 2);
+	cv.Corridor(1, ex + 1, yc + 1, cv.W - 5, yc + 2);
+	cv.Corridor(1, ex + 1, yc - 3, ex + 2, yc + 2);
+	// Gun ports on the bow's face.
 	const QJsonObject ports = PaintArgs("Gun ports", "#ff6a3a", 40, .1, .7);
-	cv.ExtraPaint(ports, 1, Rect(cv.W - 1, 1, cv.W, 3));
-	cv.ExtraPaint(ports, 1, Rect(cv.W - 1, cv.D - 3, cv.W, cv.D - 1));
-	// Corridors: one down deck 1 and the ridge, two either side of the gun.
-	cv.Corridor(0, x0 + 6, yc - 1, cv.W - 5, yc);
-	cv.Corridor(1, x0 + 4, yc - 3, cv.W - 5, yc - 2);
-	cv.Corridor(1, x0 + 4, yc + 1, cv.W - 5, yc + 2);
-	cv.Corridor(1, x0 + 4, yc - 3, x0 + 5, yc + 2);
-	cv.Corridor(2, x0 + 6, yc - 1, cv.W - 12, yc);
-	cv.bandDecks << 2;
-	AddLadders(cv, 0, 2, x0 + 7, yc + 1);
+	for(int d = 1; d + 1 < decks; ++d)
+	{
+		cv.ExtraPaint(ports, d, Rect(cv.W - 1, 2, cv.W, 4));
+		cv.ExtraPaint(ports, d, Rect(cv.W - 1, cv.D - 4, cv.W, cv.D - 2));
+	}
+	AddLadders(cv, 0, decks - 1, ex + 4, yc + 1);
 	cv.PassageOut(0, cv.W / 2, yc - 2, 0, -1);
 }
 
@@ -1489,6 +1547,61 @@ void StyleDropship(Canvas& cv, const StyleInput& in)
 		cv.ExtraPaint(EngineGlow(), 1, side < 0 ? Rect(1, 0, 2, y0) : Rect(1, y1, 2, cv.D));
 	}
 	cv.PassageOut(0, bx + 3, yc - 2, 0, -1);
+}
+
+// A spaceplane: a slim fuselage with a pointed nose, the cockpit raised at
+// the front, delta wings, twin tail fins and the drive at the stern.
+void StyleSpaceplane(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 130, in.cellFeet, 22);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 110, in.cellFeet, 16);
+	cv.decks.resize(3);
+	cv.decks[2].rooms = false;				// The tail fins' tops.
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 4;
+	cv.windows = "none";
+	const int yc = cv.D / 2;
+	const int nose = rng.Int(7, 9);
+	QPolygonF body;
+	body << QPointF(0, yc - 4) << QPointF(cv.W - nose, yc - 4) << QPointF(cv.W, yc - 1) << QPointF(cv.W, yc + 1)
+		 << QPointF(cv.W - nose, yc + 4) << QPointF(0, yc + 4);
+	cv.Poly(0, body);
+	cv.Corridor(0, 4, yc - 1, cv.W - nose - 1, yc);
+	// The cockpit and the spine behind it.
+	QPolygonF top;
+	top << QPointF(3, yc - 3) << QPointF(cv.W - nose - 1, yc - 3) << QPointF(cv.W - 3, yc - 1) << QPointF(cv.W - 3, yc + 1)
+		<< QPointF(cv.W - nose - 1, yc + 3) << QPointF(3, yc + 3);
+	cv.Poly(1, top);
+	cv.Corridor(1, 5, yc - 1, cv.W - nose - 4, yc);
+	cv.ExtraPaint(PaintArgs("Canopy", "#1d3a5a", 600, .8), 1, Rect(cv.W - nose - 3, yc - 3, cv.W - 3, yc + 3));
+	cv.bandDecks << 1;
+	// Delta wings, from the stern to past the middle.
+	const int root = qMax(10, int(cv.W * rng.Range(.55, .65)));
+	for(int side = -1; side <= 1; side += 2)
+	{
+		QPolygonF wing;
+		if(side > 0)
+			wing << QPointF(2, yc + 4) << QPointF(root, yc + 4) << QPointF(4, cv.D) << QPointF(2, cv.D);
+		else
+			wing << QPointF(2, 0) << QPointF(4, 0) << QPointF(root, yc - 4) << QPointF(2, yc - 4);
+		cv.Solid(0, 0, wing);
+		cv.accent << qMakePair(0, side > 0 ? Rect(2, cv.D - 1, 5, cv.D) : Rect(2, 0, 5, 1));
+		// A tail fin on each wing root.
+		const QPolygonF fin = side > 0 ? Rect(1, yc + 4, 7, yc + 5) : Rect(1, yc - 5, 7, yc - 4);
+		cv.Solid(1, 2, fin);
+		cv.accent << qMakePair(1, fin) << qMakePair(2, fin);
+	}
+	// The drive: two nozzles at the stern, a hatch between them.
+	for(int side = -1; side <= 1; side += 2)
+	{
+		const QPolygonF nozzle = side > 0 ? Rect(0, yc + 2, 2, yc + 4) : Rect(0, yc - 4, 2, yc - 2);
+		cv.Solid(0, 0, nozzle);
+		cv.ExtraPaint(EngineGlow(), 0, side > 0 ? Rect(0, yc + 2, 1, yc + 4) : Rect(0, yc - 4, 1, yc - 2));
+	}
+	AddLadders(cv, 0, 1, 6, yc + 1);
+	cv.PassageOut(0, 3, yc - 1, -1, 0);
+	cv.PassageOut(0, 3, yc, -1, 0);
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
@@ -1907,13 +2020,15 @@ const QList<StyleDef>& Styles()
 				"containers stacked along it.", "cargo_hauler", "", StyleHauler);
 		add("ship", "ring", "Ring station", "A wheel with a ring corridor, spokes to the hub and the bridge on top "
 				"of the hub.", "science_lab", "", StyleRing);
+		add("ship", "spaceplane", "Spaceplane", "A slim fuselage with a pointed nose, a raised cockpit, delta wings, "
+				"twin tail fins and the drive at the stern.", "shuttle", "", StyleSpaceplane);
 		add("ship", "dropship", "Dropship", "A small ship with a vehicle bay and a ramp at the stern, the cockpit "
 				"raised at the bow.", "shuttle", "", StyleDropship);
 		// The ships' consoles: the integrated desk style that suits each.
 		const QHash<QString, QString> consoles = {
 			{ "cruiser", "angular" }, { "wedge", "angular" }, { "freighter", "slab" }, { "saucer", "curved" },
 			{ "tailsitter", "slab" }, { "carrier", "angular" }, { "lance", "upright" }, { "twin", "desks" },
-			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" } };
+			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" }, { "spaceplane", "angular" } };
 		for(StyleDef& d : list)
 			if(d.info.kind == "ship")
 				d.info.console = consoles.value(d.info.key);

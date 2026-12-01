@@ -1162,7 +1162,8 @@ const QJsonObject& EngineGlow()
 // Enterprise-D), or a smaller ship with a longer, oval saucer (as Voyager).
 // The saucer has a ring corridor round its middle with rooms in and out of
 // it, on two decks (three from six decks up); more decks make the
-// engineering hull deeper. Two nacelles on pylons.
+// engineering hull deeper. Two nacelles on pylons, well out to the sides
+// and clear of the saucer.
 void StyleSaucer(Canvas& cv, const StyleInput& in)
 {
 	Rng& rng = *in.rng;
@@ -1207,11 +1208,11 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 			cv.bandDecks << d;
 	}
 	AddLadders(cv, 0, decks - 1, coreX, yc + 1);
-	// The nacelles at the top of the engineering hull, on pylons, reaching
-	// to the saucer's rim.
-	const int nlen = qMax(10, sx - rx + (oval ? 4 : 2));
-	const int ny = ew + 3;
-	const int lo = eng - 1, hi = qMin(eng, decks - 1);
+	// The nacelles well out to the sides of the engineering hull, on
+	// pylons, below the saucer and ending clear of its rim.
+	const int nlen = qMax(8, sx - rx - 2);
+	const int ny = qMin(qMax(ew + 3, int(std::round(ry * rng.Range(.55, .7)))), yc - 4);
+	const int hi = qMax(0, eng - 1), lo = qMax(0, hi - 1);
 	const QJsonObject warp = PaintArgs("Nacelle glow", "#4aa8ff", 50, .1, .9);
 	const QJsonObject collector = PaintArgs("Collector", "#d23a2a", 50, .1, .8);
 	for(int side = -1; side <= 1; side += 2)
@@ -1222,7 +1223,7 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 			<< QPointF(nlen - 1, y0 + 3) << QPointF(0, y0 + 3);
 		cv.Solid(lo, hi, nac);
 		cv.accent << qMakePair(lo, nac) << qMakePair(hi, nac);
-		const int px = ex0 + 4;
+		const int px = qMax(0, qMin(ex0 + 4, nlen - 4));
 		const QPolygonF pylon = side > 0 ? Rect(px, yc + ew - 2, px + 3, y0 + 1) : Rect(px, y0 + 2, px + 3, yc - ew + 2);
 		cv.Solid(lo, lo, pylon);
 		cv.accent << qMakePair(lo, pylon);
@@ -1232,17 +1233,102 @@ void StyleSaucer(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, ex0 + 8, yc - 2, 0, -1);
 }
 
-// A tall ship standing on its tail, decks across its thrust as in The
-// Expanse: slim and angular, the drive section at the bottom a little
-// wider, a waist, the long main body with flat sides, the upper decks
-// narrowing to the bridge and a nose cap; landing struts, point defence
-// turrets on the sides, few windows.
+// A classic rocket standing on its tail: a slim round body 10 to 14 times
+// as tall as it is wide (picked by the seed), a pointed nose, four swept
+// fins at the foot, the drive under the lowest deck. A ladder and a
+// turbolift run up the middle; most of it is volume.
 void StyleTailSitter(Canvas& cv, const StyleInput& in)
 {
-	// Ten decks: the game takes a ship of up to 119 ft above its base.
-	const int decks = qMax(6, in.s->decks > 0 ? in.s->decks : 10);
-	const int r = qBound(4, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 60, in.cellFeet, 10) / 2, 8);
-	cv.W = cv.D = 2 * r + 10;
+	Rng& rng = *in.rng;
+	const double deckFeet = 10, ratio = rng.Range(10, 14);
+	// 40 ft across: narrower, the cells beside its slanted sides leave no
+	// floor for rooms.
+	double widthFeet = in.s->widthFeet > 0 ? in.s->widthFeet : 40;
+	int decks = in.s->decks > 0 ? in.s->decks : int(std::round(widthFeet * ratio / deckFeet));
+	if(in.s->decks > 0 && in.s->widthFeet <= 0)
+		widthFeet = qMax(40.0, decks * deckFeet / ratio);
+	decks = qBound(12, decks, 48);
+	const int r = qBound(4, Cells(widthFeet, in.cellFeet, 8) / 2, 8);
+	const int span = r + 3;						// How far the fins reach out at the foot.
+	cv.W = cv.D = 2 * (r + span) + 4;
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 2;
+	cv.doorEvery[1] = 3;
+	cv.smallest = 4;
+	const double c = cv.W / 2;
+	const int nose = qMax(3, int(std::round(decks * rng.Range(.12, .18))));
+	const int body = decks - nose;				// Decks 0 to body - 1 are the round body.
+	int top = body - 1;							// The highest deck with rooms.
+	for(int d = 0; d < decks; ++d)
+	{
+		double rd = r;
+		if(d >= body)
+		{
+			// The nose: narrower each deck to a point.
+			const double k = double(d - body + 1) / (nose + 1);
+			rd = qMax(.75, r * std::sqrt(1 - k * k * 1.1 + .1) - (d == decks - 1 ? .5 : 0));
+			rd = qMin<double>(rd, r);
+		}
+		cv.Poly(d, Oct(c, c, rd));
+		if(rd >= 2.5)
+		{
+			cv.Corridor(d, int(c) - 1, int(c) - 1, int(c), int(c));
+			top = qMax(top, d);
+		}
+		else
+			cv.decks[d].rooms = false;
+	}
+	AddLadders(cv, 0, top, int(c) - 1, int(c));
+	// Bands round the body, a third and two thirds of the way up, and under
+	// the nose.
+	cv.bandDecks << body / 3 << 2 * body / 3 << body - 1;
+	// Four fins, swept back: at the foot they reach 'span' out, less each
+	// deck up to the top of the fins.
+	const int finTop = qMax(3, int(std::round(decks * rng.Range(.16, .24))));
+	const bool diagonal = rng.Chance(.5);
+	for(int k = 0; k < 4; ++k)
+	{
+		const double ang = (diagonal ? M_PI / 4 : 0) + k * M_PI / 2;
+		const QPointF u(std::cos(ang), std::sin(ang)), n(-u.y(), u.x());
+		for(int d = 0; d < finTop; ++d)
+		{
+			const double reach = r - .5 + (span + .5) * (1 - double(d) / finTop);
+			if(reach < r + .6)
+				break;
+			const double w = diagonal ? .8 : .5;
+			const QPointF base(c + u.x() * (r - 1), c + u.y() * (r - 1)), tip(c + u.x() * reach, c + u.y() * reach);
+			QPolygonF fin;
+			fin << base + n * w << tip + n * w << tip - n * w << base - n * w;
+			if(!diagonal)
+			{
+				// On whole cells: one cell thick beside the middle line.
+				const double x0 = qMin(base.x(), tip.x()), x1 = qMax(base.x(), tip.x());
+				const double y0 = qMin(base.y(), tip.y()), y1 = qMax(base.y(), tip.y());
+				fin = std::abs(u.x()) > .5 ? Rect(std::round(x0), c, std::round(x1), c + 1) : Rect(c - 1, std::round(y0), c, std::round(y1));
+			}
+			cv.Solid(d, d, fin);
+			cv.accent << qMakePair(d, fin);
+		}
+	}
+	// The drive under the lowest deck; the way in on it, between the fins.
+	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, qMax(1.0, r - 1.0)));
+	cv.PassageOut(0, int(c), int(c) - 2, 0, -1);		// Beside the fin under the hall, not in it.
+}
+
+// After the ships of The Expanse: a tower of decks across the thrust,
+// slim and angular, flat-sided, a wider drive section at the foot, a
+// waist, a tapering crown and a nose cap. By the seed (or the width) a
+// corvette (the Rocinante: a keel gun up one side, thruster pods), a
+// light cruiser (the Scirocco: broader, flanks of armour) or a battleship
+// (the Donnager: tall and wide, rings of point defence turrets).
+void StyleExpanse(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int kind = in.s->widthFeet > 0 ? (in.s->widthFeet < 60 ? 0 : in.s->widthFeet < 90 ? 1 : 2) : rng.Int(0, 2);
+	static const int widths[3] = { 50, 70, 100 }, deckCount[3] = { 12, 16, 24 };
+	const int decks = qMax(6, in.s->decks > 0 ? in.s->decks : deckCount[kind]);
+	const int r = qBound(4, Cells(in.s->widthFeet > 0 ? in.s->widthFeet : widths[kind], in.cellFeet, 10) / 2, 11);
+	cv.W = cv.D = 2 * r + 12;
 	cv.decks.resize(decks + 1);
 	cv.decks[decks].rooms = false;			// The nose cap.
 	cv.doorEvery[0] = 2;
@@ -1250,19 +1336,22 @@ void StyleTailSitter(Canvas& cv, const StyleInput& in)
 	cv.smallest = 5;
 	cv.windows = "none";
 	const int c = cv.W / 2;
+	const int drive = kind == 2 ? 4 : 3;		// Decks of the drive section.
 	for(int d = 0; d < decks; ++d)
 	{
 		const int fromTop = decks - 1 - d;
-		if(d <= 2)
+		if(d < drive)
 			cv.Poly(d, Oct(c, c, r + 1));		// The drive section.
-		else if(d == 3 || fromTop == 2)
+		else if(d == drive || fromTop == 2)
 			cv.Poly(d, Oct(c, c, r - 1));		// The waist, the upper decks.
 		else if(fromTop <= 1)
 			cv.Poly(d, Oct(c, c, r - 2 + fromTop));
+		else if(kind == 1)
+			cv.Box(d, c - r - 1, c - r + 1, c + r + 1, c + r - 1, 3);	// Broad, with flanks.
 		else
 			cv.Box(d, c - r, c - r, c + r, c + r, 2);		// The main body, flat sided.
 		cv.RoundHall(d, c, c, 1.6);
-		if(d == 3 || fromTop == 0)
+		if(d == drive || fromTop == 0)
 			cv.bandDecks << d;
 	}
 	cv.Poly(decks, Oct(c, c, qMax(1.0, r - 3.0)));
@@ -1273,19 +1362,44 @@ void StyleTailSitter(Canvas& cv, const StyleInput& in)
 	{
 		const QPolygonF strut = k == 0 ? Rect(c + r + 1, c, c + r + 4, c + 1) : k == 1 ? Rect(c - r - 4, c, c - r - 1, c + 1)
 				: k == 2 ? Rect(c + 2, c + r + 1, c + 3, c + r + 4) : Rect(c + 2, c - r - 4, c + 3, c - r - 1);
-		cv.Solid(0, 2, strut);
-		cv.accent << qMakePair(0, strut) << qMakePair(1, strut) << qMakePair(2, strut);
+		cv.Solid(0, drive - 1, strut);
+		for(int d = 0; d < drive; ++d)
+			cv.accent << qMakePair(d, strut);
 	}
-	// Point defence turrets on the main body.
-	for(int d : { 5, decks - 4 })
-		if(d > 3 && d < decks - 3)
+	// The corvette's keel gun up the starboard side, its muzzle under the
+	// crown; thruster pods on the flanks.
+	if(kind == 0)
+	{
+		const QPolygonF keel = Rect(c - 1, c + r, c + 1, c + r + 2);
+		cv.Solid(drive, decks - 3, keel);
+		for(int d = drive; d <= decks - 3; ++d)
+			cv.accent << qMakePair(d, keel);
+	}
+	for(int d : { drive, decks - 4 })
+		if(d >= drive && d < decks - 2)
+			for(int side = -1; side <= 1; side += 2)
+			{
+				const QPolygonF pod = side > 0 ? Rect(c + r, c - 2, c + r + 2, c + 1) : Rect(c - r - 2, c - 2, c - r, c + 1);
+				cv.Solid(d, d + 1, pod);
+				cv.accent << qMakePair(d, pod) << qMakePair(d + 1, pod);
+			}
+	// Point defence turrets on the main body: a pair here and there, rings
+	// of four on the battleship.
+	const int every = kind == 2 ? 4 : qMax(4, decks / 3);
+	for(int d = drive + 2; d < decks - 3; d += every)
+	{
+		QList<QPolygonF> turrets;
+		turrets << Rect(c + r, c - 1, c + r + 1, c) << Rect(c - r - 1, c, c - r, c + 1);
+		if(kind == 2)
+			turrets << Rect(c - 1, c + r, c, c + r + 1) << Rect(c, c - r - 1, c + 1, c - r);
+		for(const QPolygonF& t : turrets)
 		{
-			cv.Solid(d, d, Rect(c + r, c - 1, c + r + 1, c));
-			cv.Solid(d, d, Rect(c - r - 1, c, c - r, c + 1));
-			cv.accent << qMakePair(d, Rect(c + r, c - 1, c + r + 1, c)) << qMakePair(d, Rect(c - r - 1, c, c - r, c + 1));
+			cv.Solid(d, d, t);
+			cv.accent << qMakePair(d, t);
 		}
-	// The drive under the lowest deck.
-	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, 2));
+	}
+	// The drive under the lowest deck, its bell wider on the battleship.
+	cv.ExtraPaint(EngineGlow(), 0, Oct(c, c, kind == 2 ? 3 : 2));
 	cv.PassageOut(0, c - 1, c - 2, 0, -1);		// Clear of the strut.
 }
 
@@ -2047,8 +2161,11 @@ const QList<StyleDef>& Styles()
 				"cargo_hauler", "", StyleFreighter);
 		add("ship", "saucer", "Saucer and engineering hull", "A round saucer forward with a ring corridor, the "
 				"engineering hull under it and aft, two nacelles on pylons.", "science_lab", "", StyleSaucer);
-		add("ship", "tailsitter", "Tail-sitter tower", "Round decks stacked round a ladder shaft, the drive at the "
-				"bottom, fins for legs, the bridge in the crown.", "patrol_cutter", "", StyleTailSitter);
+		add("ship", "tailsitter", "Rocket", "A classic rocket on its tail: a slim round body 10 to 14 times as tall "
+				"as wide, a pointed nose, four swept fins, the drive at the foot.", "patrol_cutter", "", StyleTailSitter);
+		add("ship", "expanse", "Expanse-style tower", "Decks across the thrust in a slim, flat-sided tower: a corvette, "
+				"a light cruiser or a battleship (Rocinante, Scirocco, Donnager-inspired).", "military_frigate", "",
+				StyleExpanse);
 		add("ship", "carrier", "Carrier", "Hangars with space vehicle spots and bay doors under a flight deck, an "
 				"island with the bridge.", "military_frigate", "", StyleCarrier);
 		add("ship", "lance", "Long-gun hull", "A long, slim hull with a spinal gun down its middle, a flat bow and "
@@ -2066,7 +2183,7 @@ const QList<StyleDef>& Styles()
 		// The ships' consoles: the integrated desk style that suits each.
 		const QHash<QString, QString> consoles = {
 			{ "cruiser", "angular" }, { "wedge", "angular" }, { "freighter", "slab" }, { "saucer", "lcars" },
-			{ "tailsitter", "slab" }, { "carrier", "stargate" }, { "lance", "upright" }, { "twin", "desks" },
+			{ "tailsitter", "slab" }, { "expanse", "slab" }, { "carrier", "stargate" }, { "lance", "upright" }, { "twin", "desks" },
 			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" }, { "spaceplane", "starwars" } };
 		for(StyleDef& d : list)
 			if(d.info.kind == "ship")
@@ -3802,6 +3919,31 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	in.rng = &rng;
 	in.cellFeet = plan.cellFeet;
 	in.stairCells = plan.StairCells(QString(), QString());
+	// Ships vary more from seed to seed: a length and a width left to the
+	// style are stretched or narrowed a little (a fifth either way), so that
+	// the tries differ in proportion as well as in their details.
+	PlanGenSettings varied = s;
+	if(!building)
+	{
+		static const QStringList widen = { "cruiser", "wedge", "freighter", "lance", "twin", "hauler", "dropship",
+				"spaceplane" };
+		const bool stretch = widen.contains(style.info.key) || style.info.key == "carrier" || style.info.key == "saucer";
+		if((stretch && s.lengthFeet <= 0) || (widen.contains(style.info.key) && s.widthFeet <= 0))
+		{
+			Canvas probe;
+			Rng probeRng(seed);
+			StyleInput pin = in;
+			pin.rng = &probeRng;
+			style.fill(probe, pin);
+			Rng vary(seed * 7919u + 13);
+			const double kl = vary.Range(.82, 1.2), kw = vary.Range(.84, 1.18);
+			if(stretch && s.lengthFeet <= 0)
+				varied.lengthFeet = probe.W * plan.cellFeet * kl;
+			if(widen.contains(style.info.key) && s.widthFeet <= 0)
+				varied.widthFeet = probe.D * plan.cellFeet * kw;
+		}
+		in.s = &varied;
+	}
 	Canvas cv;
 	style.fill(cv, in);
 	QStringList dressLog;

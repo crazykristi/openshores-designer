@@ -15,6 +15,7 @@
 #include <algorithm>
 
 #include <QHash>
+#include <QJsonObject>
 #include <QMap>
 #include <QPolygonF>
 #include <QRect>
@@ -125,6 +126,35 @@ struct Canvas
 		decks[deck].hull << p;
 	}
 	void Poly(int deck, const QPolygonF& p) { decks[deck].hull << p; }
+	// Hull with no rooms in it (chimneys, masts, a dam), on decks lo to hi.
+	void Solid(int lo, int hi, const QPolygonF& p)
+	{
+		for(int d = qMax(0, lo); d <= hi && d < decks.size(); ++d)
+		{
+			decks[d].hull << p;
+			decks[d].solid << p;
+		}
+	}
+	// The game's industry for a building (names.cpp), when the style
+	// decides it (the kind of power plant); empty: the template's.
+	QString				industry;
+	// Paints of the style's own (a chimney's red bands, mirrors, a glow),
+	// each with the areas it goes on: deck and outline.
+	struct Extra { QJsonObject paint; QList<QPair<int, QPolygonF> > areas; };
+	QList<Extra>		extras;
+	void ExtraPaint(const QJsonObject& paint, int deck, const QPolygonF& area)
+	{
+		for(Extra& e : extras)
+			if(e.paint == paint)
+			{
+				e.areas << qMakePair(deck, area);
+				return;
+			}
+		Extra e;
+		e.paint = paint;
+		e.areas << qMakePair(deck, area);
+		extras << e;
+	}
 	void Corridor(int deck, int x0, int y0, int x1, int y1)
 	{
 		decks[deck].corridors << QRect(QPoint(qMin(x0, x1), qMin(y0, y1)), QPoint(qMax(x0, x1), qMax(y0, y1)));
@@ -370,6 +400,479 @@ void StyleCourtyard(Canvas& cv, const StyleInput& in)
 	Q_UNUSED(n);
 }
 
+// Buildings: shared pieces ----------------------------------------------------
+
+QPolygonF Rect(double x0, double y0, double x1, double y1)
+{
+	return QPolygonF(QRectF(QPointF(x0, y0), QPointF(x1, y1)));
+}
+
+// An octagon round (cx, cy), 'r' cells to each side, its corners cut at 45
+// degrees on whole cells; below 2 cells a square.
+QPolygonF Oct(double cx, double cy, double r)
+{
+	if(r < 2)
+		return Rect(cx - r, cy - r, cx + r, cy + r);
+	const double c = std::round(r * .59);
+	QPolygonF p;
+	p << QPointF(cx - r + c, cy - r) << QPointF(cx + r - c, cy - r) << QPointF(cx + r, cy - r + c) << QPointF(cx + r, cy + r - c)
+	  << QPointF(cx + r - c, cy + r) << QPointF(cx - r + c, cy + r) << QPointF(cx - r, cy + r - c) << QPointF(cx - r, cy - r + c);
+	return p;
+}
+
+QJsonObject PaintArgs(const char* name, const char* colour, double shine = 20, double reflect = .05, double selfLit = 0)
+{
+	QJsonObject o;
+	o["name"] = name;
+	o["colour"] = colour;
+	o["shine"] = shine;
+	o["reflect"] = reflect;
+	if(selfLit > 0)
+	{
+		o["selfLit"] = selfLit;
+		o["glow"] = colour;
+	}
+	return o;
+}
+
+// A block with rooms on floors 0 to floors - 1: a corridor along x through
+// its middle, stairs beside it (on the far side from the front) when there
+// is more than one floor, and the way in on its front (y0). Returns the
+// corridor's lower row.
+int RoomedBlock(Canvas& cv, int n, int x0, int y0, int x1, int y1, int floors, bool entrance)
+{
+	const int r = SpineRow(y0, y1);
+	const int ends = qBound(1, (x1 - x0) / 8, 4);
+	for(int d = 0; d < floors; ++d)
+	{
+		cv.Box(d, x0, y0, x1, y1);
+		cv.Corridor(d, x0 + ends, r, x1 - 1 - ends, r + 1);
+	}
+	if(floors > 1)
+	{
+		Core c;
+		c.deckLo = 0;
+		c.deckHi = floors - 1;
+		c.x = x0 + ends;
+		c.y = r + 2;
+		c.away = 1;
+		cv.cores << c;
+	}
+	if(entrance)
+		AddEntrance(cv, (x0 + x1) / 2, r);
+	return r;
+}
+
+// A box whose long sides (along x) have a notch a cell deep and wide every
+// 'every' cells: recessed balconies. They also break a long facade into
+// faces of its own, which keeps the hull's faces (and the window linings
+// that copy them) small.
+QPolygonF NotchedBox(int x0, int y0, int x1, int y1, int every)
+{
+	QPolygonF p;
+	QList<int> at;
+	for(int x = x0 + every; x + 1 <= x1 - every / 2; x += every)
+		at << x;
+	p << QPointF(x0, y0);
+	for(int x : at)
+		p << QPointF(x, y0) << QPointF(x, y0 + 1) << QPointF(x + 1, y0 + 1) << QPointF(x + 1, y0);
+	p << QPointF(x1, y0) << QPointF(x1, y1);
+	for(int i = at.size() - 1; i >= 0; --i)
+		p << QPointF(at.at(i) + 1, y1) << QPointF(at.at(i) + 1, y1 - 1) << QPointF(at.at(i), y1 - 1) << QPointF(at.at(i), y1);
+	p << QPointF(x0, y1);
+	return p;
+}
+
+// Apartment slabs, narrow enough for daylight in every flat, side by side
+// on a podium with the lobby; small roof houses over the stairs.
+void StyleResidential(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	const int F = in.s->decks > 0 ? in.s->decks : rng.Int(5, 10);
+	const int sd = rng.Chance(.5) ? 14 : 16;		// A slab's depth: the corridor and a flat each side.
+	const int gap = rng.Int(8, 11);
+	int slabs = in.s->towers > 0 ? in.s->towers : rng.Int(1, 2);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 180, in.cellFeet, n + 16);
+	if(in.s->widthFeet > 0)
+	{
+		cv.D = Cells(in.s->widthFeet, in.cellFeet, sd);
+		slabs = qMin(slabs, qMax(1, (cv.D + gap) / (sd + gap)));
+	}
+	slabs = qBound(1, slabs, 3);
+	const int used = slabs * sd + (slabs - 1) * gap;
+	if(in.s->widthFeet <= 0)
+		cv.D = used;
+	const bool podium = slabs > 1 || rng.Chance(.5);
+	const bool roof = rng.Chance(.7);
+	cv.decks.resize(F + (roof ? 1 : 0));
+	cv.windows = "all";
+	cv.doorEvery[0] = 5;
+	cv.doorEvery[1] = 7;
+	cv.smallest = 12;
+	const int ends = 3;
+	const int ystart = (cv.D - used) / 2;
+	QList<int> spines, starts;
+	for(int i = 0; i < slabs; ++i)
+	{
+		starts << ystart + i * (sd + gap);
+		spines << SpineRow(starts.last(), starts.last() + sd);
+	}
+	for(int d = 0; d < F; ++d)
+	{
+		if(d == 0 && podium)
+		{
+			cv.Box(0, 0, 0, cv.W, cv.D);
+			for(int r : spines)
+				cv.Corridor(0, ends, r, cv.W - 1 - ends, r + 1);
+			if(slabs > 1)
+				cv.Corridor(0, ends, spines.first(), ends + 1, spines.last() + 1);
+			continue;
+		}
+		for(int i = 0; i < slabs; ++i)
+		{
+			cv.Poly(d, NotchedBox(0, starts.at(i), cv.W, starts.at(i) + sd, 8));
+			cv.Corridor(d, ends, spines.at(i), cv.W - 1 - ends, spines.at(i) + 1);
+		}
+	}
+	const int coreX = cv.W / 2 + 2;
+	for(int i = 0; i < slabs; ++i)
+	{
+		Core c;
+		c.deckLo = 0;
+		c.deckHi = F - 1;
+		c.x = coreX;
+		c.y = spines.at(i) + 2;
+		cv.cores << c;
+		if(roof)
+			cv.Box(F, coreX - 1, spines.at(i), coreX + n + 3, spines.at(i) + 4);
+	}
+	if(roof)
+		cv.decks[F].rooms = false;
+	cv.bandDecks << 0 << F - 1;
+	AddEntrance(cv, cv.W / 2, spines.first());
+}
+
+// A factory: a big production hall with roof lights in rows (a sawtooth
+// look), an office block at the front, chimneys at the back.
+void StyleFactory(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 230, in.cellFeet, n + 26);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 160, in.cellFeet, 30);
+	const int officeF = in.s->decks > 0 ? qMax(2, in.s->decks) : rng.Int(3, 4);
+	const int hallF = qMin(officeF - 1, rng.Int(1, 2));
+	const int officeD = 13;
+	const int officeW = qBound(n + 12, int(std::round(cv.W * rng.Range(.3, .42))), cv.W - 4);
+	const int ox0 = rng.Chance(.5) ? (cv.W - officeW) / 2 : rng.Int(2, 6);
+	const int ox1 = ox0 + officeW;
+	const int hy0 = officeD, hy1 = cv.D;
+	const int stacks = in.s->towers >= 0 ? qBound(0, in.s->towers, 3) : rng.Int(1, 2);
+	const int stackTop = officeF + rng.Int(3, 6);
+	const bool monitors = rng.Chance(.85);
+	int top = qMax(officeF, hallF + (monitors ? 1 : 0));
+	if(stacks)
+		top = qMax(top, stackTop);
+	cv.decks.resize(top);
+	cv.windows = "alternate";
+	cv.doorEvery[0] = 7;
+	cv.doorEvery[1] = 11;
+	cv.smallest = 14;
+	const int hr = SpineRow(hy0, hy1);
+	for(int d = 0; d < hallF; ++d)
+	{
+		cv.Box(d, 0, hy0, cv.W, hy1);
+		AddCorridors(cv, d, 0, cv.W, hy0, hy1, 5);
+	}
+	const int orow = SpineRow(0, officeD);
+	for(int d = 0; d < officeF; ++d)
+	{
+		cv.Box(d, ox0, 0, ox1, officeD);
+		cv.Corridor(d, ox0 + 2, orow, ox1 - 3, orow + 1);
+		if(d < hallF)
+			cv.Corridor(d, ox1 - 5, orow, ox1 - 4, hr + 1);		// Into the hall.
+	}
+	Core c;
+	c.deckLo = 0;
+	c.deckHi = officeF - 1;
+	c.x = ox0 + 2;
+	c.y = orow + 2;
+	cv.cores << c;
+	if(monitors && hallF < top)
+		for(int y = hy0 + 3; y + 2 <= hy1 - 2; y += 6)
+		{
+			const QPolygonF strip = Rect(3, y, cv.W - 3, y + 2);
+			cv.Solid(hallF, hallF, strip);
+			cv.ExtraPaint(PaintArgs("Roof glazing", "#2b3a44", 400, .45), hallF, strip);
+		}
+	for(int i = 0; i < stacks; ++i)
+	{
+		const QPolygonF stack = Oct(int(cv.W * (i + 1.0) / (stacks + 1)), hy1 - 3, 2);
+		cv.Solid(0, stackTop - 1, stack);
+		for(int d = stackTop - 1; d >= stackTop - 3; d -= 2)
+			cv.ExtraPaint(PaintArgs("Chimney red", "#9e2b25"), d, stack);
+	}
+	cv.bandDecks << 0 << hallF - 1 << officeF - 1;
+	AddEntrance(cv, (ox0 + ox1) / 2, orow);
+}
+
+// Power plants ----------------------------------------------------------------
+
+// Coal or gas: a turbine hall, a tall boiler house behind it, chimneys, and
+// coal silos or round gas tanks.
+void StyleCombustion(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	const bool gas = rng.Chance(.4);
+	cv.industry = gas ? "natural gas power plant" : "coal power plant";
+	const int hallW = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 160, in.cellFeet, n + 20);
+	const int hallD = 14;
+	const int bw = qBound(10, int(hallW * rng.Range(.3, .42)), hallW - 4);
+	const int bd = rng.Int(10, 13);
+	const int boilerTop = rng.Int(4, 6);
+	const int stacks = in.s->towers > 0 ? qBound(1, in.s->towers, 3) : rng.Int(1, 3);
+	const int stackTop = in.s->decks > 0 ? qMax(boilerTop + 2, in.s->decks) : rng.Int(11, 16);
+	const int bx0 = rng.Chance(.5) ? 2 : hallW - bw - 2;
+	cv.W = hallW;
+	cv.D = hallD + bd + 5;
+	cv.decks.resize(stackTop);
+	RoomedBlock(cv, n, 0, 0, hallW, hallD, 2, true);
+	cv.Solid(0, boilerTop - 1, Rect(bx0, hallD, bx0 + bw, hallD + bd));
+	for(int i = 0; i < stacks; ++i)
+	{
+		const QPolygonF stack = Oct(bx0 + int(bw * (i + 1.0) / (stacks + 1)), hallD + bd + 2, 2);
+		cv.Solid(0, stackTop - 1, stack);
+		for(int d = stackTop - 1; d >= stackTop - 3; d -= 2)
+			cv.ExtraPaint(PaintArgs("Chimney red", "#9e2b25"), d, stack);
+	}
+	// Silos or tanks on the free side of the boiler house, behind the hall.
+	const int count = rng.Int(2, 3);
+	const bool right = bx0 == 2;
+	for(int i = 0; i < count; ++i)
+	{
+		const int cx = right ? bx0 + bw + 3 + i * 6 : bx0 - 3 - i * 6;
+		if(cx - 3 < 0 || cx + 3 > hallW)
+			break;
+		if(gas)
+		{
+			const int radii[4] = { 2, 3, 3, 2 };
+			for(int d = 0; d < 4; ++d)
+				cv.Solid(d, d, Oct(cx, hallD + 3, radii[d]));
+		}
+		else
+			cv.Solid(0, 3, Oct(cx, hallD + 3, 3));
+	}
+	cv.bandDecks << 0 << 1;
+}
+
+// Fission: a turbine hall, the reactor's containment (a cylinder with a
+// dome) behind it, and cooling towers.
+void StyleFission(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.industry = "nuclear power plant";
+	const int hallW = qMax(n + 16, rng.Int(26, 32)), hallD = 14;
+	const int R = rng.Int(6, 7);
+	const int towers = in.s->towers >= 0 ? qBound(0, in.s->towers, 3) : rng.Int(1, 2);
+	const int TR = rng.Int(8, 10);
+	const int TH = in.s->decks > 0 ? qMax(4, in.s->decks) : rng.Int(8, 11);
+	cv.W = hallW + towers * (2 * TR + 4) + 2;
+	cv.D = qMax(hallD + 2 * R + 1, 2 * TR + 2);
+	cv.decks.resize(qMax(7, TH));
+	RoomedBlock(cv, n, 0, 0, hallW, hallD, 2, true);
+	const int rcx = rng.Int(R + 1, hallW - R - 1), rcy = hallD + R;
+	cv.Solid(0, 3, Oct(rcx, rcy, R));
+	const int dome[3] = { R - 1, R - 3, qMax(2, R - 5) };
+	for(int i = 0; i < 3; ++i)
+		cv.Solid(4 + i, 4 + i, Oct(rcx, rcy, dome[i]));
+	// The towers: wide at the foot, narrowest about two thirds up, a little
+	// wider again at the top.
+	for(int i = 0; i < towers; ++i)
+	{
+		const int cx = hallW + 4 + TR + i * (2 * TR + 4), cy = cv.D / 2;
+		for(int d = 0; d < TH; ++d)
+		{
+			const double t = TH > 1 ? double(d) / (TH - 1) : 0;
+			const double f = t < .7 ? 1 - .35 * (1 - (1 - t / .7) * (1 - t / .7)) : .65 + (t - .7) / .3 * .1;
+			cv.Solid(d, d, Oct(cx, cy, qMax(2.0, std::round(TR * f))));
+		}
+	}
+	cv.bandDecks << 0 << 1;
+}
+
+// Fusion: a control building, the reactor's ring beside it with a steady
+// glow round it, the central column, and rows of radiator fins.
+void StyleFusion(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.industry = "nuclear power plant";
+	const int cW = qMax(n + 16, rng.Int(26, 32)), cD = 14;
+	const int Ro = rng.Int(9, 11), Ri = Ro - rng.Int(3, 4);
+	const int cx = cW / 2, cy = cD + Ro;
+	const int fins = in.s->towers > 0 ? qBound(2, in.s->towers, 10) : rng.Int(4, 6);
+	const int finLen = rng.Int(10, 14), finTop = rng.Int(3, 5);
+	const int fx0 = qMax(cW, cx + Ro) + 3;
+	cv.W = fx0 + fins * 3 + 1;
+	cv.D = qMax(cD + 2 * Ro + 1, finLen + 3);
+	cv.decks.resize(qMax(5, finTop));
+	RoomedBlock(cv, n, 0, 0, cW, cD, 2, true);
+	const QPolygonF outer = Oct(cx, cy, Ro), inner = Oct(cx, cy, Ri);
+	for(int i = 0; i < 8; ++i)
+	{
+		QPolygonF q;
+		q << outer.at(i) << outer.at((i + 1) % 8) << inner.at((i + 1) % 8) << inner.at(i);
+		cv.Solid(0, 2, q);
+		cv.ExtraPaint(PaintArgs("Plasma glow", "#7fd6ff", 200, .2, 1), 1, q);
+	}
+	cv.Solid(0, 4, Oct(cx, cy, 2));
+	// The fins on a low base joined to the control building.
+	cv.Solid(0, 0, Rect(cW, 2, fx0 + fins * 3 - 2, 4));
+	for(int i = 0; i < fins; ++i)
+	{
+		const QPolygonF fin = Rect(fx0 + i * 3, 2, fx0 + i * 3 + 1, 2 + finLen);
+		cv.Solid(0, finTop - 1, fin);
+	}
+	cv.bandDecks << 0 << 1;
+}
+
+// Wind: a small control building and a row of turbines: a mast, the
+// nacelle on top, and the rotor's blades across the wind.
+void StyleWind(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.industry = "wind power plant";
+	const int bW = rng.Int(26, 32), bD = 14;
+	const int masts = in.s->towers > 0 ? qBound(1, in.s->towers, 8) : rng.Int(3, 5);
+	const int H = in.s->decks > 0 ? qMax(4, in.s->decks) : rng.Int(10, 13);
+	const int B = rng.Int(5, 6);					// Blade length, cells.
+	const int Bv = qMax(2, int(std::round(B * in.cellFeet / 12.0)));		// The same in decks.
+	const int S = 2 * B + 4;
+	const int my = qMax(bD / 2, B + 1);
+	// The battery hall behind it: the battery for what the turbines make
+	// takes about 1,100 cells by 3 decks besides the building.
+	const int hd = (1100 + 3 * bW - 1) / (3 * bW);
+	cv.W = bW + 6 + B + (masts - 1) * S + 4;
+	cv.D = qMax(my + B + 2, bD + hd);
+	cv.decks.resize(H + Bv);
+	RoomedBlock(cv, n, 0, 0, bW, bD, 2, true);
+	cv.Solid(0, 2, Rect(1, bD, bW - 1, bD + hd));
+	const QJsonObject tips = PaintArgs("Blade tips", "#b3302a");
+	for(int i = 0; i < masts; ++i)
+	{
+		const int mx = bW + 6 + B + i * S;
+		cv.Solid(0, H - 1, Rect(mx, my, mx + 1, my + 1));
+		cv.Solid(H - 1, H - 1, Rect(mx - 2, my, mx + 2, my + 1));			// The nacelle.
+		const int bx = mx + 2;
+		cv.Solid(H - 1, H - 1, Rect(bx, my - B, bx + 1, my + 1 + B));		// Blades across.
+		cv.Solid(H, H + Bv - 1, Rect(bx, my, bx + 1, my + 1));				// Up,
+		cv.Solid(H - 1 - Bv, H - 2, Rect(bx, my, bx + 1, my + 1));			// and down.
+		cv.ExtraPaint(tips, H - 1, Rect(bx, my - B, bx + 1, my - B + 1));
+		cv.ExtraPaint(tips, H - 1, Rect(bx, my + B, bx + 1, my + B + 1));
+		cv.ExtraPaint(tips, H + Bv - 1, Rect(bx, my, bx + 1, my + 1));
+		cv.ExtraPaint(tips, H - 1 - Bv, Rect(bx, my, bx + 1, my + 1));
+	}
+	cv.bandDecks << 0;
+}
+
+// Solar: a control building and a solar tower: a field of mirrors in rings
+// round a tall tower with a glowing receiver at the top.
+void StyleSolar(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.industry = "solar power plant";
+	const int bW = rng.Int(28, 30), bD = 12;
+	const int rings = in.s->towers > 0 ? qBound(1, in.s->towers, 6) : rng.Int(3, 4);
+	const int R0 = 5, step = 3;
+	const int Rmax = R0 + step * (rings - 1) + 2;
+	const int H = in.s->decks > 0 ? qMax(4, in.s->decks) : rng.Int(10, 14);
+	const int fx = bW + 3 + Rmax, fy = qMax(bD / 2, Rmax);
+	cv.W = fx + Rmax + 2;
+	cv.D = qMax(fy + Rmax + 2, bD + 15);
+	cv.decks.resize(H);
+	RoomedBlock(cv, n, 0, 0, bW, bD, 2, true);
+	// Two storage tanks behind the building (hot and cold salt, which keep
+	// the heat for the night): room for the battery.
+	cv.Solid(0, 3, Oct(7, bD + 7, 7));
+	cv.Solid(0, 3, Oct(bW - 7, bD + 7, 7));
+	cv.Solid(0, H - 1, Oct(fx, fy, 2));
+	cv.Solid(H - 2, H - 1, Oct(fx, fy, 3));
+	for(int d = H - 2; d < H; ++d)
+		cv.ExtraPaint(PaintArgs("Receiver glow", "#ffc861", 200, .2, 1), d, Oct(fx, fy, 3));
+	const QJsonObject mirror = PaintArgs("Mirror", "#a9bccc", 900, .9);
+	for(int k = 0; k < rings; ++k)
+	{
+		const double Rk = R0 + step * k;
+		const int count = int(2 * M_PI * Rk / 3.4);
+		for(int j = 0; j < count; ++j)
+		{
+			const double a = 2 * M_PI * (j + (k % 2) * .5) / count;
+			const int px = int(std::floor(fx + Rk * std::cos(a))), py = int(std::floor(fy + Rk * std::sin(a)));
+			// Panels face the tower: long across the line to it.
+			const bool alongY = std::fabs(std::cos(a)) > .7;
+			const QPolygonF panel = alongY ? Rect(px, py, px + 1, py + 2) : Rect(px, py, px + 2, py + 1);
+			const QRectF box = panel.boundingRect();
+			if(box.left() < bW + 1 && box.top() < bD + 1)
+				continue;
+			if(box.left() < 0 || box.top() < 0 || box.right() > cv.W || box.bottom() > cv.D)
+				continue;
+			cv.Solid(0, 0, panel);
+			cv.ExtraPaint(mirror, 0, panel);
+		}
+	}
+	cv.bandDecks << 0;
+}
+
+// Water: a dam across the valley, thinner towards the top, a spillway in
+// the middle, the powerhouse with its penstocks at the foot.
+void StyleHydro(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int n = in.stairCells;
+	cv.industry = "hydroelectric plant";
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 300, in.cellFeet, 44);
+	const int H = in.s->decks > 0 ? qMax(4, in.s->decks) : rng.Int(6, 9);
+	const int T0 = rng.Int(8, 11), Tt = 3;
+	const int pW = qBound(n + 16, int(cv.W * rng.Range(.3, .42)), cv.W - 6), pD = 13;
+	const int px0 = qBound(2, (cv.W - pW) / 2 + rng.Int(-6, 6), cv.W - pW - 2);
+	const int yb = pD + T0;
+	cv.D = yb;
+	cv.decks.resize(H);
+	RoomedBlock(cv, n, px0, 0, px0 + pW, pD, 2, true);
+	const int sw = rng.Int(3, 5), mid = cv.W / 2;
+	auto thick = [&](int d) { return T0 - int(std::round(d * double(T0 - Tt) / qMax(1, H - 1))); };
+	for(int d = 0; d < H; ++d)
+	{
+		const int y0 = yb - thick(d);
+		if(d >= H - 2)
+		{
+			cv.Solid(d, d, Rect(0, y0, mid - sw, yb));
+			cv.Solid(d, d, Rect(mid + sw, y0, cv.W, yb));
+		}
+		else
+			cv.Solid(d, d, Rect(0, y0, cv.W, yb));
+	}
+	const int pens = rng.Int(2, 3);
+	const QJsonObject steel = PaintArgs("Penstock steel", "#5d6266", 300, .3);
+	for(int i = 0; i < pens; ++i)
+	{
+		const int px = px0 + int(pW * (i + 1.0) / (pens + 1)) - 1;
+		for(int d = 2; d <= H - 2; ++d)
+		{
+			const int y0 = yb - thick(d);
+			const QPolygonF pipe = Rect(px, y0 - 1, px + 2, y0);
+			cv.Solid(d, d, pipe);
+			cv.ExtraPaint(steel, d, pipe);
+		}
+	}
+	cv.bandDecks << 0 << 1;
+}
+
 // Ships ----------------------------------------------------------------------
 
 // A long hull tapering to the bow, with engine pods on pylons aft.
@@ -561,6 +1064,22 @@ const QList<StyleDef>& Styles()
 				"symmetrical.", "office_block", "Art_Deco_Streamline", StyleStepped);
 		add("building", "courtyard", "Courtyard wings", "Wings round a courtyard: closed, a U or an L; corner "
 				"pavilions.", "barracks", "Brutalist_Neo-brutalist", StyleCourtyard);
+		add("building", "residential", "Apartment slabs", "Narrow slabs of flats with daylight in every one, side by "
+				"side on a podium with the lobby.", "residential", "Cozy_neon", StyleResidential);
+		add("building", "factory", "Factory hall", "A big production hall with rows of roof lights, an office block "
+				"at the front, chimneys at the back.", "factory", "Industrial_decay_Rust", StyleFactory);
+		add("building", "combustion", "Coal or gas power plant", "A turbine hall, a tall boiler house, chimneys with "
+				"red bands, coal silos or round gas tanks.", "power_plant", "Industrial_decay_Rust", StyleCombustion);
+		add("building", "fission", "Fission power plant", "A turbine hall, the reactor's domed containment, cooling "
+				"towers.", "power_plant", "Brutalist_Neo-brutalist", StyleFission);
+		add("building", "fusion", "Fusion power plant", "A control building, the reactor's ring with a steady glow, "
+				"rows of radiator fins.", "power_plant", "Chrome_High-tech", StyleFusion);
+		add("building", "wind", "Wind farm", "A small control building and a row of wind turbines.", "power_plant",
+				"Minimalist_Modernist", StyleWind);
+		add("building", "solar", "Solar tower", "A control building and a field of mirrors in rings round a tower "
+				"with a glowing receiver.", "power_plant", "Solarpunk_Eco-futurist", StyleSolar);
+		add("building", "hydro", "Hydroelectric dam", "A dam with a spillway, the powerhouse and its penstocks at "
+				"the foot.", "power_plant", "Brutalist_Neo-brutalist", StyleHydro);
 		add("ship", "cruiser", "Cruiser with pods", "A long hull tapering to the bow, the decks narrower upwards, "
 				"engine pods on pylons aft.", "military_frigate", "", StyleCruiser);
 		add("ship", "wedge", "Wedge with a tower", "A wedge narrowing to a point, each deck smaller, a tower aft "
@@ -1373,8 +1892,16 @@ struct Builder
 			}
 	}
 
+	// Windows on the outside walls. Each room's windows are a group (one
+	// shared row in a ribbon, or one each); the groups are kept to a budget,
+	// spread evenly, as every window costs faces (the cut, the frame, the
+	// lining of what is seen through it): the game takes a building of 14 MB
+	// at most, and the engine's cut grows slow with very many windows. A
+	// bridge keeps its windows.
 	void Windows()
 	{
+		struct Group { QList<PlanDoor> cells; int cost = 0; bool must = false; };
+		QList<Group> groups;
 		for(int d = 0; d < regions.size(); ++d)
 			for(const Region& r : regions.at(d))
 			{
@@ -1388,7 +1915,9 @@ struct Builder
 					mode = "none";
 				if(mode == "none")
 					continue;
-				const int row = windowRow++;
+				Group ribbon;
+				ribbon.must = type == "Bridge";
+				QSet<int> sides;
 				for(const QPoint& p : r.cells)
 					for(int s = 0; s < 4; ++s)
 					{
@@ -1403,10 +1932,77 @@ struct Builder
 						w.cx = p.x();
 						w.cy = p.y();
 						w.side = s;
-						w.row = mode == "all" ? row : windowRow++;
-						plan.windows << w;
+						if(mode == "all")
+						{
+							ribbon.cells << w;
+							sides.insert(s);
+						}
+						else
+						{
+							Group one;
+							one.cells << w;
+							one.cost = 1;
+							one.must = ribbon.must;
+							groups << one;
+						}
 					}
+				if(!ribbon.cells.isEmpty())
+				{
+					ribbon.cost = sides.size();
+					groups << ribbon;
+				}
 			}
+		const int budget = 120;
+		int total = 0, must = 0;
+		for(const Group& g : groups)
+			(g.must ? must : total) += g.cost;
+		// Over the budget: a ribbon becomes the one window in its middle
+		// first, so that every room keeps some daylight.
+		if(total + must > budget)
+		{
+			total = 0;
+			for(Group& g : groups)
+			{
+				if(!g.must && g.cells.size() > 1)
+				{
+					const PlanDoor middle = g.cells.at(g.cells.size() / 2);
+					g.cells.clear();
+					g.cells << middle;
+					g.cost = 1;
+				}
+				if(!g.must)
+					total += g.cost;
+			}
+		}
+		const double share = total > 0 ? qBound(0.0, double(budget - must) / total, 1.0) : 1;
+		double owed = 0;
+		int kept = 0, all = 0;
+		for(const Group& g : groups)
+		{
+			all += g.cost;
+			bool keep = g.must;
+			if(!keep)
+			{
+				owed += share * g.cost;
+				if(owed >= g.cost - 1e-9)
+				{
+					owed -= g.cost;
+					keep = true;
+				}
+			}
+			if(!keep)
+				continue;
+			kept += g.cost;
+			const int row = windowRow++;
+			for(PlanDoor w : g.cells)
+			{
+				w.row = row;
+				plan.windows << w;
+			}
+		}
+		if(kept < all)
+			log << QString("Windows: %1 of %2 window runs kept, spread evenly (every window costs faces, and the "
+					"game takes a blueprint of a limited size).").arg(kept).arg(all);
 	}
 
 	void JoinDecks()
@@ -1489,20 +2085,32 @@ struct Builder
 		const int bands = role.value("bands", -1), accent = role.value("accent", -1);
 		const int windows = role.contains("windows") ? role.value("windows") : -1;
 		const int decks = cv.decks.size();
+		// The building's own paint goes on its rooms' decks, not on the
+		// solid structures (chimneys, masts, a dam): those keep the base
+		// coat and the style's own paints.
 		auto paintDeck = [&](int d, int index) {
 			for(int cy = 0; cy < plan.Depth(); ++cy)
 				for(int cx = 0; cx < plan.Width(); ++cx)
+				{
+					if(solid.value(d).contains(QPoint(cx, cy)))
+						continue;
 					for(int k = 0; k < 4; ++k)
 						if(plan.Hull(TriRef(d, cx, cy, k)))
 							plan.SetPaint(TriRef(d, cx, cy, k), index);
+				}
+		};
+		auto roomed = [&](int d) {
+			return cv.decks.at(d).rooms && d < corridor.size() && !corridor.at(d).isEmpty();
 		};
 		if(building)
 		{
 			for(int d = 0; d < decks; ++d)
 			{
+				if(!roomed(d))
+					continue;
 				if(bands >= 0 && cv.bandDecks.contains(d))
 					paintDeck(d, bands);
-				else if(windows >= 0 && cv.decks.at(d).rooms)
+				else if(windows >= 0)
 					paintDeck(d, windows);
 			}
 			// The accent on the corner cells of every deck.
@@ -1512,7 +2120,7 @@ struct Builder
 						for(int cx = 0; cx < plan.Width(); ++cx)
 						{
 							const QPoint p(cx, cy);
-							if(!Whole(d, p))
+							if(!Whole(d, p) || !roomed(d) || solid.value(d).contains(p))
 								continue;
 							int out = 0;
 							for(int s = 0; s < 4; ++s)
@@ -1554,6 +2162,32 @@ struct Builder
 						}
 			}
 		}
+		// The style's own paints.
+		const QPointF origin = plan.Corner(0, 0);
+		for(const Canvas::Extra& e : cv.extras)
+		{
+			const PlanToolResult res = RunPlanTool(plan, "set_paint", e.paint);
+			if(!res.ok)
+			{
+				log << "Paint: " + res.text;
+				continue;
+			}
+			const int index = plan.palette.size() - 1;
+			for(const QPair<int, QPolygonF>& a : e.areas)
+			{
+				if(a.first >= decks)
+					continue;
+				const QPolygonF poly = a.second.translated(kMargin, kMargin);
+				for(int cy = 0; cy < plan.Depth(); ++cy)
+					for(int cx = 0; cx < plan.Width(); ++cx)
+						for(int k = 0; k < 4; ++k)
+						{
+							const TriRef t(a.first, cx, cy, k);
+							if(plan.Hull(t) && Inside(poly, (plan.TriCentre(t) - origin) / plan.cellFeet))
+								plan.SetPaint(t, index);
+						}
+			}
+		}
 	}
 };
 
@@ -1572,6 +2206,31 @@ struct Try
 	QStringList	warnings;
 	int			errors = 0;
 };
+
+// A power plant's generator and battery for its kind: the game wants the
+// battery to hold what the generators make (aubdreport.cpp: per generator
+// 400 coal, 600 gas, 800 water, 1000 nuclear, up to 1200 sun or wind, plus a
+// tenth and 100). The template's 2400 generator and 4000 battery are a coal
+// plant's, which the game took; the rest follow from them with a margin.
+// The first generator takes 2265 m3 (aubddesign.cpp), so all get 2400; sun
+// and wind need the most battery (about 11,600 m3), which their styles make
+// room for with a battery hall or storage tanks.
+void SizePowerPlant(BuildingBrief& b)
+{
+	static const struct { const char* industry; double need; int generator; } kinds[] = {
+		{ "coal power plant", 540, 2400 }, { "gasoline power plant", 540, 2400 },
+		{ "natural gas power plant", 760, 2400 }, { "hydrogen power plant", 760, 2400 },
+		{ "hydroelectric plant", 980, 2400 }, { "nuclear power plant", 1200, 2400 },
+		{ "solar power plant", 1420, 2400 }, { "wind power plant", 1420, 2400 },
+	};
+	for(const auto& k : kinds)
+		if(b.industry == k.industry)
+		{
+			b.volumes.powerPlant = k.generator;
+			const double margin = k.need > 540 ? 1.1 : 1;
+			b.volumes.capacitor = quint32(std::ceil(4000 * k.need / 540 * k.generator / 2400 * margin));
+		}
+}
 
 Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purpose, quint32 seed)
 {
@@ -1598,41 +2257,82 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	in.stairCells = plan.StairCells(QString(), QString());
 	Canvas cv;
 	style.fill(cv, in);
-	const int decks = qMax(1, cv.decks.size());
-	plan.Resize(cv.W + 2 * kMargin, cv.D + 2 * kMargin);
-	while(plan.Decks() < decks)
-		plan.AddDeck();
-	while(plan.Decks() > decks)
-		plan.RemoveDeck(plan.Decks() - 1);
-
-	Builder b(plan, cv, rng, building, t.log);
-	b.stairCells = in.stairCells;
-	b.Hull();
-	b.Corridors();
-	b.Rooms();
-	QStringList missing;
+	if(building && !cv.industry.isEmpty())
+		plan.building.industry = cv.industry;
 	if(building)
-		b.NameBuildingRooms(purpose);
-	else
-		missing = b.NameShipRooms(purpose);
-	b.Doors();
-	b.Entrance();
-	b.Windows();
-	b.JoinDecks();
-	b.Paint(s.look.isEmpty() ? style.info.look : s.look);
-	plan.Tidy();
+		SizePowerPlant(plan.building);
+	const int decks = qMax(1, cv.decks.size());
+	// Every room costs about 33 KB of the blueprint (the room and its void),
+	// and the game takes a building of 14 MB at most: with too many rooms
+	// the plan is laid out again with bigger ones (doors further apart).
+	const int roomBudget = 160;
+	const TriPlan base = plan;
+	const Rng start = rng;
+	int floorCells = 0, roomCells = 0, stairFailures = 0, noEntrance = 0, rooms = 0;
+	QStringList missing;
+	int attempt = 0;
+	for(;; ++attempt)
+	{
+		plan = base;
+		rng = start;
+		QStringList log;
+		Canvas c = cv;
+		const double grow = 1 + .6 * attempt;
+		c.doorEvery[0] = int(std::round(cv.doorEvery[0] * grow));
+		c.doorEvery[1] = int(std::round(cv.doorEvery[1] * grow));
+		c.smallest = int(std::round(cv.smallest * grow * grow));
+		plan.Resize(c.W + 2 * kMargin, c.D + 2 * kMargin);
+		while(plan.Decks() < decks)
+			plan.AddDeck();
+		while(plan.Decks() > decks)
+			plan.RemoveDeck(plan.Decks() - 1);
+
+		Builder b(plan, c, rng, building, log);
+		b.stairCells = in.stairCells;
+		b.Hull();
+		b.Corridors();
+		b.Rooms();
+		missing.clear();
+		if(building)
+			b.NameBuildingRooms(purpose);
+		else
+			missing = b.NameShipRooms(purpose);
+		b.Doors();
+		b.Entrance();
+		b.Windows();
+		b.JoinDecks();
+		b.Paint(s.look.isEmpty() ? style.info.look : s.look);
+		plan.Tidy();
+		floorCells = b.floorCells;
+		roomCells = b.roomCells;
+		stairFailures = b.stairFailures;
+		noEntrance = b.noEntrance;
+		rooms = 0;
+		for(const QList<Region>& regs : b.regions)
+			for(const Region& r : regs)
+				if(r.alive && r.room >= 0)
+					++rooms;
+		if(plan.rooms.size() <= roomBudget || attempt == 3)
+		{
+			t.log = log;
+			break;
+		}
+	}
+	if(attempt > 0)
+		t.log << QString("Rooms made bigger (doors %1 times as far apart) so that the blueprint stays within the "
+				"game's size limit: %2 rooms.").arg(1 + .6 * attempt, 0, 'f', 1).arg(plan.rooms.size());
+	if(plan.rooms.size() > roomBudget)
+		t.log << QString("%1 rooms: the blueprint may be bigger than the game takes (14 MB for a building); a smaller "
+				"or lower design is safer.").arg(plan.rooms.size());
 	if(!missing.isEmpty())
 		t.log << "Not placed (no room left for them): " + missing.join(", ") + ".";
 
 	// The plan's own score: floor not in rooms, rooms the template wanted,
-	// decks not joined, no way in.
-	const double cover = b.floorCells > 0 ? double(b.roomCells) / b.floorCells : 0;
-	int rooms = 0;
-	for(const QList<Region>& regs : b.regions)
-		for(const Region& r : regs)
-			if(r.alive && r.room >= 0)
-				++rooms;
-	t.score = 100 * (1 - cover) + 60 * missing.size() + 300 * b.stairFailures + 500 * b.noEntrance + (rooms == 0 ? 1000 : 0);
+	// decks not joined, no way in, more rooms than the game's size limit
+	// comfortably takes.
+	const double cover = floorCells > 0 ? double(roomCells) / floorCells : 0;
+	t.score = 100 * (1 - cover) + 60 * missing.size() + 300 * stairFailures + 500 * noEntrance + (rooms == 0 ? 1000 : 0)
+			+ 5 * qMax(0, plan.rooms.size() - roomBudget);
 	t.summary = QString("%1 decks, %2 rooms, %3 % of the floor in rooms").arg(decks).arg(rooms).arg(qRound(cover * 100));
 	return t;
 }

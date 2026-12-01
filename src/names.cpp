@@ -237,6 +237,8 @@ QStringList BuildingRoomTypesFor(const QString& templateKey)
 		return QStringList() << "Cargo Hold" << "Store" << "Office" << "Utility" << "Hall";
 	if(templateKey == "factory")
 		return QStringList() << "Factory" << "Workshop" << "Machine Shop" << "Store" << "Office" << "Utility" << "Hall";
+	if(templateKey == "power_plant")
+		return QStringList() << "Power Plant" << "Generator Room" << "Office" << "Store" << "Utility" << "Hall";
 	if(templateKey == "biodome")
 		return QStringList() << "Garden" << "Greenhouse" << "Power Plant" << "Life Support" << "Hall";
 	if(templateKey == "capitol")

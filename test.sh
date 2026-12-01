@@ -3152,6 +3152,37 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  generated buildings"
 		head -2 "$WORK"/gen/{modern,stepped,courtyard}.txt; grep -hE 'Errors|^Stairs' "$WORK"/gen/*-build.txt | head -4
 	fi
+	# More building styles: flats, a factory and five kinds of power plant,
+	# each a plan with every floor cell in a room; the power plant styles set
+	# the game's industry, and a wind farm (the most battery) builds without
+	# errors and without the game's battery warning.
+	moreok=1
+	for st in residential factory combustion fission fusion wind solar hydro; do
+		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --style $st --seed 2 --tries 1 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || moreok=0
+		grep -q '100 % of the floor in rooms\.$' "$WORK/gen/$st.txt" || moreok=0
+		grep -q 'do not fit\|no way in' "$WORK/gen/$st.txt" && moreok=0
+	done
+	python3 - "$WORK/gen" <<'PY' || moreok=0
+import json, sys
+want = {'fission': 'nuclear power plant', 'fusion': 'nuclear power plant', 'wind': 'wind power plant',
+        'solar': 'solar power plant', 'hydro': 'hydroelectric plant'}
+for st, industry in want.items():
+    d = json.load(open(sys.argv[1] + '/' + st + '.json'))
+    assert d['building']['industry'] == industry, (st, d['building']['industry'])
+c = json.load(open(sys.argv[1] + '/combustion.json'))['building']['industry']
+assert c in ('coal power plant', 'natural gas power plant'), c
+PY
+	"$SHIPGEN" build-plan "$WORK/gen/wind.json" --out "$WORK/gen/wind.SoH" > "$WORK/gen/wind-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/wind-build.txt" || moreok=0
+	grep -q 'Battery storage is inadequate\|Generator needed' "$WORK/gen/wind-build.txt" && moreok=0
+	if [ $moreok = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated flats, factories and power plants of five kinds, each with the game's industry and enough battery"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated flats, factories and power plants"
+		head -1 "$WORK"/gen/{residential,factory,combustion,fission,fusion,wind,solar,hydro}.txt; grep -hE 'Errors|Battery|Generator' "$WORK/gen/wind-build.txt" | head -3
+	fi
 	# The ship generator (#12): each style makes a ship of its template with a
 	# bridge on the top deck and ladders between the decks; the cruiser built
 	# has no errors and one network of walk paths; the plan tool does the same.

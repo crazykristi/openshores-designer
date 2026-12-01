@@ -210,6 +210,9 @@ int SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& ski
 	// may see.
 	const double in = .03;
 	int total = 0, windows = 0;
+	// A face lined in one round is not lined again in the next: two linings
+	// the same are a duplicate part, which the game refuses.
+	QSet<QPair<quint16, int>> lined;
 	for(int grid : { 16, 13, 11 })
 	{
 		const WindowLeaks leaks = FindWindowLeaks(design, grid, skipRooms);
@@ -220,6 +223,9 @@ int SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& ski
 		QHash<quint16, double> outSigns;
 		for(const QPair<quint16, int>& pf : leaks.insideFaces)
 		{
+			if(lined.contains(pf))
+				continue;
+			lined.insert(pf);
 			const AuScPart* part = design.Parts().value(pf.first);
 			if(!part)
 				continue;

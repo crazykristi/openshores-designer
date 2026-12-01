@@ -673,6 +673,18 @@ QString DecalLabel(const DecalOptions& decal)
 	}
 }
 
+bool DecalOnCentreLine(const AuDesign& design, const DecalOptions& decal)
+{
+	const double len = std::sqrt(decal.fromX * decal.fromX + decal.fromY * decal.fromY + decal.fromZ * decal.fromZ);
+	if(len <= 0 || std::fabs(decal.fromX) > .5 * len)
+		return false;		// Seen from a side: the copy is on the other side.
+	if(!decal.haveAim)
+		return true;
+	AuPoint mn, mx;
+	HullTriangles(design, mn, mx);
+	return std::fabs(decal.aimX - (mn.x + mx.x) * .5) < decal.width * .5;
+}
+
 QString DecalSidesName(DecalSides sides)
 {
 	switch(sides)

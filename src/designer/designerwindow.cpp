@@ -3248,6 +3248,17 @@ void DesignerWindow::OnDecalPicked(const QVector3D& point, const QVector3D& norm
 		d.fromY = kDecalSides[best].y;
 		d.fromZ = kDecalSides[best].z;
 	}
+	// With "Mirror port and starboard" on, a decal or marking placed off the
+	// centre line gets its copy on the other side (the user, 2026-12-01): a
+	// marking reading the right way, an image as a mirror image, as the rest
+	// of the plan is mirrored. On the centre line it stays one.
+	if(m_mirror && m_mirror->isChecked() && m_design)
+	{
+		if(DecalOnCentreLine(*m_design, d))
+			d.sides = DecalSides::One;
+		else if(d.sides == DecalSides::One)
+			d.sides = d.marking ? DecalSides::Both : DecalSides::BothMirrored;
+	}
 	m_dirty = true;
 	RefreshTitle();
 	RefreshDecals();

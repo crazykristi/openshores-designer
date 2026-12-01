@@ -127,6 +127,13 @@ DecalsApplied		ApplyDecals(AuDesign& design, const QList<DecalOptions>& decals);
 // changed list can be put on again. Returns how many went.
 int					RemoveDecals(AuDesign& design);
 
+// Where the copy on the other side (DecalSides::Both...) of a decal aimed at
+// 'aimX' with its projector at 'fromX' (of 'from', the whole direction's
+// length) would be no copy at all, as it lands on the decal itself: aimed
+// at the hull's middle from above, below, fore or aft. For the designer's
+// mirroring.
+bool				DecalOnCentreLine(const AuDesign& design, const DecalOptions& decal);
+
 // Every face of every part, as the game counts them.
 int					DesignFaceCount(const AuDesign& design);
 

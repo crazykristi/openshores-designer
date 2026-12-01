@@ -303,6 +303,18 @@ const Style kStyles[] = {
 		{ "accent", "Hazard", "#d9b62b", -1, 0, 30, .1, 0, 0, "hazard", "#1d1d1d", 0, .3 } }, 3,
 	  "hullStyle angular. Grey base; olive bands per module of decks; hazard stripes only round doors (small boxes on "
 	  "deck 1).", "" },
+	// After the Martian navy of The Expanse (the user, 2026-12-01): our own
+	// paints in its manner, no insignia.
+	{ "Martian_Navy_MCRN-inspired",
+	  "Inspired by the Martian navy of The Expanse: dark gunmetal armour plating, plain and panelled; deep red trim "
+	  "stripes; white hull lettering; hard, functional warship lines.",
+	  "angular, functional", "dim, red-accented",
+	  { { "base", "Gunmetal", "#3a3e43", -1, 0, 120, .3, 0, 0, "panels", "#24272b", 0, .15 },
+		{ "bands", "Martian red", "#9b1c1f", -1, 0, 60, .2, 0, 0 },
+		{ "accent", "Marking white", "#dcdcd8", -1, 0, 30, .1, 0, 0 } }, 3,
+	  "hullStyle angular. Gunmetal panels as the base coat; a red band round the drive section and under the crown (a "
+	  "deck each); white on small boxes for lettering near the bow.",
+	  "Insignia and lettering are left to decals." },
 	// Organic / biomimetic is left out: its continuous shells cannot be drawn
 	// in cells and decks (stacked ellipses came out as a wedding cake: the
 	// user, 2026-11-24); back once generated geometry can make shells (#11).

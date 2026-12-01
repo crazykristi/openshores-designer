@@ -1873,6 +1873,7 @@ const LookShape kLookShapes[] = {
 	{ "Corporate_Brutal_corporate",     0, 0,  0, "all",       "plant",     false, false },
 	{ "Fantasy_Medieval",               0, 0,  0, "alternate", "turrets",   false, false },
 	{ "Sci-fi_utilitarian_Military",    0, 0,  0, "alternate", "vents",     false, false },
+	{ "Martian_Navy_MCRN-inspired",     0, 0,  0, "alternate", "vents",     false, false },
 };
 
 const LookShape* FindLookShape(const QString& look)
@@ -2242,7 +2243,8 @@ const QList<StyleDef>& Styles()
 		add("ship", "tailsitter", "Rocket", "A classic rocket on its tail: a slim round body 10 to 14 times as tall "
 				"as wide, a pointed nose, four swept fins, the drive at the foot.", "patrol_cutter", "", StyleTailSitter);
 		add("ship", "expanse", "Expanse-style tower", "Decks across the thrust in a slim, flat-sided tower: a corvette, "
-				"a light cruiser or a battleship (Rocinante, Scirocco, Donnager-inspired).", "military_frigate", "",
+				"a light cruiser or a battleship (Rocinante, Morrigan, Donnager-inspired), in Martian navy paint.",
+				"military_frigate", "Martian_Navy_MCRN-inspired",
 				StyleExpanse);
 		add("ship", "carrier", "Carrier", "Hangars with space vehicle spots and bay doors under a flight deck, an "
 				"island with the bridge.", "military_frigate", "", StyleCarrier);
@@ -2290,7 +2292,7 @@ QString ShipConsoles(const PlanGenSettings& s, const StyleDef& style)
 		{ "Steampunk_Victorian-industrial", "upright" }, { "Solarpunk_Eco-futurist", "curved" },
 		{ "Minimalist_Modernist", "curved" }, { "Industrial_decay_Rust", "slab" }, { "Gritty_street-level", "slab" },
 		{ "Corporate_Brutal_corporate", "angular" }, { "Fantasy_Medieval", "upright" },
-		{ "Sci-fi_utilitarian_Military", "slab" } };
+		{ "Sci-fi_utilitarian_Military", "slab" }, { "Martian_Navy_MCRN-inspired", "slab" } };
 	for(const auto& l : byLook)
 		if(s.look == QLatin1String(l[0]))
 			return l[1];

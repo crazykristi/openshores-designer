@@ -44,9 +44,15 @@ struct PlanGenSettings
 	// style picks from the seed.
 	int		towers = -1;
 	int		wings = -1;
-	// A look from the style guide (StyleGuideStyles) for the paint; empty:
-	// the style's own.
+	// A look from the style guide (StyleGuideStyles); empty: the style's
+	// own. A building takes its paint and its shape from it (setbacks,
+	// corners, what stands on the roofs); a ship its paint, and its
+	// consoles when 'console' is empty.
 	QString	look;
+	// Ships: how the stations look (BridgeStyles in names.h: "hazeron" for
+	// the game's swivel chairs, or an integrated desk style); empty: those
+	// that suit the look, else the style's own.
+	QString	console;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
 };
@@ -59,6 +65,7 @@ struct PlanGenStyle
 	QString	description;
 	QString	purpose;			// The purpose it suits best.
 	QString	look;				// Its paint (StyleGuideStyles), or empty for plain ship paint.
+	QString	console;			// Ships: its consoles (BridgeStyles).
 };
 // The styles of a kind ("building" or "ship"), or of both.
 QList<PlanGenStyle>	PlanGenStyles(const QString& kind = QString());

@@ -3784,6 +3784,12 @@ void DesignerWindow::OnGenerate()
 	about->setWordWrap(true);
 	QComboBox* purpose = new QComboBox;
 	QComboBox* look = new QComboBox;
+	QComboBox* console = new QComboBox;
+	console->addItem("The style's, or the paint's", QString());
+	for(const QPair<QString, QString>& b : BridgeStyles())
+		console->addItem(b.second, b.first);
+	console->setToolTip("How a ship's stations look: the game's swivel chairs or integrated desks. Left as it is, "
+			"the consoles that suit the paint chosen, else the style's own.");
 	QSpinBox* seed = new QSpinBox;
 	seed->setRange(0, 999999);
 	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
@@ -3814,6 +3820,7 @@ void DesignerWindow::OnGenerate()
 		style->clear();
 		for(const PlanGenStyle& st : PlanGenStyles(k))
 			style->addItem(st.label, st.key);
+		console->setEnabled(k == "ship");
 		purpose->clear();
 		purpose->addItem("The style's own", QString());
 		if(k == "building")
@@ -3828,6 +3835,8 @@ void DesignerWindow::OnGenerate()
 			if(st.key == style->currentData().toString())
 				about->setText(st.description);
 	};
+	look->setToolTip("A look from the style guide: a building's paint and shape (setbacks, corners, what stands on "
+			"the roofs), a ship's paint and consoles.");
 	look->addItem("The style's own", QString());
 	for(const QString& l : StyleGuideStyles())
 		look->addItem(QString(l).replace('_', ' '), l);
@@ -3843,7 +3852,8 @@ void DesignerWindow::OnGenerate()
 	form->addRow("Style", style);
 	form->addRow("", about);
 	form->addRow("For", purpose);
-	form->addRow("Paint", look);
+	form->addRow("Look", look);
+	form->addRow("Consoles", console);
 	form->addRow("Seed", seed);
 	form->addRow("Length", length);
 	form->addRow("Width", width);
@@ -3863,6 +3873,7 @@ void DesignerWindow::OnGenerate()
 	settings.style = style->currentData().toString();
 	settings.purpose = purpose->currentData().toString();
 	settings.look = look->currentData().toString();
+	settings.console = console->currentData().toString();
 	settings.seed = quint32(seed->value());
 	settings.lengthFeet = length->value();
 	settings.widthFeet = width->value();

@@ -3243,9 +3243,23 @@ PY
 		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || moreships=0
 		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || moreships=0
 	done
+	# A look shapes a generated building: Art Deco steps the towers in and
+	# puts a spire up, Solarpunk terraces it with gardens, Gothic puts up
+	# pinnacles; all with the stairs and a way in still there. A ship takes
+	# its style's consoles, those of the look, or those asked for.
+	"$SHIPGEN" generate-plan "$WORK/gen/deco.json" --style modern --look Art_Deco_Streamline --seed 1 --tries 1 --builds 0 > "$WORK/gen/deco.txt" 2>&1 || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/solarpunk.json" --style modern --look Solarpunk_Eco-futurist --seed 1 --tries 1 --builds 0 > "$WORK/gen/solarpunk.txt" 2>&1 || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/gothic.json" --style modern --look Gothic_Vertical --seed 1 --tries 1 --builds 0 > "$WORK/gen/gothic.txt" 2>&1 || moreships=0
+	grep -q 'The look steps' "$WORK/gen/deco.txt" && grep -q 'for the look: spire' "$WORK/gen/deco.txt" || moreships=0
+	grep -q 'The look steps' "$WORK/gen/solarpunk.txt" && grep -q 'for the look: garden' "$WORK/gen/solarpunk.txt" || moreships=0
+	grep -q 'for the look: pinnacles' "$WORK/gen/gothic.txt" || moreships=0
+	grep -q 'do not fit\|No ladder\|no way in' "$WORK"/gen/{deco,solarpunk,gothic}.txt && moreships=0
+	grep -q 'Consoles: curved\.' "$WORK/gen/saucer.txt" && grep -q 'Consoles: upright\.' "$WORK/gen/lance.txt" || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | grep -q 'Consoles: curved\.' || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/chairs.json" --kind ship --style wedge --console hazeron --tries 1 --builds 0 2>&1 | grep -q 'Consoles: hazeron\.' || moreships=0
 	if [ $moreships = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots"
+		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated ships of the further layouts"

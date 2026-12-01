@@ -193,7 +193,15 @@ QJsonArray PlanToolDefinitions()
 		p["decks"] = Prop("integer", "Floors or decks; leave out for the style's.");
 		p["towers"] = Prop("integer", "Modern buildings: towers on the base (0 to 3).");
 		p["wings"] = Prop("integer", "Courtyard buildings: wings (2 to 4); cruisers: engine pods (0, 2 or 4).");
-		p["look"] = Prop("string", "A look from the style guide for the paint (style_guide); empty: the style's own.");
+		p["look"] = Prop("string", "A look from the style guide (style_guide); empty: the style's own. Buildings take their "
+						 "paint and shape from it (setbacks, corners, what stands on the roofs), ships their paint and consoles.");
+		{
+			QStringList keys;
+			for(const QPair<QString, QString>& b : BridgeStyles())
+				keys << b.first;
+			p["console"] = Choice(keys, "Ships: how the stations look (as set_plan's bridgeStyle; hazeron for the game's "
+								  "swivel chairs); leave out for those that suit the look, else the style's own.");
+		}
 		p["tries"] = Prop("integer", "Seeds tried, from 'seed' up (default 6); the best is kept.");
 		p["builds"] = Prop("integer", "How many of the best tries are built and checked (default 2, about 10 to 20 s each; 0: none).");
 		tools << Tool("generate_plan", "Makes a whole plan from a style, a purpose and a seed, in place of the one open (the "
@@ -2826,6 +2834,7 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.towers = IntArg(args, "towers", -1);
 	st.wings = IntArg(args, "wings", -1);
 	st.look = StrArg(args, "look");
+	st.console = StrArg(args, "console");
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);
 	const PlanGenResult gen = GeneratePlan(st);

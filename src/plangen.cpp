@@ -114,7 +114,7 @@ struct Canvas
 	QSet<int>			bandDecks;
 	QList<QPair<int, QPolygonF> >	accent;		// Deck and outline (footprint cells).
 
-	void Box(int deck, double x0, double y0, double x1, double y1, double chamfer = 0)
+	static QPolygonF BoxOutline(double x0, double y0, double x1, double y1, double chamfer)
 	{
 		QPolygonF p;
 		const double c = qMin(chamfer, qMin(x1 - x0, y1 - y0) / 2);
@@ -123,7 +123,16 @@ struct Canvas
 		else
 			p << QPointF(x0 + c, y0) << QPointF(x1 - c, y0) << QPointF(x1, y0 + c) << QPointF(x1, y1 - c)
 			  << QPointF(x1 - c, y1) << QPointF(x0 + c, y1) << QPointF(x0, y1 - c) << QPointF(x0, y0 + c);
-		decks[deck].hull << p;
+		return p;
+	}
+	// The boxes drawn, so that a look can reshape them (LookShape): deck,
+	// corners, corner cut, and where its outline is in the deck's hull.
+	struct BoxRec { int deck; double x0, y0, x1, y1, chamfer; int index; };
+	QList<BoxRec>		boxes;
+	void Box(int deck, double x0, double y0, double x1, double y1, double chamfer = 0)
+	{
+		boxes << BoxRec{ deck, x0, y0, x1, y1, chamfer, int(decks[deck].hull.size()) };
+		decks[deck].hull << BoxOutline(x0, y0, x1, y1, chamfer);
 	}
 	void Poly(int deck, const QPolygonF& p) { decks[deck].hull << p; }
 	// Hull with no rooms in it (chimneys, masts, a dam), on decks lo to hi.
@@ -140,6 +149,8 @@ struct Canvas
 	QString				industry;
 	// Paints of the style's own (a chimney's red bands, mirrors, a glow),
 	// each with the areas it goes on: deck and outline.
+	// A paint {"role": "bands"} is the look's paint of that role ("neon2":
+	// its second neon), not a new one.
 	struct Extra { QJsonObject paint; QList<QPair<int, QPolygonF> > areas; };
 	QList<Extra>		extras;
 	void ExtraPaint(const QJsonObject& paint, int deck, const QPolygonF& area)
@@ -205,6 +216,8 @@ struct Canvas
 		bays << b;
 	}
 	QString				entranceExit;	// The way in's way down (PlanDoor::exit); empty: the usual.
+	// The look's neon along the edge of each top floor and up one corner.
+	bool				neonEdge = false;
 };
 
 // A corridor two cells wide along x through the middle of a box, with room
@@ -1478,6 +1491,357 @@ void StyleDropship(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, bx + 3, yc - 2, 0, -1);
 }
 
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+// What a look of the style guide does to a building's shape besides its
+// paint: its silhouette (styleguide.cpp) in the generator's terms. It works
+// on what any style drew: the boxes step in, the corners are cut or kept
+// square, and things stand on the roofs.
+
+bool Inside(const QPolygonF& poly, const QPointF& p);
+bool InsideAny(const QList<QPolygonF>& polys, const QPointF& p);
+
+struct LookShape
+{
+	const char*	look;
+	int			setback;		// Every n floors the boxes a cell smaller all round; 0: none.
+	int			terrace;		// Every n floors the front a cell further back, with a garden on the step; 0: none.
+	int			chamfer;		// The boxes' corners cut this much; -1: as the style drew them.
+	const char*	windows;		// "all" or "alternate"; 0: the style's.
+	// What stands on the roofs: "spire", "pinnacles", "turrets", "masts",
+	// "chimneys", "garden", "vents", "plant" (a plant room block), "sign"; 0: nothing.
+	const char*	roof;
+	bool		neonEdge;		// Neon along the top floors' edges and up one corner.
+	bool		patches;		// Patches of the band and accent paints at uneven places.
+};
+
+const LookShape kLookShapes[] = {
+	{ "Cozy_neon",                      4, 0, -1, 0,           "sign",      true,  false },
+	{ "Cyberpunk_Neon-noir",            0, 0,  0, 0,           "masts",     true,  false },
+	{ "Brutalist_Neo-brutalist",        0, 0,  0, "alternate", "plant",     false, false },
+	{ "Chrome_High-tech",               0, 0,  1, "all",       "masts",     false, false },
+	{ "Art_Deco_Streamline",            3, 0,  1, 0,           "spire",     false, false },
+	{ "Gothic_Vertical",                0, 0,  0, "all",       "pinnacles", false, false },
+	{ "Steampunk_Victorian-industrial", 0, 0, -1, 0,           "chimneys",  false, false },
+	{ "Solarpunk_Eco-futurist",         0, 2,  2, "all",       "garden",    false, false },
+	{ "Minimalist_Modernist",           0, 0,  0, "all",       0,           false, false },
+	{ "Industrial_decay_Rust",          0, 0, -1, 0,           "vents",     false, true  },
+	{ "Gritty_street-level",            0, 0, -1, 0,           "vents",     true,  true  },
+	{ "Corporate_Brutal_corporate",     0, 0,  0, "all",       "plant",     false, false },
+	{ "Fantasy_Medieval",               0, 0,  0, "alternate", "turrets",   false, false },
+	{ "Sci-fi_utilitarian_Military",    0, 0,  0, "alternate", "vents",     false, false },
+};
+
+const LookShape* FindLookShape(const QString& look)
+{
+	for(const LookShape& l : kLookShapes)
+		if(look == QLatin1String(l.look))
+			return &l;
+	return 0;
+}
+
+QJsonObject RolePaint(const char* role)
+{
+	QJsonObject o;
+	o["role"] = role;
+	return o;
+}
+
+bool RoomedDeck(const Canvas& cv, int d)
+{
+	return d >= 0 && d < cv.decks.size() && cv.decks.at(d).rooms && !cv.decks.at(d).corridors.isEmpty();
+}
+
+// Whether all of a box of cells is in a hull outline.
+bool CellsInside(const QPolygonF& poly, int x0, int y0, int x1, int y1)
+{
+	for(int y = y0; y <= y1; ++y)
+		for(int x = x0; x <= x1; ++x)
+			for(const QPointF& c : { QPointF(x, y), QPointF(x + 1, y), QPointF(x, y + 1), QPointF(x + 1, y + 1) })
+				if(!Inside(poly, c))
+					return false;
+	return true;
+}
+
+// A box made smaller ('in' cells all round, 'front' more at its front, y0)
+// and its corners cut 'chamfer', if its corridors keep rooms three cells
+// deep beside them and its stairs stay in it. Returns whether it did.
+bool ShrinkBox(Canvas& cv, Canvas::BoxRec& b, int in, int front, double chamfer, int stairCells)
+{
+	const double x0 = b.x0 + in, x1 = b.x1 - in, y0 = b.y0 + in + front, y1 = b.y1 - in;
+	if(x1 - x0 < stairCells + 4 || y1 - y0 < 10)
+		return false;
+	const QRectF old(QPointF(b.x0, b.y0), QPointF(b.x1, b.y1));
+	const QPolygonF outline = Canvas::BoxOutline(x0, y0, x1, y1, chamfer);
+	QList<QRect>& corridors = cv.decks[b.deck].corridors;
+	QList<QRect> clipped;
+	for(const QRect& r : corridors)
+	{
+		if(!old.intersects(QRectF(r.left(), r.top(), r.width(), r.height())))
+		{
+			clipped << r;
+			continue;
+		}
+		// A corridor running on into another box: left as it is.
+		if(!old.contains(QRectF(r.left(), r.top(), r.width(), r.height())))
+			return false;
+		const QRect c = r & QRect(QPoint(int(x0), int(y0)), QPoint(int(x1) - 1, int(y1) - 1));
+		if(c.isEmpty())
+			return false;
+		if(r.width() >= r.height() ? (c.top() < y0 + 3 || c.bottom() > y1 - 4) : (c.left() < x0 + 3 || c.right() > x1 - 4))
+			return false;
+		clipped << c;
+	}
+	for(const Core& core : cv.cores)
+	{
+		if(b.deck < core.deckLo || b.deck > core.deckHi)
+			continue;
+		const int len = core.stairs ? stairCells + 2 : 2, lanes = core.stairs ? 2 : 1;
+		const int cx0 = core.alongX ? core.x : qMin(core.x, core.x + (lanes - 1) * core.away);
+		const int cy0 = core.alongX ? qMin(core.y, core.y + (lanes - 1) * core.away) : core.y;
+		const int cx1 = core.alongX ? cx0 + len - 1 : cx0 + lanes - 1;
+		const int cy1 = core.alongX ? cy0 + lanes - 1 : cy0 + len - 1;
+		if(!old.contains(QPointF(cx0 + .5, cy0 + .5)))
+			continue;
+		if(!CellsInside(outline, cx0, cy0, cx1, cy1))
+			return false;
+	}
+	corridors = clipped;
+	cv.decks[b.deck].hull[b.index] = outline;
+	b.x0 = x0;
+	b.x1 = x1;
+	b.y0 = y0;
+	b.y1 = y1;
+	b.chamfer = chamfer;
+	return true;
+}
+
+// Things standing on the roof: hull with no rooms on the decks above, each
+// kept to where nothing stands above the roof already.
+struct Roof { int deck; double x0, y0, x1, y1, chamfer; };
+
+void DressForLook(Canvas& cv, const LookShape& look, Rng& rng, int stairCells, QStringList& log)
+{
+	if(look.windows)
+		cv.windows = look.windows;
+	cv.neonEdge = look.neonEdge;
+	// Setbacks and terraces: each box on a floor with rooms, from the
+	// bottom up, no bigger than the one below it in the same place.
+	QHash<int, QPair<int, int> > done;		// Box -> (in, front) it got.
+	int stepped = 0;
+	for(int i = 0; i < cv.boxes.size(); ++i)
+	{
+		Canvas::BoxRec& b = cv.boxes[i];
+		if(!RoomedDeck(cv, b.deck))
+			continue;
+		int in = look.setback > 0 ? b.deck / look.setback : 0;
+		int front = look.terrace > 0 ? b.deck / look.terrace : 0;
+		const double chamfer = look.chamfer >= 0 ? look.chamfer : b.chamfer;
+		// No more than the box below in the same place got, and one more.
+		for(auto it = done.constBegin(); it != done.constEnd(); ++it)
+		{
+			const Canvas::BoxRec& u = cv.boxes.at(it.key());
+			if(u.deck == b.deck - 1 && QRectF(QPointF(u.x0, u.y0), QPointF(u.x1, u.y1)).contains(QPointF((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)))
+			{
+				in = qMin(in, it.value().first + 1);
+				front = qMin(front, it.value().second + 1);
+			}
+		}
+		while(in > 0 || front > 0)
+		{
+			if(ShrinkBox(cv, b, in, front, chamfer, stairCells))
+				break;
+			if(front > 0)
+				--front;
+			else
+				--in;
+		}
+		if(in == 0 && front == 0 && chamfer != b.chamfer)
+			ShrinkBox(cv, b, 0, 0, chamfer, stairCells);
+		done.insert(i, qMakePair(in, front));
+		if(in > 0 || front > 0)
+			++stepped;
+		// A garden on the step a terrace leaves.
+		if(front > 0)
+			for(auto it = done.constBegin(); it != done.constEnd(); ++it)
+			{
+				const Canvas::BoxRec& u = cv.boxes.at(it.key());
+				if(u.deck == b.deck - 1 && u.y0 < b.y0 && u.x0 <= b.x1 && b.x0 <= u.x1)
+					cv.ExtraPaint(PaintArgs("Grass", "#5f9e45", 5, 0), u.deck,
+							Rect(qMax(u.x0, b.x0) + 1, u.y0 + 1, qMin(u.x1, b.x1) - 1, b.y0));
+			}
+	}
+	if(stepped)
+		log << QString("The look steps %1 floor outline(s) in.").arg(stepped);
+	if(look.patches)
+		for(const Canvas::BoxRec& b : cv.boxes)
+			if(RoomedDeck(cv, b.deck) && rng.Chance(.5))
+			{
+				const int w = rng.Int(2, 5);
+				const double x = b.x0 + 1 + rng.Int(0, qMax(0, int(b.x1 - b.x0) - w - 2));
+				const bool back = rng.Chance(.5);
+				cv.ExtraPaint(RolePaint(rng.Chance(.5) ? "bands" : "accent"), b.deck,
+						back ? Rect(x, b.y1 - 1, x + w, b.y1) : Rect(x, b.y0, x + w, b.y0 + 1));
+			}
+	if(!look.roof)
+		return;
+	// The roofs: boxes on floors with rooms with nothing on the deck above
+	// over their middle.
+	const QString kind = look.roof;
+	QList<Roof> roofs;
+	int highest = -1;
+	// Any outline: a box's corner cut is known, others are kept a cell
+	// clear of their corners.
+	for(int d = 0; d < cv.decks.size(); ++d)
+	{
+		if(!RoomedDeck(cv, d))
+			continue;
+		const QList<QPolygonF>& hull = cv.decks.at(d).hull;
+		for(int i = 0; i < hull.size(); ++i)
+		{
+			if(cv.decks.at(d).solid.contains(hull.at(i)))
+				continue;
+			const QRectF r = hull.at(i).boundingRect();
+			if(r.width() < 6 || r.height() < 6)
+				continue;
+			if(d + 1 < cv.decks.size() && InsideAny(cv.decks.at(d + 1).hull, r.center()))
+				continue;
+			double chamfer = 2;
+			for(const Canvas::BoxRec& b : cv.boxes)
+				if(b.deck == d && b.index == i)
+					chamfer = b.chamfer;
+			roofs << Roof{ d, r.left(), r.top(), r.right(), r.bottom(), chamfer };
+			highest = qMax(highest, d);
+		}
+	}
+	if(roofs.isEmpty())
+		return;
+	// Room above for what stands on the roofs.
+	auto ensure = [&](int deck) {
+		while(cv.decks.size() <= deck)
+		{
+			cv.decks.resize(cv.decks.size() + 1);
+			cv.decks.last().rooms = false;
+		}
+	};
+	auto freeAbove = [&](int deck, const QPolygonF& p) {
+		if(deck + 1 >= cv.decks.size())
+			return true;
+		for(const QPointF& q : p)
+			if(InsideAny(cv.decks.at(deck + 1).hull, q))
+				return false;
+		const QPointF mid = p.boundingRect().center();
+		return !InsideAny(cv.decks.at(deck + 1).hull, mid);
+	};
+	auto stand = [&](int deck, int up, const QPolygonF& p, const QJsonObject& topPaint) {
+		if(!freeAbove(deck, p))
+			return false;
+		ensure(deck + up);
+		cv.Solid(deck + 1, deck + up, p);
+		if(!topPaint.isEmpty())
+			cv.ExtraPaint(topPaint, deck + up, p);
+		return true;
+	};
+	int placed = 0;
+	for(const Roof& r : roofs)
+	{
+		const bool top = r.deck == highest;
+		const double k = std::ceil(r.chamfer / 2);		// Corners in from a cut corner.
+		const double cx = std::round((r.x0 + r.x1) / 2), cy = std::round((r.y0 + r.y1) / 2);
+		if(kind == "spire" && top)
+		{
+			// Tapering from three cells each side to a needle.
+			const int steps = 3 + rng.Int(0, 1);
+			bool ok = freeAbove(r.deck, Rect(cx - 3, cy - 3, cx + 3, cy + 3));
+			for(int i = 0; ok && i < steps; ++i)
+			{
+				const double h = qMax(1.0, 3.0 - i);
+				ensure(r.deck + 1 + i);
+				cv.Solid(r.deck + 1 + i, r.deck + 1 + i, Canvas::BoxOutline(cx - h, cy - h, cx + h, cy + h, h > 1 ? 1 : 0));
+				cv.ExtraPaint(RolePaint("bands"), r.deck + 1 + i, Rect(cx - h, cy - h, cx + h, cy + h));
+			}
+			if(ok)
+				++placed;
+		}
+		else if(kind == "pinnacles")
+		{
+			const int up = top ? 3 : 2;
+			for(const QPointF& c : { QPointF(r.x0 + 1 + k, r.y0 + 1 + k), QPointF(r.x1 - 2 - k, r.y0 + 1 + k),
+					QPointF(r.x0 + 1 + k, r.y1 - 2 - k), QPointF(r.x1 - 2 - k, r.y1 - 2 - k) })
+				placed += stand(r.deck, up, Rect(c.x(), c.y(), c.x() + 1, c.y() + 1), RolePaint("bands")) ? 1 : 0;
+			if(top && r.x1 - r.x0 >= 10 && r.y1 - r.y0 >= 10)
+			{
+				// The central spire: a stone tower, then a needle.
+				if(freeAbove(r.deck, Rect(cx - 2, cy - 2, cx + 2, cy + 2)))
+				{
+					ensure(r.deck + 6);
+					cv.Solid(r.deck + 1, r.deck + 3, Oct(cx, cy, 2));
+					cv.Solid(r.deck + 4, r.deck + 6, Rect(cx - .5, cy - .5, cx + .5, cy + .5));
+					cv.ExtraPaint(RolePaint("bands"), r.deck + 3, Oct(cx, cy, 2));
+					++placed;
+				}
+			}
+		}
+		else if(kind == "turrets")
+		{
+			for(const QPointF& c : { QPointF(r.x0 + 1.5 + k, r.y0 + 1.5 + k), QPointF(r.x1 - 1.5 - k, r.y0 + 1.5 + k),
+					QPointF(r.x0 + 1.5 + k, r.y1 - 1.5 - k), QPointF(r.x1 - 1.5 - k, r.y1 - 1.5 - k) })
+				placed += stand(r.deck, 1, Rect(c.x() - 1.5, c.y() - 1.5, c.x() + 1.5, c.y() + 1.5), RolePaint("roof")) ? 1 : 0;
+		}
+		else if(kind == "masts" && top)
+		{
+			const int n = rng.Int(1, 2);
+			for(int i = 0; i < n; ++i)
+			{
+				const double x = std::round(r.x0 + 2 + (r.x1 - r.x0 - 5) * (n == 1 ? rng.Range(.3, .7) : (i ? .8 : .2)));
+				const double y = std::round(r.y0 + 2 + (r.y1 - r.y0 - 5) * rng.Range(.3, .7));
+				const int up = rng.Int(3, 5);
+				if(stand(r.deck, up, Rect(x, y, x + 1, y + 1), QJsonObject()))
+				{
+					cv.ExtraPaint(PaintArgs("Aircraft light", "#ff3a2a", 40, .1, .9), r.deck + up, Rect(x, y, x + 1, y + 1));
+					++placed;
+				}
+			}
+		}
+		else if(kind == "chimneys")
+		{
+			const int n = r.x1 - r.x0 >= 14 ? 2 : 1;
+			for(int i = 0; i < n; ++i)
+			{
+				const double x = std::round(r.x0 + 2 + (r.x1 - r.x0 - 6) * (n == 1 ? .5 : (i ? .85 : .15)));
+				placed += stand(r.deck, 2, Rect(x, r.y1 - 4, x + 2, r.y1 - 2), RolePaint("accent")) ? 1 : 0;
+			}
+		}
+		else if(kind == "garden")
+		{
+			cv.ExtraPaint(PaintArgs("Grass", "#5f9e45", 5, 0), r.deck, Rect(r.x0 + 1, r.y0 + 1, r.x1 - 1, r.y1 - 1));
+			++placed;
+		}
+		else if(kind == "vents")
+		{
+			const int n = rng.Int(1, 3);
+			for(int i = 0; i < n; ++i)
+			{
+				const int w = rng.Int(2, 3);
+				const double x = r.x0 + 2 + rng.Int(0, qMax(0, int(r.x1 - r.x0) - w - 4));
+				const double y = r.y0 + 2 + rng.Int(0, qMax(0, int(r.y1 - r.y0) - 6));
+				placed += stand(r.deck, 1, Rect(x, y, x + w, y + 2), RolePaint("bands")) ? 1 : 0;
+			}
+		}
+		else if(kind == "plant" && r.x1 - r.x0 >= 10 && r.y1 - r.y0 >= 10)
+		{
+			const double in = r.x1 - r.x0 >= 16 ? 3 : 2;
+			placed += stand(r.deck, 1, Rect(r.x0 + in, r.y0 + in, r.x1 - in, r.y1 - in), RolePaint("bands")) ? 1 : 0;
+		}
+		else if(kind == "sign")
+		{
+			const double w = qMin(6.0, r.x1 - r.x0 - 4);
+			placed += stand(r.deck, 1, Rect(cx - w / 2, r.y0 + 1, cx + w / 2, r.y0 + 2), RolePaint("neon")) ? 1 : 0;
+		}
+	}
+	if(placed)
+		log << QString("On the roofs, for the look: %1 (%2).").arg(kind).arg(placed);
+}
+
 struct StyleDef
 {
 	PlanGenStyle	info;
@@ -1545,6 +1909,14 @@ const QList<StyleDef>& Styles()
 				"of the hub.", "science_lab", "", StyleRing);
 		add("ship", "dropship", "Dropship", "A small ship with a vehicle bay and a ramp at the stern, the cockpit "
 				"raised at the bow.", "shuttle", "", StyleDropship);
+		// The ships' consoles: the integrated desk style that suits each.
+		const QHash<QString, QString> consoles = {
+			{ "cruiser", "angular" }, { "wedge", "angular" }, { "freighter", "slab" }, { "saucer", "curved" },
+			{ "tailsitter", "slab" }, { "carrier", "angular" }, { "lance", "upright" }, { "twin", "desks" },
+			{ "hauler", "slab" }, { "ring", "curved" }, { "dropship", "slab" } };
+		for(StyleDef& d : list)
+			if(d.info.kind == "ship")
+				d.info.console = consoles.value(d.info.key);
 	}
 	return list;
 }
@@ -1555,6 +1927,25 @@ const StyleDef* FindStyle(const QString& kind, const QString& key)
 		if(d.info.kind == kind && (key.isEmpty() || d.info.key == key))
 			return &d;
 	return 0;
+}
+
+// A ship's stations: the consoles asked for; else those that suit the look
+// asked for; else the style's own.
+QString ShipConsoles(const PlanGenSettings& s, const StyleDef& style)
+{
+	if(!s.console.isEmpty())
+		return s.console;
+	static const char* byLook[][2] = {
+		{ "Cozy_neon", "desks" }, { "Cyberpunk_Neon-noir", "angular" }, { "Brutalist_Neo-brutalist", "angular" },
+		{ "Chrome_High-tech", "curved" }, { "Art_Deco_Streamline", "upright" }, { "Gothic_Vertical", "upright" },
+		{ "Steampunk_Victorian-industrial", "upright" }, { "Solarpunk_Eco-futurist", "curved" },
+		{ "Minimalist_Modernist", "curved" }, { "Industrial_decay_Rust", "slab" }, { "Gritty_street-level", "slab" },
+		{ "Corporate_Brutal_corporate", "angular" }, { "Fantasy_Medieval", "upright" },
+		{ "Sci-fi_utilitarian_Military", "slab" } };
+	for(const auto& l : byLook)
+		if(s.look == QLatin1String(l[0]))
+			return l[1];
+	return style.info.console.isEmpty() ? QString("hazeron") : style.info.console;
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
@@ -2653,7 +3044,8 @@ struct Builder
 				log << "Paint: " + res.text;
 				continue;
 			}
-			role.insert(r.isEmpty() ? QString::number(i) : r, i == 0 ? 0 : plan.palette.size() - 1);
+			const QString key = r.isEmpty() ? QString::number(i) : role.contains(r) ? r + "2" : r;
+			role.insert(key, i == 0 ? 0 : plan.palette.size() - 1);
 		}
 		const int bands = role.value("bands", -1), accent = role.value("accent", -1);
 		const int windows = role.contains("windows") ? role.value("windows") : -1;
@@ -2735,17 +3127,66 @@ struct Builder
 						}
 			}
 		}
+		// The look's neon: round the edge of each top floor (where no floor
+		// with rooms is above), and up the corner nearest the front right.
+		const int neon = role.value("neon", -1), neon2 = role.contains("neon2") ? role.value("neon2") : neon;
+		if(building && cv.neonEdge && neon >= 0)
+		{
+			QPoint corner(-1, -1);
+			double best = 1e30;
+			for(int d = 0; d < decks; ++d)
+			{
+				if(!roomed(d))
+					continue;
+				for(int cy = 0; cy < plan.Depth(); ++cy)
+					for(int cx = 0; cx < plan.Width(); ++cx)
+					{
+						const QPoint p(cx, cy);
+						if(!Whole(d, p) || solid.value(d).contains(p))
+							continue;
+						int out = 0;
+						for(int s = 0; s < 4; ++s)
+							out += Outside(d, p, s) ? 1 : 0;
+						if(out == 0)
+							continue;
+						const bool topFloor = d + 1 >= decks || !roomed(d + 1) || !Whole(d + 1, p);
+						if(topFloor)
+							for(int k = 0; k < 4; ++k)
+								plan.SetPaint(TriRef(d, cx, cy, k), neon);
+						const double dist = std::hypot(cx - (kMargin + cv.W), cy - kMargin);
+						if(d == 0 && out >= 2 && dist < best)
+						{
+							best = dist;
+							corner = p;
+						}
+					}
+			}
+			for(int d = 0; corner.x() >= 0 && d < decks && roomed(d) && Whole(d, corner); ++d)
+				for(int k = 0; k < 4; ++k)
+					plan.SetPaint(TriRef(d, corner.x(), corner.y(), k), neon2);
+		}
 		// The style's own paints.
 		const QPointF origin = plan.Corner(0, 0);
 		for(const Canvas::Extra& e : cv.extras)
 		{
-			const PlanToolResult res = RunPlanTool(plan, "set_paint", e.paint);
-			if(!res.ok)
+			int index = -1;
+			if(e.paint.contains("role"))
 			{
-				log << "Paint: " + res.text;
-				continue;
+				const QString r = e.paint.value("role").toString();
+				index = role.contains(r) ? role.value(r) : r == "neon2" ? neon : r == "roof" ? role.value("bands", 0) : -1;
+				if(index < 0)
+					index = 0;
 			}
-			const int index = plan.palette.size() - 1;
+			else
+			{
+				const PlanToolResult res = RunPlanTool(plan, "set_paint", e.paint);
+				if(!res.ok)
+				{
+					log << "Paint: " + res.text;
+					continue;
+				}
+				index = plan.palette.size() - 1;
+			}
 			for(const QPair<int, QPolygonF>& a : e.areas)
 			{
 				if(a.first >= decks)
@@ -2830,6 +3271,24 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	in.stairCells = plan.StairCells(QString(), QString());
 	Canvas cv;
 	style.fill(cv, in);
+	QStringList dressLog;
+	const QString look = s.look.isEmpty() ? style.info.look : s.look;
+	if(building)
+		if(const LookShape* shape = FindLookShape(look))
+		{
+			// Its own numbers, so that the layout of a seed stays the same.
+			// A style with tiers of its own keeps them and its corners.
+			LookShape ls = *shape;
+			if(style.info.key == "stepped")
+			{
+				ls.setback = ls.terrace = 0;
+				ls.chamfer = -1;
+			}
+			Rng dress(seed * 2654435761u + 977);
+			DressForLook(cv, ls, dress, in.stairCells, dressLog);
+		}
+	if(!building)
+		plan.bridgeStyle = ShipConsoles(s, style);
 	if(building && !cv.industry.isEmpty())
 		plan.building.industry = cv.industry;
 	if(building)
@@ -2875,7 +3334,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		b.Entrance();
 		b.Windows();
 		b.JoinDecks();
-		b.Paint(s.look.isEmpty() ? style.info.look : s.look);
+		b.Paint(look);
 		plan.Tidy();
 		floorCells = b.floorCells;
 		roomCells = b.roomCells;
@@ -2888,7 +3347,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 					++rooms;
 		if(plan.rooms.size() <= roomBudget || attempt == 3)
 		{
-			t.log = log;
+			t.log = dressLog + log;
 			break;
 		}
 	}
@@ -2965,6 +3424,17 @@ PlanGenResult GeneratePlan(const PlanGenSettings& s, const std::function<bool(in
 		result.error = QString("There is no look \"%1\"; the looks are %2.").arg(s.look, StyleGuideStyles().join(", "));
 		return result;
 	}
+	if(!s.console.isEmpty())
+	{
+		QStringList keys;
+		for(const QPair<QString, QString>& b : BridgeStyles())
+			keys << b.first;
+		if(!keys.contains(s.console))
+		{
+			result.error = QString("There are no consoles \"%1\"; they are %2.").arg(s.console, keys.join(", "));
+			return result;
+		}
+	}
 	const int tries = qBound(1, s.tries, 50);
 	const int builds = qBound(0, s.builds, tries);
 	const int steps = tries + builds;
@@ -3006,6 +3476,8 @@ PlanGenResult GeneratePlan(const PlanGenSettings& s, const std::function<bool(in
 	result.score = chosen.built ? chosen.buildScore : chosen.score;
 	result.notes << QString("%1, %2 (%3), seed %4: %5.").arg(style->info.label, s.kind == "building" ? "building" : "ship",
 			purpose).arg(chosen.seed).arg(chosen.summary);
+	if(s.kind == "ship")
+		result.notes << "  Consoles: " + chosen.plan.bridgeStyle + ".";
 	for(const Try& t : all)
 	{
 		QString line = QString("  seed %1: %2, score %3").arg(t.seed).arg(t.summary).arg(t.score, 0, 'f', 1);

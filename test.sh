@@ -3265,7 +3265,7 @@ PY
 		python3 - "$WORK/gen/$st.json" <<'PY' || moreships=0
 import json, sys
 d = json.load(open(sys.argv[1]))
-useful = {'Bridge', 'Hall', 'Engine Room', 'Sick Bay', 'Transporter Room', 'Galley', 'Barracks', 'Stateroom',
+useful = {'Bridge', 'Hall', 'Engine Room', 'Sick Bay', 'Transporter Room', 'Weapon Bay', 'Galley', 'Barracks', 'Stateroom',
           'Officer Cabin', 'Crew Cabin', 'Vehicle Bay', 'Turbo Lift'}
 assert {r['type'] for r in d['rooms']} <= useful, {r['type'] for r in d['rooms']} - useful
 PY
@@ -3292,6 +3292,7 @@ PY
 	"$SHIPGEN" generate-plan "$WORK/gen/launch.json" --kind ship --style carrier --seed 1 --tries 1 --builds 0 --launchers > /dev/null 2>&1 || bays=0
 	"$SHIPGEN" generate-plan "$WORK/gen/plane.json" --kind ship --style spaceplane --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 || bays=0
 	"$SHIPGEN" generate-plan "$WORK/gen/notr.json" --kind ship --style cruiser --seed 1 --tries 1 --builds 0 --no-transporter > /dev/null 2>&1 || bays=0
+	"$SHIPGEN" generate-plan "$WORK/gen/noall.json" --kind ship --style cruiser --seed 1 --tries 1 --builds 0 --no-sick-bay --no-weapons --no-shields > /dev/null 2>&1 || bays=0
 	python3 - "$WORK/gen" <<'PY' || bays=0
 import json, sys
 g = sys.argv[1]
@@ -3307,10 +3308,14 @@ assert lk.count('launcher') >= 1 and lk.count('recovery') >= 1, lk
 assert any(r['type'] == 'Transporter Room' for r in load('plane')['rooms'])
 n = load('notr')
 assert not any(r['type'] == 'Transporter Room' for r in n['rooms']) and 'transporter' in n.get('leaveOut', [])
+o = load('noall')
+assert not any(r['type'] in ('Sick Bay', 'Weapon Bay') for r in o['rooms']), [r['type'] for r in o['rooms']]
+assert {'medic', 'firecontrol', 'shield'} <= set(o.get('leaveOut', []))
+assert any(r['type'] == 'Weapon Bay' for r in d['rooms']) and any(r['type'] == 'Sick Bay' for r in d['rooms'])
 PY
 	if [ $bays = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated vehicle bays (ground with a ramp, fighters with a door, launchers and recovery runways); a transporter room on every ship unless left out"
+		echo "  ok    generated vehicle bays (ground with a ramp, fighters with a door, launchers and recovery runways); a transporter room, sick bay and weapon bay on every ship unless left out"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated vehicle bays or transporter rooms"

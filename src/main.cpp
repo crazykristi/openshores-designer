@@ -1663,6 +1663,9 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--bays" && hasNext)			settings.bays = args.at(++i);
 		else if(a == "--launchers")					settings.launchers = true;
 		else if(a == "--no-transporter")			settings.transporter = false;
+		else if(a == "--no-sick-bay")				settings.sickBay = false;
+		else if(a == "--no-weapons")				settings.weapons = false;
+		else if(a == "--no-shields")				settings.shields = false;
 		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
 		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
 		else if(!a.startsWith("--") && outFile.isEmpty())	outFile = a;
@@ -1685,7 +1688,8 @@ int cmdGeneratePlan(const QStringList& args)
 		err() << "usage: shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>]\n"
 				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
-				 "         [--bays none|ground|fighters|both] [--launchers] [--no-transporter]\n"
+				 "         [--bays none|ground|fighters|both] [--launchers] [--no-transporter] [--no-sick-bay]\n"
+				 "         [--no-weapons] [--no-shields]\n"
 				 "       or: shipgen generate-plan --list\n";
 		return 2;
 	}
@@ -3456,7 +3460,7 @@ void usage()
 			 "                    [--console <bridge style>] [--tries <n>] [--builds <n>]  a plan from a seed, a style and a\n"
 			 "                    purpose; --list: the styles. Ships: [--bays none|ground|fighters|both] vehicle bays\n"
 			 "                    (else the style's), [--launchers] fighter launchers and a recovery runway,\n"
-			 "                    [--no-transporter] no transporter room\n";
+			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
 	out() << "                     [--texture <file.png|#rrggbb>]... [--paint <mode>] [--paint-scale <feet>]\n";
 	out() << "                     [--scale <n>] [--faces <n>]\n";

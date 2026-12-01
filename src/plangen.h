@@ -65,9 +65,16 @@ struct PlanGenSettings
 	// Fighter bays with a space vehicle launcher beside the vehicle spot and
 	// a recovery runway out of the bay door, instead of only the door.
 	bool	launchers = false;
-	// Ships: a transporter room with its console and pads on every ship;
-	// false: none, and the transporter left out of the build.
+	// Ships: what the ship has (the Generate dialog's ticks; the user,
+	// 2026-12-01). A transporter room with its console and pads; a sick bay
+	// with its medic station; a weapon bay with fire control and the weapons
+	// it runs; shields. Each false: none, and its station and system left
+	// out of the build (TriPlan::leaveOut "transporter", "medic",
+	// "firecontrol", "shield").
 	bool	transporter = true;
+	bool	sickBay = true;
+	bool	weapons = true;
+	bool	shields = true;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
 	// Keep each built plan's blueprint in the result's options (to show

@@ -3858,6 +3858,29 @@ void DesignerWindow::OnGenerate()
 	QCheckBox* launchers = new QCheckBox("Fighters launched: a launcher and a recovery runway");
 	launchers->setToolTip("Each fighter bay gets a space vehicle launcher beside the vehicle spot and a recovery "
 			"runway out of its bay door, instead of only the door.");
+	// What the ship has: the same as the Ship page's "No ..." boxes, which
+	// the generated plan sets (the user wanted them here, 2026-12-01).
+	QCheckBox* hasTransporter = new QCheckBox("Transporter room");
+	QCheckBox* hasSickBay = new QCheckBox("Sick bay");
+	QCheckBox* hasWeapons = new QCheckBox("Weapon bay");
+	QCheckBox* hasShields = new QCheckBox("Shields");
+	hasTransporter->setToolTip("A transporter room with its console and pads.");
+	hasSickBay->setToolTip("A sick bay with its medic station.");
+	hasWeapons->setToolTip("A weapon bay with fire control, and the weapons it runs.");
+	hasShields->setToolTip("Shields and their station.");
+	hasTransporter->setChecked(!m_noTransporter->isChecked());
+	hasSickBay->setChecked(true);
+	hasWeapons->setChecked(!m_noWeapons->isChecked());
+	hasShields->setChecked(!m_noShields->isChecked());
+	QWidget* has = new QWidget;
+	{
+		QGridLayout* grid = new QGridLayout(has);
+		grid->setContentsMargins(0, 0, 0, 0);
+		grid->addWidget(hasTransporter, 0, 0);
+		grid->addWidget(hasSickBay, 0, 1);
+		grid->addWidget(hasWeapons, 1, 0);
+		grid->addWidget(hasShields, 1, 1);
+	}
 	QSpinBox* seed = new QSpinBox;
 	seed->setRange(0, 999999);
 	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
@@ -3893,6 +3916,7 @@ void DesignerWindow::OnGenerate()
 			style->addItem(st.label, st.key);
 		console->setEnabled(k == "ship");
 		bays->setEnabled(k == "ship");
+		has->setEnabled(k == "ship");
 		launchers->setEnabled(k == "ship");
 		purpose->clear();
 		purpose->addItem("The style's own", QString());
@@ -3927,6 +3951,7 @@ void DesignerWindow::OnGenerate()
 	form->addRow("For", purpose);
 	form->addRow("Look", look);
 	form->addRow("Consoles", console);
+	form->addRow("The ship has", has);
 	form->addRow("Vehicle bays", bays);
 	form->addRow("", launchers);
 	form->addRow("Seed", seed);
@@ -3951,7 +3976,10 @@ void DesignerWindow::OnGenerate()
 	settings.console = console->currentData().toString();
 	settings.bays = bays->currentData().toString();
 	settings.launchers = launchers->isChecked();
-	settings.transporter = !m_noTransporter->isChecked();	// The Ship page's "No transporter".
+	settings.transporter = hasTransporter->isChecked();
+	settings.sickBay = hasSickBay->isChecked();
+	settings.weapons = hasWeapons->isChecked();
+	settings.shields = hasShields->isChecked();
 	settings.seed = quint32(seed->value());
 	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
 	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();

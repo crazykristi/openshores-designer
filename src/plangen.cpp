@@ -2392,6 +2392,8 @@ struct Builder
 	QString				wantBays;			// PlanGenSettings::bays.
 	bool				launchers = false;
 	int					transporter = -1;	// Ships: -1 as the template has it, 0 none, 1 one.
+	int					sickBay = -1;		// The same for a sick bay,
+	int					weaponBay = -1;		// and a weapon bay.
 	int					baysMissing = 0;	// Bays asked for that found no room.
 	// For the score.
 	int					floorCells = 0, roomCells = 0, lostCells = 0, stairFailures = 0, noEntrance = 0;
@@ -3238,12 +3240,17 @@ struct Builder
 		}
 		if(this->transporter >= 0)
 			transporter = this->transporter == 1;		// Every ship, or none (the transporter option).
+		if(sickBay >= 0)
+			sick = sickBay == 1;
+		const bool weapons = weaponBay == 1;
 		struct Need { QString type; int cells; int place; };	// place: 0 top deck forward, 1 low aft, 2 low, 3 high, 4 any.
 		QList<Need> needs;
 		needs << Need{ "Bridge", qBound(cells(400), cells(250 + 60.0 * stations), cells(1500)), 0 };
 		needs << Need{ "Engine Room", cells(225), 1 };
 		if(sick)
 			needs << Need{ "Sick Bay", cells(300), 4 };
+		if(weapons)
+			needs << Need{ "Weapon Bay", cells(300), 4 };		// Its fire control stations.
 		if(transporter)
 		{
 			// Its console and about six pads; a small craft's (under 600
@@ -4519,6 +4526,12 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		plan.autoStations = true;
 		if(!s.transporter)
 			plan.leaveOut << "transporter";
+		if(!s.sickBay)
+			plan.leaveOut << "medic";
+		if(!s.weapons)
+			plan.leaveOut << "firecontrol";
+		if(!s.shields)
+			plan.leaveOut << "shield";
 	}
 	plan.name = QString("%1 %2").arg(style.info.label).arg(seed);
 	StyleInput in;
@@ -4612,6 +4625,8 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		b.wantBays = s.bays;
 		b.launchers = s.launchers;
 		b.transporter = s.transporter ? 1 : 0;
+		b.sickBay = s.sickBay ? 1 : 0;
+		b.weaponBay = s.weapons ? 1 : 0;
 		b.volume = !building;
 		b.Hull();
 		b.Corridors();

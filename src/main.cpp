@@ -1628,6 +1628,17 @@ int cmdPlanFromModel(const QStringList& args)
 }
 
 // A plan made from a seed, a style and a purpose (plangen.h).
+// A length given as "70m", "70 m", "230ft" or a bare number (feet), in feet.
+static double LengthInFeet(QString t)
+{
+	t = t.trimmed().toLower();
+	if(t.endsWith("ft"))
+		return t.left(t.size() - 2).trimmed().toDouble();
+	if(t.endsWith("m"))
+		return t.left(t.size() - 1).trimmed().toDouble() / 0.3048;
+	return t.toDouble();
+}
+
 int cmdGeneratePlan(const QStringList& args)
 {
 	PlanGenSettings settings;
@@ -1642,8 +1653,8 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--style" && hasNext)			settings.style = args.at(++i);
 		else if(a == "--purpose" && hasNext)		settings.purpose = args.at(++i);
 		else if(a == "--seed" && hasNext)			settings.seed = args.at(++i).toUInt();
-		else if(a == "--length" && hasNext)			settings.lengthFeet = args.at(++i).toDouble();
-		else if(a == "--width" && hasNext)			settings.widthFeet = args.at(++i).toDouble();
+		else if(a == "--length" && hasNext)			settings.lengthFeet = LengthInFeet(args.at(++i));
+		else if(a == "--width" && hasNext)			settings.widthFeet = LengthInFeet(args.at(++i));
 		else if(a == "--decks" && hasNext)			settings.decks = args.at(++i).toInt();
 		else if(a == "--towers" && hasNext)			settings.towers = args.at(++i).toInt();
 		else if(a == "--wings" && hasNext)			settings.wings = args.at(++i).toInt();
@@ -1669,7 +1680,7 @@ int cmdGeneratePlan(const QStringList& args)
 	if(outFile.isEmpty())
 	{
 		err() << "usage: shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>]\n"
-				 "         [--seed <n>] [--length <ft>] [--width <ft>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
+				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
 				 "       or: shipgen generate-plan --list\n";
 		return 2;

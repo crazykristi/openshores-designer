@@ -190,6 +190,8 @@ QJsonArray PlanToolDefinitions()
 		p["seed"] = Prop("integer", "The seed: the same seed and settings give the same plan.");
 		p["lengthFeet"] = Prop("number", "Length along x in feet; leave out for the style's.");
 		p["widthFeet"] = Prop("number", "Width along y in feet; leave out for the style's.");
+		p["lengthMeters"] = Prop("number", "Length along x in meters, instead of lengthFeet.");
+		p["widthMeters"] = Prop("number", "Width along y in meters, instead of widthFeet.");
 		p["decks"] = Prop("integer", "Floors or decks; leave out for the style's.");
 		p["towers"] = Prop("integer", "Modern buildings: towers on the base (0 to 3).");
 		p["wings"] = Prop("integer", "Courtyard buildings: wings (2 to 4); cruisers: engine pods (0, 2 or 4).");
@@ -2828,8 +2830,8 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.style = StrArg(args, "style");
 	st.purpose = StrArg(args, "purpose");
 	st.seed = quint32(qMax(0, IntArg(args, "seed", 1)));
-	st.lengthFeet = NumArg(args, "lengthFeet", 0);
-	st.widthFeet = NumArg(args, "widthFeet", 0);
+	st.lengthFeet = args.contains("lengthMeters") ? NumArg(args, "lengthMeters", 0) / 0.3048 : NumArg(args, "lengthFeet", 0);
+	st.widthFeet = args.contains("widthMeters") ? NumArg(args, "widthMeters", 0) / 0.3048 : NumArg(args, "widthFeet", 0);
 	st.decks = IntArg(args, "decks", 0);
 	st.towers = IntArg(args, "towers", -1);
 	st.wings = IntArg(args, "wings", -1);

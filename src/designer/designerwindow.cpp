@@ -3793,12 +3793,15 @@ void DesignerWindow::OnGenerate()
 	QSpinBox* seed = new QSpinBox;
 	seed->setRange(0, 999999);
 	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
-	auto feet = [](const QString& none) {
+	// Lengths in the units the designer shows (View > Metric units); the
+	// generator takes feet.
+	const bool metric = m_metric;
+	auto feet = [metric](const QString& none) {
 		QDoubleSpinBox* b = new QDoubleSpinBox;
-		b->setRange(0, 2000);
+		b->setRange(0, metric ? 600 : 2000);
 		b->setDecimals(0);
-		b->setSingleStep(10);
-		b->setSuffix(" ft");
+		b->setSingleStep(metric ? 5 : 10);
+		b->setSuffix(metric ? " m" : " ft");
 		b->setSpecialValueText(none);
 		return b;
 	};
@@ -3875,8 +3878,8 @@ void DesignerWindow::OnGenerate()
 	settings.look = look->currentData().toString();
 	settings.console = console->currentData().toString();
 	settings.seed = quint32(seed->value());
-	settings.lengthFeet = length->value();
-	settings.widthFeet = width->value();
+	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
+	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();
 	settings.decks = decks->value();
 	settings.tries = tries->value();
 	settings.builds = builds->value();
@@ -3907,9 +3910,10 @@ void DesignerWindow::OnGenerate()
 	m_view->FitToWindow();
 	m_frameAfterShape = true;
 	PlanEdited();
+	const QString report = "How the plan was generated:\n" + res.notes.join("\n")
+			+ (res.warnings.isEmpty() ? QString() : "\n\nThe build check of the chosen plan:\n" + res.warnings.join("\n"));
 	m_status->setText(QString("Generated from seed %1: %2").arg(res.seed).arg(res.notes.value(0)));
-	m_reportText->setPlainText("How the plan was generated:\n" + res.notes.join("\n")
-			+ (res.warnings.isEmpty() ? QString() : "\n\nThe build check of the chosen plan:\n" + res.warnings.join("\n")));
+	m_reportText->setPlainText(m_metric ? MetricText(report) : report);
 }
 
 void DesignerWindow::OnNewBuilding()

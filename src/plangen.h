@@ -56,6 +56,9 @@ struct PlanGenSettings
 	// the game's swivel chairs, or an integrated desk style); empty: those
 	// that suit the look, else the style's own.
 	QString	console;
+	// Ships: a transporter room with its console and pads on every ship;
+	// false: none, and the transporter left out of the build.
+	bool	transporter = true;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
 	// Keep each built plan's blueprint in the result's options (to show

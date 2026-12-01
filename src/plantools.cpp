@@ -204,6 +204,7 @@ QJsonArray PlanToolDefinitions()
 			p["console"] = Choice(keys, "Ships: how the stations look (as set_plan's bridgeStyle; hazeron for the game's "
 								  "swivel chairs); leave out for those that suit the look, else the style's own.");
 		}
+		p["transporter"] = Prop("boolean", "Ships: a transporter room with its console and pads (default true); false: none.");
 		p["tries"] = Prop("integer", "Seeds tried, from 'seed' up (default 6); the best is kept.");
 		p["builds"] = Prop("integer", "How many of the best tries are built and checked (default 2, about 10 to 20 s each; 0: none).");
 		tools << Tool("generate_plan", "Makes a whole plan from a style, a purpose and a seed, in place of the one open (the "
@@ -2837,6 +2838,7 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.wings = IntArg(args, "wings", -1);
 	st.look = StrArg(args, "look");
 	st.console = StrArg(args, "console");
+	st.transporter = args.value("transporter").toBool(true);
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);
 	const PlanGenResult gen = GeneratePlan(st);

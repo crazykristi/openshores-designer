@@ -2383,6 +2383,7 @@ struct Builder
 	QVector<int>			hallRoom;
 	QVector<QList<Region> >	regions;
 	int					doorRow = 1, windowRow = 1;
+	int					transporter = -1;	// Ships: -1 as the template has it, 0 none, 1 one.
 	// For the score.
 	int					floorCells = 0, roomCells = 0, lostCells = 0, stairFailures = 0, noEntrance = 0;
 
@@ -3225,6 +3226,8 @@ struct Builder
 				galley = galley || r.type == "Galley";
 			}
 		}
+		if(this->transporter >= 0)
+			transporter = this->transporter == 1;		// Every ship, or none (the transporter option).
 		struct Need { QString type; int cells; int place; };	// place: 0 top deck forward, 1 low aft, 2 low, 3 high, 4 any.
 		QList<Need> needs;
 		needs << Need{ "Bridge", qBound(cells(400), cells(250 + 60.0 * stations), cells(1500)), 0 };
@@ -3232,7 +3235,16 @@ struct Builder
 		if(sick)
 			needs << Need{ "Sick Bay", cells(300), 4 };
 		if(transporter)
-			needs << Need{ "Transporter Room", cells(400), 4 };	// Room for its console and about six pads.
+		{
+			// Its console and about six pads; a small craft's (under 600
+			// whole cells of hull) its console and two.
+			int whole = 0;
+			for(int d = 0; d < plan.Decks(); ++d)
+				for(int cy = 0; cy < plan.Depth(); ++cy)
+					for(int cx = 0; cx < plan.Width(); ++cx)
+						whole += Whole(d, QPoint(cx, cy)) ? 1 : 0;
+			needs << Need{ "Transporter Room", cells(whole < 600 ? 160 : 400), 4 };
+		}
 		if(galley)
 			needs << Need{ "Galley", cells(225), 4 };
 		needs << Need{ "Stateroom", cells(225), 3 };
@@ -4112,6 +4124,8 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		plan.slopedDecks = style.info.key != "freighter";
 		plan.autoBerths = true;
 		plan.autoStations = true;
+		if(!s.transporter)
+			plan.leaveOut << "transporter";
 	}
 	plan.name = QString("%1 %2").arg(style.info.label).arg(seed);
 	StyleInput in;
@@ -4201,6 +4215,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 
 		Builder b(plan, c, rng, building, log);
 		b.stairCells = in.stairCells;
+		b.transporter = s.transporter ? 1 : 0;
 		b.volume = !building;
 		b.Hull();
 		b.Corridors();

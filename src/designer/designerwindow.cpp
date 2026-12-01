@@ -3933,6 +3933,7 @@ void DesignerWindow::OnGenerate()
 	settings.purpose = purpose->currentData().toString();
 	settings.look = look->currentData().toString();
 	settings.console = console->currentData().toString();
+	settings.transporter = !m_noTransporter->isChecked();	// The Ship page's "No transporter".
 	settings.seed = quint32(seed->value());
 	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
 	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();

@@ -1660,6 +1660,7 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--wings" && hasNext)			settings.wings = args.at(++i).toInt();
 		else if(a == "--look" && hasNext)			settings.look = args.at(++i);
 		else if(a == "--console" && hasNext)		settings.console = args.at(++i);
+		else if(a == "--no-transporter")			settings.transporter = false;
 		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
 		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
 		else if(!a.startsWith("--") && outFile.isEmpty())	outFile = a;
@@ -1682,6 +1683,7 @@ int cmdGeneratePlan(const QStringList& args)
 		err() << "usage: shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>]\n"
 				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
+				 "         [--no-transporter]\n"
 				 "       or: shipgen generate-plan --list\n";
 		return 2;
 	}
@@ -3450,7 +3452,7 @@ void usage()
 	out() << "  shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>] [--seed <n>]\n"
 			 "                    [--length <ft>] [--width <ft>] [--decks <n>] [--towers <n>] [--wings <n>] [--look <look>]\n"
 			 "                    [--console <bridge style>] [--tries <n>] [--builds <n>]  a plan from a seed, a style and a\n"
-			 "                    purpose; --list: the styles\n";
+			 "                    purpose; --list: the styles. Ships: [--no-transporter] no transporter room\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
 	out() << "                     [--texture <file.png|#rrggbb>]... [--paint <mode>] [--paint-scale <feet>]\n";
 	out() << "                     [--scale <n>] [--faces <n>]\n";

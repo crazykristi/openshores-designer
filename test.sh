@@ -3257,9 +3257,22 @@ PY
 	grep -q 'Consoles: curved\.' "$WORK/gen/saucer.txt" && grep -q 'Consoles: upright\.' "$WORK/gen/lance.txt" || moreships=0
 	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | grep -q 'Consoles: curved\.' || moreships=0
 	"$SHIPGEN" generate-plan "$WORK/gen/chairs.json" --kind ship --style wedge --console hazeron --tries 1 --builds 0 2>&1 | grep -q 'Consoles: hazeron\.' || moreships=0
+	# Ships get only rooms the game does something with; a length in meters
+	# is taken as meters (60 m: 39 cells of 5 ft, and the 2 cells round).
+	for st in saucer carrier hauler; do
+		python3 - "$WORK/gen/$st.json" <<'PY' || moreships=0
+import json, sys
+d = json.load(open(sys.argv[1]))
+useful = {'Bridge', 'Hall', 'Engine Room', 'Sick Bay', 'Transporter Room', 'Galley', 'Hold', 'Barracks', 'Stateroom',
+          'Officer Cabin', 'Crew Cabin', 'Vehicle Bay'}
+assert {r['type'] for r in d['rooms']} <= useful, {r['type'] for r in d['rooms']} - useful
+PY
+	done
+	"$SHIPGEN" generate-plan "$WORK/gen/metric.json" --kind ship --style cruiser --length 60m --tries 1 --builds 0 > /dev/null 2>&1 || moreships=0
+	python3 -c "import json,sys; sys.exit(0 if json.load(open('$WORK/gen/metric.json'))['width'] == 43 else 1)" || moreships=0
 	if [ $moreships = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles"
+		echo "  ok    generated saucer, tail-sitter, carrier, long-gun, twin hull, hauler, ring station and dropship; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles and only rooms of use; lengths in meters"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated ships of the further layouts"

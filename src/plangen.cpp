@@ -1421,7 +1421,7 @@ void StyleRing(Canvas& cv, const StyleInput& in)
 	cv.doorEvery[0] = 4;
 	cv.doorEvery[1] = 5;
 	const int c = cv.W / 2;
-	const int Ro = c - 1, Ri = Ro - rng.Int(7, 8), Rm = (Ro + Ri) / 2, Rh = 6;
+	const int Ro = c - 1, Ri = Ro - rng.Int(10, 11), Rm = (Ro + Ri) / 2, Rh = 6;
 	const int ringDecks = qMin(2, decks - 1);
 	for(int d = 0; d < decks; ++d)
 	{
@@ -2554,17 +2554,30 @@ struct Builder
 		}
 	}
 
-	// Ships: the template's rooms, the bridge forward on the top deck, the
-	// engine rooms aft on the lowest, the rest by size; floor left over
-	// becomes quarters and stores. Returns the template's rooms not placed.
+	// Ships: only rooms the game does something with (interior.cpp,
+	// ShipRoomHoldAccess, and the stations): the bridge forward on the top
+	// deck, one engine room aft on the lowest (refuelling), a sick bay, a
+	// transporter room, a galley, the template's barracks and cargo holds,
+	// and berths in all the rest: a stateroom, officers' cabins on the upper
+	// decks, crew cabins. Stations with no room of their own go on the
+	// bridge (integrated desks). Returns the rooms that found no place.
 	QStringList NameShipRooms(const QString& purpose)
 	{
 		const ShipTemplate* t = FindTemplate(purpose);
-		QList<RoomSpec> specs;
+		int holds = 0, barracks = 0;
+		bool sick = false, transporter = false, galley = false;
 		if(t)
 			for(const RoomSpec& r : t->rooms)
-				for(int i = 0; i < qMax(1, r.count); ++i)
-					specs << r;
+			{
+				if(r.type == "Hold" && r.label.contains("Cargo"))
+					holds += qMax(1, r.count);
+				else if(r.type == "Barracks")
+					barracks += qMax(1, r.count);
+				sick = sick || r.type == "Sick Bay";
+				transporter = transporter || r.type == "Transporter Room";
+				galley = galley || r.type == "Galley";
+			}
+		const int officers = t ? t->berths.officer : 0;
 		struct Free { int deck; int index; };
 		QList<Free> spare;
 		for(int d = 0; d < regions.size(); ++d)
@@ -2572,82 +2585,79 @@ struct Builder
 				if(regions.at(d).at(i).alive)
 					spare << Free{ d, i };
 		QHash<QString, int> counts;
-		auto take = [&](int f, const RoomSpec& spec) {
+		auto region = [&](int f) -> const Region& { return regions.at(spare.at(f).deck).at(spare.at(f).index); };
+		auto take = [&](int f, const QString& type) {
 			const Free fr = spare.takeAt(f);
-			PaintRegion(fr.deck, regions[fr.deck][fr.index], AddRoom(spec.type, ++counts[spec.type]));
+			PaintRegion(fr.deck, regions[fr.deck][fr.index], AddRoom(type, ++counts[type]));
 		};
+		// The spare room that scores highest.
+		auto best = [&](const std::function<double(const Region&, int deck)>& score) {
+			int b = -1;
+			double top = -1e30;
+			for(int f = 0; f < spare.size(); ++f)
+			{
+				const double v = score(region(f), spare.at(f).deck);
+				if(v > top)
+				{
+					top = v;
+					b = f;
+				}
+			}
+			return b;
+		};
+		QStringList missing;
 		int topDeck = -1;
 		for(const Free& f : spare)
 			topDeck = qMax(topDeck, f.deck);
 		// The bridge: the most forward room on the top deck.
-		for(int s = 0; s < specs.size(); ++s)
-			if(specs.at(s).type == "Bridge")
-			{
-				int best = -1;
-				for(int f = 0; f < spare.size(); ++f)
-					if(spare.at(f).deck == topDeck && (best < 0 || regions.at(topDeck).at(spare.at(f).index).Centre().x()
-							> regions.at(topDeck).at(spare.at(best).index).Centre().x()))
-						best = f;
-				if(best >= 0)
-				{
-					take(best, specs.at(s));
-					specs.removeAt(s);
-				}
-				break;
-			}
-		// The engine rooms: the most aft on deck 1.
-		for(int s = 0; s < specs.size();)
+		int f = best([&](const Region& r, int d) { return d == topDeck ? r.Centre().x() : -1e9; });
+		if(f >= 0)
+			take(f, "Bridge");
+		else
+			missing << "Bridge";
+		// One engine room, the most aft on the lowest deck.
+		f = best([&](const Region& r, int d) { return d == 0 ? -r.Centre().x() : -1e9 - d; });
+		if(f >= 0)
+			take(f, "Engine Room");
+		// Cargo holds and barracks: the biggest rooms on the lower decks.
+		for(int i = 0; i < holds + barracks; ++i)
 		{
-			if(specs.at(s).type != "Engine Room")
+			f = best([&](const Region& r, int d) { return r.cells.size() - 4.0 * d; });
+			if(f < 0)
 			{
-				++s;
+				missing << (i < holds ? "Cargo Hold" : "Barracks");
 				continue;
 			}
-			int best = -1;
-			for(int f = 0; f < spare.size(); ++f)
-				if(spare.at(f).deck == 0 && (best < 0 || regions.at(0).at(spare.at(f).index).Centre().x()
-						< regions.at(0).at(spare.at(best).index).Centre().x()))
-					best = f;
-			if(best < 0)
-				break;
-			take(best, specs.at(s));
-			specs.removeAt(s);
+			take(f, i < holds ? "Hold" : "Barracks");
 		}
-		// The rest: the most important first, each in the room nearest its size.
-		std::stable_sort(specs.begin(), specs.end(), [](const RoomSpec& a, const RoomSpec& b) {
-			return a.priority < b.priority;
-		});
+		// A sick bay and a transporter room of a good size, a galley.
 		const double cellArea = plan.cellFeet * plan.cellFeet;
-		QStringList missing;
-		for(const RoomSpec& spec : specs)
+		const double fair = 700 / cellArea;		// About 700 square feet.
+		for(const QString& type : { QString("Sick Bay"), QString("Transporter Room"), QString("Galley") })
 		{
-			const double want = qMax(4.0, spec.sizeX * spec.sizeY / cellArea);
-			int best = -1;
-			double bestDiff = 1e30;
-			for(int f = 0; f < spare.size(); ++f)
+			if((type == "Sick Bay" && !sick) || (type == "Transporter Room" && !transporter) || (type == "Galley" && !galley))
+				continue;
+			f = best([&](const Region& r, int) { return -std::fabs(r.cells.size() - fair); });
+			if(f < 0)
 			{
-				const double diff = std::fabs(regions.at(spare.at(f).deck).at(spare.at(f).index).cells.size() - want);
-				if(diff < bestDiff)
-				{
-					bestDiff = diff;
-					best = f;
-				}
-			}
-			if(best < 0)
-			{
-				missing << spec.label;
+				missing << type;
 				continue;
 			}
-			take(best, spec);
+			take(f, type);
 		}
-		const char* fill[] = { "Crew Quarters", "Store", "Crew Quarters", "Galley", "Hold" };
-		int i = 0;
-		while(!spare.isEmpty())
+		// Berths: the captain's stateroom, the biggest on the top deck;
+		// officers' cabins on the upper decks (two officers each); crew
+		// cabins in the rest.
+		f = best([&](const Region& r, int d) { return r.cells.size() + 1000.0 * d; });
+		if(f >= 0)
+			take(f, "Stateroom");
+		for(int i = 0; i < (officers + 1) / 2 && !spare.isEmpty(); ++i)
 		{
-			RoomSpec spec;
-			spec.type = fill[i++ % 5];
-			take(0, spec);
+			f = best([&](const Region& r, int d) { return 1000.0 * d - r.cells.size(); });
+			take(f, "Officer Cabin");
 		}
+		while(!spare.isEmpty())
+			take(0, "Crew Cabin");
 		return missing;
 	}
 
@@ -3288,7 +3298,14 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 			DressForLook(cv, ls, dress, in.stairCells, dressLog);
 		}
 	if(!building)
+	{
 		plan.bridgeStyle = ShipConsoles(s, style);
+		// Fewer, bigger rooms: every room has a use (NameShipRooms), and
+		// walls and voids cost volume.
+		cv.doorEvery[0] = int(std::round(cv.doorEvery[0] * 1.5));
+		cv.doorEvery[1] = int(std::round(cv.doorEvery[1] * 1.5));
+		cv.smallest = qMax(8, cv.smallest);
+	}
 	if(building && !cv.industry.isEmpty())
 		plan.building.industry = cv.industry;
 	if(building)

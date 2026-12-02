@@ -1957,6 +1957,21 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 		break;
 	}
 	}
+	AuScFaceList beam;					// Holographic: the faint light from the pad up to the panel.
+	if(style.holo)
+	{
+		// Only a thin panel along the screen's slope, held by nothing: an
+		// emitter pad on the floor under it, a faint column of light between.
+		deckFace = false;
+		const double thick = .04;
+		profile.clear();
+		for(const AuPoint& q : { AuPoint(screenA.x, screenA.y - thick, 0), AuPoint(screenB.x, screenB.y - thick, 0),
+				screenB, screenA })
+			profile.append(q);
+		const double mid = (screenA.x + screenB.x) / 2, under = qMin(screenA.y, screenB.y) - thick;
+		extra = BoxFaces(AuPoint(mid - .45, 0, kDeskWidth / 2 - 1.3), AuPoint(mid + .45, .12, kDeskWidth / 2 + 1.3));
+		beam = BoxFaces(AuPoint(mid - .3, .12, kDeskWidth / 2 - 1.1), AuPoint(mid + .3, under - .02, kDeskWidth / 2 + 1.1));
+	}
 	AuScFaceList desk;
 	desk.MakeExtrusion(profile, AuPoint(0, 0, kDeskWidth), AuMatrix4x4::IdentityMatrix(), 1, true);
 	AuMatrix4x4 tm;
@@ -1968,6 +1983,7 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 	standUp.Translate(AuPoint(0, 0, -kDeskWidth / 2));
 	desk.Transform(standUp);
 	extra.Transform(standUp);
+	beam.Transform(standUp);
 	AuScFaceList stool = BoxFaces(AuPoint(-.3, -.3, 0), AuPoint(.3, .3, AuStation::SeatHeight() - .1));
 	if(style.shape == CONSOLE_Slab)
 		// A couch with a high back, for a ship under thrust.
@@ -1975,6 +1991,7 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 	stool.Transform(tm);
 	OrientAsHull(desk);
 	OrientAsHull(extra);
+	OrientAsHull(beam);
 	OrientAsHull(stool);
 	auto paint = [](AuScFaceList& faces, const QColor& colour) {
 		AuScSelectInfo all;
@@ -1987,8 +2004,9 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 			f->SetPaint(colour);
 		}
 	};
-	paint(desk, style.ownColours ? style.body : deskPaint);
+	paint(desk, style.holo ? style.glass : style.ownColours ? style.body : deskPaint);
 	paint(extra, style.ownColours ? style.trim : deskPaint);
+	paint(beam, style.glass);
 	paint(stool, style.ownColours ? style.seat : stoolPaint);
 
 	// The operator's frame: ahead, to the right, and a profile point in the world.
@@ -1997,7 +2015,7 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 	auto world = [&](const AuPoint& q) { return floorLoc + f * q.x + AuPoint(0, 0, q.y); };
 
 	// The undersides in the trim colour.
-	if(style.ownColours)
+	if(style.ownColours && !style.holo)
 		for(AuScFace* face : desk)
 			if(face->VertexCount() >= 3)
 			{
@@ -2051,9 +2069,37 @@ bool AddStationDesk(AuDesign& design, const AuPoint& floorLoc, double yaw, const
 			picture(deckA, deckB, CONSOLEPIC_Deck);
 	}
 
+	if(style.holo)
+	{
+		// Light, not matter: the panel see-through and glowing, its controls
+		// brightest; the beam fainter still; the pad's top glowing.
+		for(AuScFace* face : desk)
+		{
+			const bool pictured = face->TextureIndex() == quint8(SCTEXI_Material);
+			face->SetOpacity(pictured ? .6f : .3f);
+			face->SetSelfIllumination(1.f);
+		}
+		for(AuScFace* face : beam)
+		{
+			face->SetOpacity(.1f);
+			face->SetSelfIllumination(1.f);
+		}
+		for(AuScFace* face : extra)
+			if(face->VertexCount() >= 3)
+			{
+				AuPoint n = (AuPoint(face->Vertex(1)) - AuPoint(face->Vertex(0))).Cross(AuPoint(face->Vertex(2)) - AuPoint(face->Vertex(0)));
+				if(n.Length() > 1e-9 && fabs(n.z / n.Length()) > .5)
+				{
+					face->SetPaint(style.glass);
+					face->SetSelfIllumination(1.f);
+				}
+			}
+	}
+
 	AuScFaceList faces;
 	faces.AddFaces(desk);
 	faces.AddFaces(extra);
+	faces.AddFaces(beam);
 	if(withStool)
 		faces.AddFaces(stool);
 	AuScMesh mesh;

@@ -44,6 +44,7 @@ struct LayoutOptions
 	QString	bridgeStyle = "hazeron";
 	int		fireControlModule = 0;		// What a fire control station runs. 0: the Energy Weapon Bay.
 	bool	deskStanding = false;		// The operator of a desk stands, with no stool.
+	bool	consoleHolo = false;		// Desks as holographic panels, in any style.
 	double	deskTopFeet = 3.0;			// The top edge of a desk above the floor.
 	// Boxes kept clear of desks: doors, ladders and stairs, in the blueprint's coordinates.
 	QList<QPair<AuPoint, AuPoint> > stationKeepOut;

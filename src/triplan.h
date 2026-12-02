@@ -604,6 +604,7 @@ public:
 	double	windowTopFeet = 7.5;		// up to this high (less, in a low room).
 	QString	bridgeStyle = "hazeron";	// How stations look (BridgeStyles in names.h).
 	bool	deskStanding = false;		// Integrated desks: the operator stands, with no stool.
+	bool	consoleHolo = false;		// Integrated desks as holographic panels, in any console style.
 	bool	statusDisplays = true;		// The game's status displays on the bridge walls (#10).
 	double	deskHeightFeet = 0;			// Their top edge above the floor. 0: the usual height for sitting or standing.
 	// Ship system volumes set by hand on the Build page, cubic meters (0: the

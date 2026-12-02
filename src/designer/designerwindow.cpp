@@ -2725,6 +2725,11 @@ QWidget* DesignerWindow::MakeBuildPage()
 	layout->addLayout(deskRow);
 	connect(m_deskPosture, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	connect(m_deskHeight, &QDoubleSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
+	m_consoleHolo = new QCheckBox("Holographic panels");
+	m_consoleHolo->setToolTip("The desks as thin, see-through, glowing panels in the console style's colours and "
+			"controls, over an emitter pad on the floor, the game's screen floating in them. Experimental.");
+	layout->addWidget(m_consoleHolo);
+	connect(m_consoleHolo, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	m_statusDisplays = new QCheckBox("Status displays on the bridge");
 	m_statusDisplays->setToolTip("The game's alert, mission, world map and life support displays, framed on the "
 			"bridge walls above the desks, where there is free wall.");
@@ -3411,10 +3416,12 @@ void DesignerWindow::RefreshAll()
 	m_windowLining->setChecked(m_plan.windowLining);
 	m_bridgeStyle->setCurrentIndex(qMax(0, m_bridgeStyle->findData(m_plan.bridgeStyle)));
 	m_deskPosture->setCurrentIndex(m_plan.deskStanding ? 1 : 0);
+	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.bridgeStyle == "holographic");
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
+	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle) && m_plan.bridgeStyle != "holographic");
 	m_fighter->setChecked(m_plan.IsFighter());
 	m_planKind->setCurrentIndex(qMax(0, m_planKind->findData(m_plan.IsBuilding() ? "building" : m_plan.IsFighter()
 			? "fighter" : m_plan.station ? "station" : "ship")));
@@ -5090,10 +5097,12 @@ void DesignerWindow::OnSettingsChanged()
 	if(fabs(m_deskHeight->value() - Shown(m_plan.DeskTopFeet())) > 1e-9)
 		m_plan.deskHeightFeet = Feet(m_deskHeight->value());
 	m_plan.deskStanding = m_deskPosture->currentData().toBool();
+	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.bridgeStyle != "holographic";
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
+	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle) && m_plan.bridgeStyle != "holographic");
 	if(m_plan.deckFeet - m_plan.floorFeet < 7.0)
 		m_status->setText(m_metric ? "A room needs 2.1 m of headroom: the deck height less the floor is less than that."
 				: "A room needs 7 feet of headroom: the deck height less the floor is less than that.");

@@ -1616,9 +1616,10 @@ static AuScPart::PART_TYPE DeskStationType(AuScPart::PART_TYPE console)
 
 // The look of the desks: the plan's style, or the first integrated desk for a
 // desk placed by hand on a ship whose stations are the game's chairs.
-static const ConsoleStyle& DeskStyleFor(const QString& bridgeStyle)
+static ConsoleStyle DeskStyleFor(const QString& bridgeStyle, bool holo)
 {
-	return FindConsoleStyle(IsDeskBridgeStyle(bridgeStyle) ? bridgeStyle : QString("desks"));
+	const ConsoleStyle& style = FindConsoleStyle(IsDeskBridgeStyle(bridgeStyle) ? bridgeStyle : QString("desks"));
+	return holo ? HoloConsoleStyle(style) : style;
 }
 
 struct DeskSpot
@@ -2338,7 +2339,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			AuScPart* part = AuScPart::Create(deskType);
 			AuScStation* station = dynamic_cast<AuScStation*>(part);
 			if(station && AddStationDesk(design, f.floor, yaw, f.room, screenPlane, corner1, corner2, opts.deskPaint,
-					opts.deskSeatPaint, opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle)))
+					opts.deskSeatPaint, opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle, opts.consoleHolo)))
 			{
 				const AuPoint seat = opts.deskStanding ? f.floor : f.floor + AuPoint(0, 0, AuStation::SeatHeight());
 				station->MakeStation(opts.deskStanding ? AuScStation::Operator_StandStationary : AuScStation::Operator_SitStationary,
@@ -2546,7 +2547,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				AuScPart* part = AuScPart::Create(deskType);
 				AuScStation* station = dynamic_cast<AuScStation*>(part);
 				if(station && AddStationDesk(design, floorLoc, spot.yaw, target.label, screenPlane, corner1, corner2, opts.deskPaint, opts.deskSeatPaint,
-						opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle)))
+						opts.deskTopFeet, !opts.deskStanding, DeskStyleFor(opts.bridgeStyle, opts.consoleHolo)))
 				{
 					// Someone standing is placed by their feet, as in the Atlantis and the
 					// Arnesh; someone sitting by the seat.

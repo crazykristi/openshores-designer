@@ -6,6 +6,11 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include <cmath>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 const QList<ConsoleStyle>& ConsoleStyles()
 {
 	static QList<ConsoleStyle> styles;
@@ -125,12 +130,27 @@ const QList<ConsoleStyle>& ConsoleStyles()
 		holo.body = QColor(30, 34, 44);
 		holo.trim = QColor(20, 22, 28);
 		holo.seat = QColor(36, 38, 46);
-		holo.screenWidth = 3.4;
-		holo.screenMargin = .1;
+		holo.screenWidth = 2.6;				// Room either side for its readouts.
+		holo.screenMargin = .16;
 		holo.picture = 7;
+		holo.holo = true;
+		holo.glass = QColor(60, 170, 230);
 		styles << holo;
 	}
 	return styles;
+}
+
+ConsoleStyle HoloConsoleStyle(const ConsoleStyle& style)
+{
+	ConsoleStyle h = style;
+	if(!h.holo)
+	{
+		h.holo = true;
+		// The body's hue, brighter, as light rather than paint.
+		const QColor b = style.ownColours ? style.body : QColor(80, 160, 220);
+		h.glass = QColor::fromHsv(b.hsvHue() < 0 ? 200 : b.hsvHue(), qBound(90, b.hsvSaturation() + 60, 200), 230);
+	}
+	return h;
 }
 
 bool IsDeskBridgeStyle(const QString& key)
@@ -472,7 +492,7 @@ void DrawStarWars(QPainter& p, const QRect& r, ConsolePicture which)
 void DrawHolographic(QPainter& p, const QRect& r, ConsolePicture which)
 {
 	Q_UNUSED(which);
-	const Face f = FaceFor(r, 3.4, -1, .08);
+	const Face f = FaceFor(r, 2.6, -1, .16);
 	p.fillRect(f.all, QColor(14, 18, 28));
 	// Glowing frame lines round the edge and the screen, a faint grid
 	// between, magenta marks at the corners.
@@ -487,6 +507,56 @@ void DrawHolographic(QPainter& p, const QRect& r, ConsolePicture which)
 	p.drawRect(f.all.adjusted(1.5, 1.5, -1.5, -1.5));
 	p.setBrush(QColor(4, 8, 14));
 	p.drawRect(f.screen.adjusted(-2, -2, 2, 2));
+	// Generic readouts either side of the screen: a ring dial with arcs and
+	// ticks on the left, bar levels on the right, a trace along the bottom.
+	const QRectF left(f.all.left() + 4, f.all.top() + 4, f.screen.left() - f.all.left() - 8, f.all.height() - 8);
+	const QRectF rightSide(f.screen.right() + 4, f.all.top() + 4, f.all.right() - f.screen.right() - 8, f.all.height() - 8);
+	if(left.width() > 6 && left.height() > 6)
+	{
+		const double rad = qMin(left.width(), left.height()) * .42;
+		const QPointF c = left.center();
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(cyan, 1.2));
+		p.drawEllipse(c, rad, rad);
+		p.setPen(QPen(magenta, 2));
+		p.drawArc(QRectF(c.x() - rad * .7, c.y() - rad * .7, rad * 1.4, rad * 1.4), 30 * 16, 120 * 16);
+		p.setPen(QPen(cyan, 1));
+		for(int t = 0; t < 12; ++t)
+		{
+			const double a = t * M_PI / 6;
+			p.drawLine(c + QPointF(std::cos(a), std::sin(a)) * rad * .82, c + QPointF(std::cos(a), std::sin(a)) * rad);
+		}
+	}
+	if(rightSide.width() > 6 && rightSide.height() > 6)
+	{
+		const int bars = 5;
+		const double w = rightSide.width() / (bars * 1.6);
+		const double level[] = { .8, .45, .65, .3, .9 };
+		for(int b = 0; b < bars; ++b)
+		{
+			const double h = rightSide.height() * level[b];
+			const QRectF bar(rightSide.left() + b * w * 1.6, rightSide.bottom() - h, w, h);
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(cyan.red(), cyan.green(), cyan.blue(), 140));
+			p.drawRect(bar);
+		}
+	}
+	if(f.all.bottom() - f.screen.bottom() > 6)
+	{
+		QPainterPath trace;
+		const double y0 = (f.screen.bottom() + f.all.bottom()) / 2, amp = (f.all.bottom() - f.screen.bottom()) * .25;
+		for(double x = f.screen.left(); x <= f.screen.right(); x += 2)
+		{
+			const QPointF q(x, y0 + amp * std::sin((x - f.screen.left()) * .35) * std::sin((x - f.screen.left()) * .05));
+			if(x == f.screen.left())
+				trace.moveTo(q);
+			else
+				trace.lineTo(q);
+		}
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(cyan, 1));
+		p.drawPath(trace);
+	}
 	p.setPen(QPen(magenta, 1.5));
 	const double k = 5;
 	for(const QPointF& c : { f.all.topLeft() + QPointF(3, 3), f.all.topRight() + QPointF(-3, 3),

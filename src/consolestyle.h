@@ -38,7 +38,16 @@ struct ConsoleStyle
 	double			screenWidth = 3.4;		// Feet, across the desk (4 ft wide).
 	double			screenMargin = .08;		// Feet left at each end of the screen's slope.
 	int				picture = -1;			// Its pictures in ConsolePictures, or -1 for plain paint.
+	// Holographic: the desk is only a thin, see-through, glowing panel along
+	// the screen's slope, over an emitter pad on the floor (no body, no post);
+	// its controls glow on it. The game's own screen floats in it.
+	bool			holo = false;
+	QColor			glass;					// The panel's tint (holo).
 };
+
+// The style as holographic panels: its pictures and colours, the panel tinted
+// with its body colour.
+ConsoleStyle	HoloConsoleStyle(const ConsoleStyle& style);
 
 // The desk styles (not the game's own swivel chairs, "hazeron").
 const QList<ConsoleStyle>&	ConsoleStyles();

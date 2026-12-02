@@ -11463,6 +11463,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				report.warnings << QString("Fire control module %1 is not one a station can run; it has an Energy Weapon Bay instead.").arg(plan.fireControlModule);
 		}
 		layout.deskStanding = plan.deskStanding;
+		layout.consoleHolo = plan.consoleHolo;
 		layout.placeStatusDisplays = plan.statusDisplays;
 		layout.deskTopFeet = plan.DeskTopFeet();
 		// The desks in the ship's own colours.

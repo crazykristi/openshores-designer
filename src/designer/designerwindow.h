@@ -468,6 +468,7 @@ private:
 	QComboBox*		m_deskPosture = 0;
 	QCheckBox*		m_statusDisplays = 0;
 	QDoubleSpinBox*	m_deskHeight = 0;
+	QCheckBox*		m_consoleHolo = 0;
 	// Decals: images laid over the built hull (decal.h, TriPlan::decals).
 	QWidget*		MakeDecalBox();
 	QWidget*		m_decalBox = 0;

@@ -248,6 +248,8 @@ QJsonArray PlanToolDefinitions()
 		p["autoBerths"] = Prop("boolean", "The build puts in the template's berths. Off: only the berths placed by hand.");
 		p["autoPads"] = Prop("boolean", "Transporter pads for transporters whose room has none placed by hand.");
 		p["autoPaths"] = Prop("boolean", "Walk paths through every door, ladder and stairs.");
+		p["consoleHolo"] = Prop("boolean", "Integrated desks as holographic panels in their console style: a thin "
+				"see-through glowing panel with the style's controls, over an emitter pad, the game's screen in it.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		{
@@ -2960,6 +2962,8 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.autoPaths = BoolArg(args, "autoPaths", plan.autoPaths);
 		else if(key == "statusDisplays")
 			plan.statusDisplays = BoolArg(args, "statusDisplays", plan.statusDisplays);
+		else if(key == "consoleHolo")
+			plan.consoleHolo = BoolArg(args, "consoleHolo", plan.consoleHolo);
 		else if(key == "bridgeStyle")
 		{
 			const QString s = StrArg(args, "bridgeStyle");

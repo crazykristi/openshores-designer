@@ -3183,6 +3183,89 @@ struct Builder
 		r.cells = cells;
 	}
 
+	// The bridge cut to its size: a compact block at the front of its space
+	// (against the bow, for its windows), not a strip along it; when that
+	// leaves it away from its door, the hall runs on to it (a big ship's
+	// bridge, the user, 2026-12-02).
+	void BridgeTrim(int d, Region& r, int want)
+	{
+		if(r.cells.size() <= want)
+			return;
+		const QSet<QPoint> all(r.cells.begin(), r.cells.end());
+		QPoint tip = r.cells.first();
+		for(const QPoint& p : r.cells)
+			if(p.x() > tip.x() || (p.x() == tip.x() && std::abs(p.y() - r.door.y()) < std::abs(tip.y() - r.door.y())))
+				tip = p;
+		const double rad = std::sqrt(double(want)) / 2;
+		const QPointF c(tip.x() - rad, tip.y());
+		auto key = [&](const QPoint& q) { return qMax(std::fabs(q.x() - c.x()), std::fabs(q.y() - c.y())) * 100 - q.x(); };
+		QSet<QPoint> kept, front;
+		kept.insert(tip);
+		auto grow = [&](const QPoint& p) {
+			for(const QPoint& st : kSteps)
+				if(all.contains(p + st) && !kept.contains(p + st))
+					front.insert(p + st);
+		};
+		grow(tip);
+		while(kept.size() < want && !front.isEmpty())
+		{
+			QPoint pick = *front.begin();
+			for(const QPoint& q : front)
+				if(key(q) < key(pick) || (key(q) == key(pick) && (q.y() < pick.y() || (q.y() == pick.y() && q.x() < pick.x()))))
+					pick = q;
+			front.remove(pick);
+			kept.insert(pick);
+			grow(pick);
+		}
+		if(!kept.contains(r.door))
+		{
+			// The way from the door to the block, through the space.
+			QHash<QPoint, QPoint> from;
+			QList<QPoint> queue;
+			queue << r.door;
+			from.insert(r.door, r.door);
+			QPoint end(-1, -1), into(-1, -1);
+			for(int i = 0; i < queue.size() && end.x() < 0; ++i)
+				for(const QPoint& st : kSteps)
+				{
+					const QPoint q = queue.at(i) + st;
+					if(kept.contains(q))
+					{
+						end = queue.at(i);
+						into = q;
+						break;
+					}
+					if(all.contains(q) && !from.contains(q))
+					{
+						from.insert(q, queue.at(i));
+						queue << q;
+					}
+				}
+			if(end.x() < 0 || d >= hallRoom.size() || hallRoom.at(d) < 0)
+			{
+				Trim(r, want, true);
+				return;
+			}
+			for(QPoint p = end;; p = from.value(p))
+			{
+				for(int k = 0; k < 4; ++k)
+					plan.SetRoom(TriRef(d, p.x(), p.y(), k), hallRoom.at(d));
+				corridor[d].insert(p);
+				if(p == r.door)
+					break;
+			}
+			r.door = into;
+			for(int k = 0; k < 4; ++k)
+				if(into + kSteps[k] == end)
+					r.doorSide = k;
+		}
+		QList<QPoint> cells;
+		for(const QPoint& p : r.cells)
+			if(kept.contains(p))
+				cells << p;
+		r.cells = cells;
+	}
+
 	// Any hull on the deck.
 	bool HasHull(int d) const
 	{
@@ -3463,7 +3546,10 @@ struct Builder
 					o.alive = false;
 				}
 			}
-			Trim(r, n.cells, n.place == 0);
+			if(n.type == "Bridge")
+				BridgeTrim(fr.deck, r, n.cells);
+			else
+				Trim(r, n.cells, n.place == 0);
 			if(n.type == "Bridge")
 				ReachOut(fr.deck, r);
 			PaintRegion(fr.deck, r, AddRoom(n.type, ++counts[n.type]));

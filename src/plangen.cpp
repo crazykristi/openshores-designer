@@ -2269,11 +2269,46 @@ void DressForLook(Canvas& cv, const LookShape& look, Rng& rng, int stairCells, Q
 		}
 		else if(kind == "chimneys")
 		{
+			// Victorian industry (the user found it too plain, 2026-12-02):
+			// tall round brick stacks with bands and a cap, brass pipes
+			// along the roof between them, and on the highest roof a clock
+			// tower with a lit face and a stepped cap.
 			const int n = r.x1 - r.x0 >= 14 ? 2 : 1;
+			const QJsonObject brass = PaintArgs("Brass", "#b5892e", 600, .35);
+			double first = -1, last = -1;
+			const double sy = r.y1 - 3;
 			for(int i = 0; i < n; ++i)
 			{
-				const double x = std::round(r.x0 + 2 + (r.x1 - r.x0 - 6) * (n == 1 ? .5 : (i ? .85 : .15)));
-				placed += stand(r.deck, 2, Rect(x, r.y1 - 4, x + 2, r.y1 - 2), RolePaint("accent")) ? 1 : 0;
+				const double x = std::round(r.x0 + 3 + (r.x1 - r.x0 - 7) * (n == 1 ? .5 : (i ? .85 : .15)));
+				const int up = top ? 5 : 4;
+				const QPolygonF stack = Oct(x + .5, sy + .5, 1.5);
+				if(!stand(r.deck, up, stack, RolePaint("accent")))
+					continue;
+				cv.ExtraPaint(RolePaint("bands"), r.deck + up - 2, stack);
+				++placed;
+				first = first < 0 ? x : first;
+				last = x;
+			}
+			if(first >= 0 && last - first >= 4)
+			{
+				const QPolygonF pipe = Rect(first + 1, std::floor(sy), last - 1, std::floor(sy) + 1);
+				if(stand(r.deck, 1, pipe, brass))
+					++placed;
+			}
+			if(top && r.x1 - r.x0 >= 10 && r.y1 - r.y0 >= 8)
+			{
+				const double tx = std::round(r.x0 + (r.x1 - r.x0) * .5), ty = std::round(r.y0 + 2.5);
+				const QPolygonF tower = Rect(tx - 1, ty - 1, tx + 2, ty + 2);
+				if(freeAbove(r.deck, tower))
+				{
+					ensure(r.deck + 7);
+					cv.Solid(r.deck + 1, r.deck + 5, tower);
+					cv.ExtraPaint(PaintArgs("Clock face", "#efe3c2", 100, .1, .5), r.deck + 4, tower);
+					cv.ExtraPaint(RolePaint("roof"), r.deck + 5, tower);
+					cv.Solid(r.deck + 6, r.deck + 7, Rect(tx, ty, tx + 1, ty + 1));
+					cv.ExtraPaint(brass, r.deck + 7, Rect(tx, ty, tx + 1, ty + 1));
+					++placed;
+				}
 			}
 		}
 		else if(kind == "garden")

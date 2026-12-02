@@ -1,17 +1,17 @@
-# Shipgen Designer 0.3.9
+# Shipgen Designer 0.4.0
 
 The triangle designer for Shores of Hazeron and OpenShores: draw a ship deck
 by deck with triangles, draw its rooms, doors and windows on the same
 triangles, paint it, and build a blueprint the game loads.
 
-0.3.9 is a big one. Hulls follow drawn straight edges and slopes, angular
-hulls and big plans build many times faster with far fewer faces, and a
-model hull is now made from the model's own faces. People can walk on roofs
-and walkways outside and climb outdoor stairs; doors in floors and
-ceilings can open out through the hull. There are procedural textures and
-styles, door pictures, effect density, ship and captain names on the hull,
-vehicle spots that face the way you pick, weapon emitters tied to their
-fire control station, and space vehicle launchers and recovery runways.
+The main item of 0.4.0 is the **generator**: a whole ship or building
+from a style, a purpose and a seed, as an ordinary plan you can go on
+editing. There are 15 ship styles and 11 building styles, looks from the
+style guide that paint and shape them, and console styles for the bridge.
+The generator is in active development; its styles and layouts will keep
+changing in the releases to come. Also new: console styles with
+holographic panels, status displays on the bridge, remembered folders and
+library folders, and more procedural texture settings.
 The documentation is on the
 [wiki](https://github.com/crazykristi/openshores-designer/wiki).
 
@@ -20,7 +20,72 @@ The documentation is on the
 <https://github.com/crazykristi/openshores-designer/issues>. A screenshot, the
 plan file (`.json`) and what you expected help most.
 
-## Bug fixes since 0.3.8
+## The generator (in active development)
+
+* **File > Generate** (#11, #12), `shipgen generate-plan` and the plan tool
+  `generate_plan`: a plan from a style, a purpose and a seed. Several seeds
+  are tried, the best are built and checked, and the Generate dialog lets
+  you choose between them, each shown from three sides.
+* **Ship styles**: cruiser, wedge, freighter, saucer and engineering hull
+  (Galaxy and Voyager proportions), rocket, Expanse-style tower (corvette,
+  cruiser, battleship), carrier, Earth Alliance destroyer (with a gravity
+  drum, or sleek with outrigger pods), land battleship on tracks, long-gun
+  hull, twin hull, hauler, ring station, spaceplane and dropship.
+* **Building styles**: modern towers, stepped tower, courtyard, flats,
+  factory, and coal or gas, fission, fusion, wind, solar and hydro power
+  plants.
+* **Ships are mostly volume**: rooms only where the ship needs them
+  (bridge, engine room, berths, sick bay, transporter room, weapon bay,
+  galley, vehicle bays), the rest of the hull is volume for its systems.
+  Straight halls, the ladders in a central shaft with the turbolift beside
+  them, and roomy bridges against the bow with a wide view.
+* **The ship has**: ticks in the Generate dialog for a transporter room,
+  sick bay, weapon bay and shields. **Vehicle bays**: none, ground (with a
+  ramp), fighters (a bay door out into space, or launchers with recovery
+  runways) or both.
+* **Looks** from the style guide paint and shape what is made: setbacks,
+  terraces and what stands on the roofs of buildings (gothic flying
+  buttresses and pinnacles, Victorian smokestacks and a clock tower, neon,
+  gardens), the paint and the consoles of ships. New look: Martian navy
+  (MCRN-inspired).
+* **Keep the style's proportions**: each style has its own ideal length,
+  width and decks. Change one in the Generate dialog and the others follow,
+  and the style's parts grow with the size. Untick it to set them apart.
+* Lengths in the designer's units (`--length 70m`).
+
+## New since 0.3.9
+
+* **Console styles** (#10): integrated desks in a style of their own:
+  curved, angular, slab, upright, LCARS-inspired, Stargate-inspired, Star
+  Wars-inspired and holographic, each with its own desk shape, colours and
+  controls round the game's screen.
+* **Status displays on the bridge** (#10): the game's alert, mission, world
+  map and life support displays, framed on the bridge walls.
+* **Remembered folders**, and **library folders** for plans and blueprints
+  (File > Library folders).
+* **Textured paint**: a repeat's own height, an offset, and once up a
+  colour's faces (one neon line along the whole ship). New procedural
+  texture: camouflage.
+* **My default textures**: save the whole-ship wall, floor, ceiling and door
+  textures as the defaults for new plans.
+* **Decals and markings follow "Mirror port and starboard"**.
+* **FTL drives**: the build and the Stats page say why a drive falls short of
+  its warp factor.
+* The AI build report gives the blueprint's triangle count beside its faces;
+  vehicle spots are named in the notes.
+
+## Experimental in 0.4.0
+
+* **Holographic panels**: a tick on the Build page turns the desks of any
+  console style into thin, see-through, glowing panels over an emitter pad,
+  the game's screen floating in them.
+
+## Bug fixes since 0.3.9
+
+* A window lining could be added twice over the same faces, a duplicate part
+  the game refused.
+
+## Bug fixes in 0.3.9 (since 0.3.8)
 
 * **Blueprints with the game's own vehicle spots could not be opened**: the
   reader ran out of memory on the game's Vehicle Spot and Item Spot parts.
@@ -48,7 +113,7 @@ plan file (`.json`) and what you expected help most.
 * **Big plans build in minutes**: a 160 by 160 cell, 47-deck building went
   from 2,805 s to 104 s.
 
-## New since 0.3.8
+## New in 0.3.9
 
 * **Straight edges and slopes** (#8): a Hull page tool draws a line from one
   grid corner to another. On one deck the hull's side follows it as one flat

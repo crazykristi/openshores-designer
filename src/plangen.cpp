@@ -1610,6 +1610,175 @@ void StyleLance(Canvas& cv, const StyleInput& in)
 	cv.PassageOut(0, cv.W / 2, yc - 2, 0, -1);
 }
 
+// Earth Alliance-style (the user's references, 2026-12-02): a long spine
+// on decks 1 to 3 with a keel under it on deck 0, a command section at the
+// bow with the bridge on top, and the drives aft with engine pods in a cross
+// (port, starboard, above, below). Kind 0 has a gravity drum amidships, as
+// wide as the ship (Omega-inspired); kind 1 a sleek pointed hull with the
+// outrigger pods amidships instead (Warlock-inspired).
+void StyleEarthAlliance(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	const int kind = rng.Int(0, 1);
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : (kind ? 340 : 320), in.cellFeet, 48);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 130, in.cellFeet, 20);
+	const int decks = 5;
+	cv.decks.resize(decks);
+	cv.decks[4].rooms = false;				// The top engine pod only.
+	cv.doorEvery[0] = 3;
+	cv.doorEvery[1] = 5;
+	const int yc = cv.D / 2;
+	const int sw = 3;						// The spine's half width.
+	const int ex = int(cv.W * .2);			// The drive block from x 3 to here.
+	const int bx = int(cv.W * rng.Range(.76, .8));	// The command section from here.
+	const int cw = qMin(yc - 2, sw + 3);	// Its half width.
+	for(int d = 1; d <= 3; ++d)
+	{
+		cv.Box(d, ex - 1, yc - sw, bx + 1, yc + sw);
+		cv.Box(d, 3, yc - cw, ex + 1, yc + cw, 1);
+		if(kind == 0)
+			cv.Box(d, bx, yc - cw, cv.W - (d == 3 ? 3 : 1), yc + cw, 2);
+		else if(d == 3)
+			cv.Box(d, bx, yc - cw, cv.W - int(cv.W * .08), yc + cw, 2);	// The command deck, its bridge forward.
+		else
+		{
+			// A long wedge to a point under the command deck.
+			QPolygonF p;
+			p << QPointF(bx, yc - cw) << QPointF(cv.W, yc - 1) << QPointF(cv.W, yc + 1) << QPointF(bx, yc + cw);
+			cv.Poly(d, p);
+		}
+		cv.Corridor(d, 4, yc - 1, cv.W - (d == 3 ? 9 : 6), yc);
+	}
+	// The keel under the middle, with the way in.
+	const int kx0 = ex + 2, kx1 = bx - 2, kw = 2;
+	cv.Box(0, kx0, yc - kw - 1, kx1, yc + kw + 1, 1);
+	cv.Corridor(0, kx0 + 1, yc - 1, kx1 - 2, yc);
+	if(kind == 0)
+	{
+		// The drum, as wide as the ship, on every deck with rooms.
+		const int dx0 = int(cv.W * .4), dx1 = dx0 + qMax(10, int(cv.W * .17));
+		for(int d = 0; d <= 3; ++d)
+		{
+			cv.Box(d, dx0, 1, dx1, cv.D - 1, 3);
+			cv.Corridor(d, dx0 + 2, yc - 1, dx1 - 3, yc);
+			cv.Corridor(d, (dx0 + dx1) / 2 - 1, 4, (dx0 + dx1) / 2, cv.D - 5);
+		}
+		cv.accent << qMakePair(3, Rect(dx0, 1, dx1, cv.D - 1));
+		AddLadders(cv, 0, 3, (dx0 + dx1) / 2 + 1, yc + 1);
+	}
+	else
+		AddLadders(cv, 0, 3, (kx0 + kx1) / 2, yc + 1);
+	// The engine pods in a cross: port and starboard on outriggers (aft,
+	// or amidships on kind 1), one above on deck 4, one below on deck 0.
+	const int px0 = kind ? int(cv.W * .42) : 0, px1 = kind ? int(cv.W * .6) : int(cv.W * .22);
+	const int off = cw + 3;
+	for(int side = -1; side <= 1; side += 2)
+	{
+		const int y0 = side > 0 ? yc + off : yc - off - 3;
+		if(y0 < 0 || y0 + 3 > cv.D)
+			continue;
+		const QPolygonF pod = Rect(px0, y0, px1, y0 + 3);
+		cv.Solid(2, 2, pod);
+		cv.accent << qMakePair(2, pod);
+		const int py = side > 0 ? yc + (kind ? sw : cw) : y0 + 3;
+		const int pylonX = (px0 + px1) / 2 - 1;
+		cv.Solid(2, 2, Rect(pylonX, side > 0 ? py : py, pylonX + 2, side > 0 ? y0 : yc - (kind ? sw : cw)));
+		cv.ExtraPaint(EngineGlow(), 2, Rect(px0, y0, px0 + 1, y0 + 3));
+	}
+	cv.Solid(4, 4, Rect(3, yc - 1, ex - 2, yc + 1));
+	cv.ExtraPaint(EngineGlow(), 4, Rect(3, yc - 1, 4, yc + 1));
+	cv.Solid(0, 0, Rect(3, yc - 1, ex - 2, yc + 1));
+	cv.ExtraPaint(EngineGlow(), 0, Rect(3, yc - 1, 4, yc + 1));
+	// The main drive nozzles.
+	for(int d = 1; d <= 3; ++d)
+	{
+		cv.Solid(d, d, Rect(0, yc - 2, 3, yc + 2));
+		cv.ExtraPaint(EngineGlow(), d, Rect(0, yc - 2, 1, yc + 2));
+	}
+	cv.bandDecks << 3;
+	cv.PassageOut(0, (kx0 + kx1) / 2 + 3, yc - 2, 0, -1);
+}
+
+// A land battleship (the user's references, 2026-12-02): a long, wide hull
+// on four rows of tracks, a garage between them on deck 0 with the way in at
+// the bow, two decks of hull, a stepped superstructure down the middle with
+// turrets fore and aft and the bridge tower on top.
+void StyleLandship(Canvas& cv, const StyleInput& in)
+{
+	Rng& rng = *in.rng;
+	cv.W = Cells(in.s->lengthFeet > 0 ? in.s->lengthFeet : 400, in.cellFeet, 50);
+	cv.D = Cells(in.s->widthFeet > 0 ? in.s->widthFeet : 120, in.cellFeet, 20);
+	const int decks = 5;
+	cv.decks.resize(decks);
+	cv.doorEvery[0] = 4;
+	cv.doorEvery[1] = 6;
+	const int yc = cv.D / 2;
+	// The tracks: two rows each side, in units with a gap between.
+	const int tw = qMax(2, cv.D / 8);
+	const QJsonObject track = PaintArgs("Tracks", "#3a3a36", 20, .05);
+	const int unit = qMax(6, cv.W / 7);
+	for(int x = 2; x + unit <= cv.W - 2; x += unit + 1)
+		for(int row : { 0, 1 })
+			for(int side = -1; side <= 1; side += 2)
+			{
+				const int y0 = side < 0 ? 1 + row * (tw + 1) : cv.D - 1 - tw - row * (tw + 1);
+				const QPolygonF t = Rect(x, y0, x + unit, y0 + tw);
+				cv.Solid(0, 0, t);
+				cv.ExtraPaint(track, 0, t);
+			}
+	// The garage between the inner rows.
+	const int gy0 = 1 + 2 * (tw + 1), gy1 = cv.D - 1 - 2 * (tw + 1);
+	cv.Box(0, 4, gy0, cv.W - 3, gy1, 1);
+	cv.Corridor(0, 5, yc - 1, cv.W - 6, yc);
+	// The hull over the tracks, its bow raked.
+	for(int d = 1; d <= 2; ++d)
+	{
+		QPolygonF p;
+		p << QPointF(1, 1) << QPointF(cv.W - 6 + d * 2, 1) << QPointF(cv.W, yc - 3) << QPointF(cv.W, yc + 3)
+		  << QPointF(cv.W - 6 + d * 2, cv.D - 1) << QPointF(1, cv.D - 1);
+		cv.Poly(d, p);
+		cv.Corridor(d, 3, yc - 1, cv.W - 8, yc);
+	}
+	// The superstructure down the middle, and the bridge tower on it.
+	const int sx0 = int(cv.W * .3), sx1 = int(cv.W * .72), sh = qMax(3, cv.D / 5);
+	cv.Box(3, sx0, yc - sh, sx1, yc + sh, 2);
+	cv.Corridor(3, sx0 + 2, yc - 1, sx1 - 4, yc);
+	const int tx0 = int(cv.W * .52), tx1 = qMin(sx1 - 1, tx0 + qMax(10, cv.W / 7)), th = qMax(3, sh - 1);
+	cv.Box(4, tx0, yc - th, tx1, yc + th, 1);
+	cv.Corridor(4, tx0 + 1, yc - 1, tx0 + 2, yc);
+	cv.bandDecks << 2 << 4;
+	// The turrets on the hull's top, fore and aft of the superstructure, a
+	// barrel each, and smaller ones at the sides.
+	const QJsonObject barrel = PaintArgs("Gun metal", "#4a4d50", 200, .2);
+	const int big = qMax(3, cv.D / 7);
+	for(int i = 0; i < 2; ++i)
+	{
+		const int fore = i == 0;
+		const int cx = fore ? sx1 + big + 3 : sx0 - big - 3;
+		if(cx - big < 1 || cx + big > cv.W - 4)
+			continue;
+		cv.Solid(3, 3, Oct(cx, yc, big));
+		cv.accent << qMakePair(3, Oct(cx, yc, big));
+		const QPolygonF gun = fore ? Rect(cx + big, yc - 1, qMin(cv.W - 3, cx + big + 2 * big), yc + 1)
+				: Rect(qMax(1, cx - big - 2 * big), yc - 1, cx - big, yc + 1);
+		cv.Solid(3, 3, gun);
+		cv.ExtraPaint(barrel, 3, gun);
+	}
+	for(int k = 0; k < 2; ++k)
+		for(int side = -1; side <= 1; side += 2)
+		{
+			const int cx = sx0 + (sx1 - sx0) * (k ? 3 : 1) / 4;
+			const int cy = side < 0 ? yc - sh - 3 : yc + sh + 3;
+			if(cy - 2 < 1 || cy + 2 > cv.D - 1)
+				continue;
+			cv.Solid(3, 3, Oct(cx, cy, 2));
+			cv.accent << qMakePair(3, Oct(cx, cy, 2));
+		}
+	AddLadders(cv, 0, 4, tx0 + 3, yc + 1);
+	cv.PassageOut(0, cv.W - 6, yc - 1, 1, 0);
+	Q_UNUSED(rng);
+}
+
 // Two hulls side by side, a bridge deck across them on top.
 void StyleTwinHull(Canvas& cv, const StyleInput& in)
 {
@@ -2554,6 +2723,13 @@ const QList<StyleDef>& Styles()
 				StyleExpanse);
 		add("ship", "carrier", "Carrier", "Hangars with space vehicle spots and bay doors under a flight deck, an "
 				"island with the bridge.", "military_frigate", "", StyleCarrier);
+		add("ship", "earthalliance", "Earth Alliance destroyer", "A long spine with a keel, a command section "
+				"at the bow and engine pods in a cross: a gravity drum amidships (Omega-inspired) or a sleek pointed "
+				"hull with outrigger pods (Warlock-inspired).", "military_frigate", "Sci-fi_utilitarian_Military",
+				StyleEarthAlliance);
+		add("ship", "landship", "Land battleship", "A long, wide hull on four rows of tracks with a garage between "
+				"them, a superstructure down the middle, turrets fore and aft and the bridge tower on top "
+				"(Tarpan-inspired).", "military_frigate", "Sci-fi_utilitarian_Military", StyleLandship);
 		add("ship", "lance", "Long-gun hull", "A long, slim hull with a spinal gun down its middle, a flat bow and "
 				"the drives clustered at the stern.", "military_frigate", "", StyleLance);
 		add("ship", "twin", "Twin hull", "Two hulls side by side with a bridge deck across them.", "colony_transport",

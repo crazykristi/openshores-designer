@@ -3221,7 +3221,7 @@ PY
 	# the carrier and the ring station built have no errors and one network
 	# of walk paths.
 	moreships=1
-	for st in saucer tailsitter expanse carrier lance twin hauler ring dropship spaceplane; do
+	for st in saucer tailsitter expanse carrier lance twin hauler ring dropship spaceplane earthalliance landship; do
 		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --kind ship --style $st --seed 2 --tries 1 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || moreships=0
 		grep -qE ', [4-9][0-9] % volume\.$' "$WORK/gen/$st.txt" || moreships=0
 		grep -q 'No ladder\|no way in\|Not placed\|no corridor beside\|no outside wall' "$WORK/gen/$st.txt" && moreships=0
@@ -3240,7 +3240,7 @@ if st == 'dropship':
     assert len(bays) == 1 and len(spots) == 1 and spots[0]['kind'] == 'ground' and exits.count('ramp') >= 4
 PY
 	done
-	for st in carrier ring; do
+	for st in carrier ring earthalliance landship; do
 		"$SHIPGEN" build-plan "$WORK/gen/$st.json" --out "$WORK/gen/$st.SoH" > "$WORK/gen/$st-build.txt" 2>&1
 		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || moreships=0
 		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || moreships=0

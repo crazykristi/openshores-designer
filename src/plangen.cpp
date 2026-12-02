@@ -5032,6 +5032,16 @@ struct Builder
 	{
 		QString layOn;
 		QList<QJsonObject> paints = look.isEmpty() ? QList<QJsonObject>() : StyleGuidePalette(look, &layOn);
+		// The look's paints carry no role of their own: what each goes on
+		// (its bands, its accent) comes from the style guide. Without it no
+		// look's bands or accent were ever painted (the user missed the
+		// Martian red, 2026-12-02).
+		// Ships only for now: buildings were tried in the game with every
+		// paint of their look on its base, as before.
+		const QStringList lookRoles = look.isEmpty() || building ? QStringList() : StyleGuidePaintRoles(look);
+		for(int i = 0; i < paints.size() && i < lookRoles.size(); ++i)
+			if(!paints.at(i).contains("role") && !lookRoles.at(i).isEmpty())
+				paints[i]["role"] = lookRoles.at(i);
 		QHash<QString, int> role;
 		if(paints.isEmpty())
 		{

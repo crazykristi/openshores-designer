@@ -25,5 +25,8 @@ QString		StyleGuideText(const QString& shape, const QString& style, QString& err
 // A style's palette as set_paint arguments (the first is the base coat),
 // and how to lay it on.
 QList<QJsonObject> StyleGuidePalette(const QString& style, QString* layOn = 0);
+// What each of those paints goes on, in the same order: "base", "bands",
+// "accent", "windows", "neon" ... (empty where it has none).
+QStringList			StyleGuidePaintRoles(const QString& style);
 
 #endif

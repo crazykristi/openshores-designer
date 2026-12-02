@@ -451,6 +451,16 @@ QString StyleGuideText(const QString& shape, const QString& style, QString& erro
 	return out.join("\n");
 }
 
+QStringList StyleGuidePaintRoles(const QString& style)
+{
+	QStringList roles;
+	for(const Style& st : kStyles)
+		if(style.compare(st.key, Qt::CaseInsensitive) == 0)
+			for(int i = 0; i < st.count; ++i)
+				roles << QString::fromLatin1(st.paints[i].role ? st.paints[i].role : "");
+	return roles;
+}
+
 QList<QJsonObject> StyleGuidePalette(const QString& style, QString* layOn)
 {
 	QList<QJsonObject> paints;

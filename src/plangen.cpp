@@ -5508,6 +5508,32 @@ QList<PlanGenStyle> PlanGenStyles(const QString& kind)
 	return out;
 }
 
+bool PlanGenStyleSize(const QString& kind, const QString& style, quint32 seed, double& lengthFeet, double& widthFeet, int& decks)
+{
+	for(const StyleDef& d : Styles())
+		if(d.info.kind == kind && d.info.key == style)
+		{
+			TriPlan plan;
+			PlanGenSettings natural;
+			natural.kind = kind;
+			natural.style = style;
+			natural.seed = seed;
+			Rng rng(seed);
+			StyleInput in;
+			in.s = &natural;
+			in.rng = &rng;
+			in.cellFeet = plan.cellFeet;
+			in.stairCells = plan.StairCells(QString(), QString());
+			Canvas cv;
+			d.fill(cv, in);
+			lengthFeet = cv.W * plan.cellFeet;
+			widthFeet = cv.D * plan.cellFeet;
+			decks = qMax(1, cv.decks.size());
+			return true;
+		}
+	return false;
+}
+
 PlanGenResult GeneratePlan(const PlanGenSettings& s, const std::function<bool(int, int, const QString&)>& progress)
 {
 	PlanGenResult result;

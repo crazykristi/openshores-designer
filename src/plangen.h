@@ -75,10 +75,12 @@ struct PlanGenSettings
 	bool	sickBay = true;
 	bool	weapons = true;
 	bool	shields = true;
-	// A length or width set: the style is drawn at its own size and scaled
-	// to it, its parts (pods, hangars, decks) growing with it (the user,
-	// 2026-12-02). false: the parts keep their size and the hull is
-	// stretched round them, which can come out odd.
+	// The style's proportions kept (the user, 2026-12-02): a length or width
+	// set has the style drawn at its own size and scaled to it, its parts
+	// (pods, hangars, decks) growing with it; the Generate dialog keeps the
+	// length, width and decks in the style's ideal ratio. false: the parts
+	// keep their size and the hull is stretched round them, which can come
+	// out odd.
 	bool	scaleParts = true;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
@@ -99,6 +101,10 @@ struct PlanGenStyle
 };
 // The styles of a kind ("building" or "ship"), or of both.
 QList<PlanGenStyle>	PlanGenStyles(const QString& kind = QString());
+// A style's own size for a seed, its ideal proportions: length (x) and
+// width (y) in feet and its decks. False for a style not known.
+bool	PlanGenStyleSize(const QString& kind, const QString& style, quint32 seed, double& lengthFeet, double& widthFeet,
+		int& decks);
 
 struct PlanGenResult
 {

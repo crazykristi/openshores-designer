@@ -2,6 +2,7 @@
 // shipgen designer - draw a ship with triangles and turn it into a blueprint.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+#include <memory>
 #include "mesh.h"
 #include "designerwindow.h"
 #include "effects.h"
@@ -3965,16 +3966,60 @@ void DesignerWindow::OnGenerate()
 	form->addRow("Length", length);
 	form->addRow("Width", width);
 	form->addRow("Floors or decks", decks);
-	QCheckBox* scaleParts = new QCheckBox("Scale the style with the size");
+	QCheckBox* scaleParts = new QCheckBox("Keep the style's proportions");
 	scaleParts->setChecked(true);
-	scaleParts->setToolTip("With a length or width set, the style is drawn at its own size and scaled to it: its "
-			"pods, hangars, towers and decks grow or shrink with it, the halls and ladders keep their size.");
-	QLabel* scaleWarning = new QLabel("Off: the hull is stretched to the size while the style's parts keep theirs. "
-			"This can give odd results.");
+	scaleParts->setToolTip("Each style has an ideal length, width and number of decks. While this is ticked, changing "
+			"one of them changes the others to keep that ratio, and the style's pods, hangars, towers and decks grow "
+			"or shrink with the size; the halls and ladders keep theirs.");
+	QLabel* scaleWarning = new QLabel("Off: length, width and decks are set apart, and the hull is stretched to "
+			"them while the style's parts keep their size. This can give odd results.");
 	scaleWarning->setWordWrap(true);
 	scaleWarning->setStyleSheet("color: #b8860b;");
 	scaleWarning->setVisible(false);
 	connect(scaleParts, &QCheckBox::toggled, scaleWarning, [scaleWarning](bool on) { scaleWarning->setVisible(!on); });
+	// The ratio kept: from the style's own size for the seed. One change at
+	// a time: the others are set without starting their own.
+	std::shared_ptr<bool> linking = std::make_shared<bool>(false);
+	auto keepRatio = [=](int from) {
+		if(!scaleParts->isChecked() || *linking)
+			return;
+		double l = 0, w = 0;
+		int n = 0;
+		if(!PlanGenStyleSize(kind->currentData().toString(), style->currentData().toString(), quint32(seed->value()), l, w, n)
+				|| l <= 0 || w <= 0)
+			return;
+		const double unit = metric ? 0.3048 : 1.0;	// Feet in the unit shown.
+		double k = 0;
+		if(from == 0)
+			k = length->value() * unit / l;
+		else if(from == 1)
+			k = width->value() * unit / w;
+		else
+			k = double(decks->value()) / n;
+		*linking = true;
+		if(k <= 0)
+		{
+			length->setValue(0);
+			width->setValue(0);
+			decks->setValue(0);
+		}
+		else
+		{
+			if(from != 0)
+				length->setValue(l * k / unit);
+			if(from != 1)
+				width->setValue(w * k / unit);
+			if(from != 2)
+				decks->setValue(qBound(1, int(std::round(n * k)), decks->maximum()));
+		}
+		*linking = false;
+	};
+	connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, [=]() { keepRatio(0); });
+	connect(width, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, [=]() { keepRatio(1); });
+	connect(decks, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() { keepRatio(2); });
+	connect(style, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { keepRatio(0); });
+	connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() { keepRatio(0); });
+	connect(scaleParts, &QCheckBox::toggled, &dialog, [=](bool on) { if(on) keepRatio(0); });
 	form->addRow("", scaleParts);
 	form->addRow("", scaleWarning);
 	form->addRow("Seeds to try", tries);

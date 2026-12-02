@@ -1679,9 +1679,16 @@ int cmdGeneratePlan(const QStringList& args)
 	if(list)
 	{
 		for(const PlanGenStyle& st : PlanGenStyles())
+		{
+			double l = 0, w = 0;
+			int d = 0;
+			const bool sized = PlanGenStyleSize(st.kind, st.key, settings.seed, l, w, d);
 			out() << st.kind << " " << st.key << ": " << st.label << ". " << st.description << " (for "
 				  << st.purpose << (st.look.isEmpty() ? QString() : ", look " + st.look)
-				  << (st.console.isEmpty() ? QString() : ", consoles " + st.console) << ")\n";
+				  << (st.console.isEmpty() ? QString() : ", consoles " + st.console)
+				  << (sized ? QString(", its own size %1 x %2 ft, %3 decks").arg(qRound(l)).arg(qRound(w)).arg(d) : QString())
+				  << ")\n";
+		}
 		return 0;
 	}
 	if(outFile.isEmpty())

@@ -833,9 +833,11 @@ void StyleWind(Canvas& cv, const StyleInput& in)
 	cv.industry = "wind power plant";
 	const int bW = rng.Int(26, 32), bD = 14;
 	const int masts = in.s->towers > 0 ? qBound(1, in.s->towers, 8) : rng.Int(3, 5);
-	const int H = in.s->decks > 0 ? qMax(4, in.s->decks) : rng.Int(10, 13);
-	const int B = rng.Int(5, 6);					// Blade length, cells.
+	// Long blades (the user found them stubby, 2026-12-02): about 45 ft,
+	// a cell thick (the hull takes nothing thinner).
+	const int B = qMax(6, int(std::round(rng.Range(40, 50) / in.cellFeet)));	// Blade length, cells.
 	const int Bv = qMax(2, int(std::round(B * in.cellFeet / 12.0)));		// The same in decks.
+	const int H = in.s->decks > 0 ? qMax(Bv + 3, in.s->decks) : qMax(Bv + 3, rng.Int(10, 13));
 	const int S = 2 * B + 4;
 	const int my = qMax(bD / 2, B + 1);
 	// The battery hall behind it: the battery for what the turbines make
@@ -853,8 +855,8 @@ void StyleWind(Canvas& cv, const StyleInput& in)
 		cv.Solid(0, H - 1, Rect(mx, my, mx + 1, my + 1));
 		cv.Solid(H - 1, H - 1, Rect(mx - 2, my, mx + 2, my + 1));			// The nacelle.
 		const int bx = mx + 2;
-		cv.Solid(H - 1, H - 1, Rect(bx, my - B, bx + 1, my + 1 + B));		// Blades across.
-		cv.Solid(H, H + Bv - 1, Rect(bx, my, bx + 1, my + 1));				// Up,
+		cv.Solid(H - 1, H - 1, Rect(bx, my - B, bx + 1, my + 1 + B));		// Blades across,
+		cv.Solid(H, H + Bv - 1, Rect(bx, my, bx + 1, my + 1));				// up,
 		cv.Solid(H - 1 - Bv, H - 2, Rect(bx, my, bx + 1, my + 1));			// and down.
 		cv.ExtraPaint(tips, H - 1, Rect(bx, my - B, bx + 1, my - B + 1));
 		cv.ExtraPaint(tips, H - 1, Rect(bx, my + B, bx + 1, my + B + 1));

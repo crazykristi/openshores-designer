@@ -1970,6 +1970,117 @@ bool ShrinkBox(Canvas& cv, Canvas::BoxRec& b, int in, int front, double chamfer,
 // kept to where nothing stands above the roof already.
 struct Roof { int deck; double x0, y0, x1, y1, chamfer; };
 
+// Everything moved (dx, dy) cells, the footprint that much bigger on each
+// side: room round a building for what stands against its walls.
+void GrowCanvas(Canvas& cv, int m)
+{
+	const QPointF off(m, m);
+	auto poly = [&](QPolygonF p) { p.translate(off); return p; };
+	for(DeckSpec& ds : cv.decks)
+	{
+		for(QPolygonF& p : ds.hull)
+			p.translate(off);
+		for(QPolygonF& p : ds.solid)
+			p.translate(off);
+		for(QRect& r : ds.corridors)
+			r.translate(m, m);
+	}
+	for(Core& c : cv.cores)
+	{
+		c.x += m;
+		c.y += m;
+	}
+	for(Canvas::Passage& g : cv.passages)
+		g.from += QPoint(m, m);
+	cv.entrance += off;
+	for(Canvas::Bay& b : cv.bays)
+		b.cells.translate(m, m);
+	for(Canvas::BoxRec& b : cv.boxes)
+	{
+		b.x0 += m;
+		b.x1 += m;
+		b.y0 += m;
+		b.y1 += m;
+	}
+	for(QPair<int, QPolygonF>& a : cv.accent)
+		a.second = poly(a.second);
+	for(Canvas::Extra& e : cv.extras)
+		for(QPair<int, QPolygonF>& a : e.areas)
+			a.second = poly(a.second);
+	cv.W += 2 * m;
+	cv.D += 2 * m;
+}
+
+// Gothic (the user wanted its arches, 2026-12-02): flying buttresses along
+// the long walls of the ground boxes, a pier two cells out every few cells,
+// joined to the wall high up, so that an arch stands open under each, a
+// pinnacle on each pier.
+int GothicButtresses(Canvas& cv)
+{
+	QList<Canvas::BoxRec> walls;
+	for(const Canvas::BoxRec& b : cv.boxes)
+		if(RoomedDeck(cv, b.deck) && b.x1 - b.x0 >= 8)
+			walls << b;
+	if(walls.isEmpty())
+		return 0;
+	GrowCanvas(cv, 3);
+	for(Canvas::BoxRec& b : walls)
+	{
+		b.x0 += 3;
+		b.x1 += 3;
+		b.y0 += 3;
+		b.y1 += 3;
+	}
+	auto in = [&](int d, const QPointF& p) { return d >= 0 && d < cv.decks.size() && InsideAny(cv.decks.at(d).hull, p); };
+	int piers = 0;
+	QSet<QPair<int, QPoint> > used;
+	for(const Canvas::BoxRec& b : walls)
+		for(int side = 0; side < 2; ++side)
+		{
+			const double wallY = side ? b.y1 - .5 : b.y0 + .5;
+			const double py0 = side ? b.y1 + 1 : b.y0 - 2;		// The pier's cell row.
+			const double by0 = side ? b.y1 : b.y0 - 1;			// The arch's, between it and the wall.
+			for(double x = b.x0 + 2; x + 1 <= b.x1 - 2; x += 4)
+			{
+				const QPointF pier(x + .5, py0 + .5), arch(x + .5, by0 + .5), wall(x + .5, wallY);
+				// It stands on the ground, or on a lower roof, at the foot of
+				// this wall: the wall starts on this deck.
+				const int d = b.deck;
+				if(in(d, pier) || in(d, arch) || (d > 0 && (in(d - 1, wall) && !in(d - 1, pier))))
+					continue;
+				if(d > 0 && !(in(d - 1, pier) && in(d - 1, arch)))
+					continue;
+				int h = 0;
+				while(in(d + h, wall) && !in(d + h, pier))
+					++h;
+				if(h < 3 || used.contains(qMakePair(d, QPoint(int(x), int(py0)))))
+					continue;
+				bool clear = true;
+				for(const Canvas::Passage& g : cv.passages)
+					clear = clear && (d > 0 || std::abs(g.from.x() - x) > 2);
+				if(!clear)
+					continue;
+				used.insert(qMakePair(d, QPoint(int(x), int(py0))));
+				const int top = d + h - 1;
+				const int joinLo = h >= 4 ? top - 1 : top;
+				cv.Solid(d, top, Rect(x, py0, x + 1, py0 + 1));
+				cv.Solid(joinLo, top, Rect(x, by0, x + 1, by0 + 1));
+				if(top + 1 >= cv.decks.size())
+				{
+					cv.decks.resize(top + 2);
+					cv.decks.last().rooms = false;
+				}
+				if(!in(top + 1, pier))
+				{
+					cv.Solid(top + 1, top + 1, Rect(x, py0, x + 1, py0 + 1));
+					cv.ExtraPaint(RolePaint("bands"), top + 1, Rect(x, py0, x + 1, py0 + 1));
+				}
+				++piers;
+			}
+		}
+	return piers;
+}
+
 void DressForLook(Canvas& cv, const LookShape& look, Rng& rng, int stairCells, QStringList& log)
 {
 	if(look.windows)
@@ -2033,6 +2144,9 @@ void DressForLook(Canvas& cv, const LookShape& look, Rng& rng, int stairCells, Q
 				cv.ExtraPaint(RolePaint(rng.Chance(.5) ? "bands" : "accent"), b.deck,
 						back ? Rect(x, b.y1 - 1, x + w, b.y1) : Rect(x, b.y0, x + w, b.y0 + 1));
 			}
+	if(look.roof && QLatin1String(look.roof) == QLatin1String("pinnacles"))
+		if(const int piers = GothicButtresses(cv))
+			log << QString("Flying buttresses along the walls, an arch under each: %1.").arg(piers);
 	if(!look.roof)
 		return;
 	// The roofs: boxes on floors with rooms with nothing on the deck above

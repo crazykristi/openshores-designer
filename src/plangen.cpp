@@ -891,7 +891,11 @@ void StyleSolar(Canvas& cv, const StyleInput& in)
 	cv.Solid(H - 2, H - 1, Oct(fx, fy, 3));
 	for(int d = H - 2; d < H; ++d)
 		cv.ExtraPaint(PaintArgs("Receiver glow", "#ffc861", 200, .2, 1), d, Oct(fx, fy, 3));
-	const QJsonObject mirror = PaintArgs("Mirror", "#a9bccc", 900, .9);
+	// Dark blue glass, as a field of heliostats looks from above; the
+	// tower in the building's own trim, so that the plant is one piece.
+	for(int d = 0; d < H - 2; ++d)
+		cv.ExtraPaint(QJsonObject{ { "role", "bands" } }, d, Oct(fx, fy, 2));
+	const QJsonObject mirror = PaintArgs("Mirror glass", "#2c4a6e", 900, .8);
 	for(int k = 0; k < rings; ++k)
 	{
 		const double Rk = R0 + step * k;

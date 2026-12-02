@@ -424,13 +424,13 @@ void StyleCourtyard(Canvas& cv, const StyleInput& in)
 		if(north)
 			cv.Box(d, 0, cv.D - wd, cv.W, cv.D);
 		// A corridor down the middle of each wing, meeting at the corners.
-		const int far = cv.W - wd + r;
-		cv.Corridor(d, r, r, east ? far + 1 : cv.W - 4, r + 1);
+		const int eastRow = cv.W - wd + r;
+		cv.Corridor(d, r, r, east ? eastRow + 1 : cv.W - 4, r + 1);
 		cv.Corridor(d, r, r, r + 1, north ? cv.D - wd + r + 1 : cv.D - 4);
 		if(east)
-			cv.Corridor(d, far, r, far + 1, north ? cv.D - wd + r + 1 : cv.D - 4);
+			cv.Corridor(d, eastRow, r, eastRow + 1, north ? cv.D - wd + r + 1 : cv.D - 4);
 		if(north)
-			cv.Corridor(d, r, cv.D - wd + r, far + 1, cv.D - wd + r + 1);
+			cv.Corridor(d, r, cv.D - wd + r, eastRow + 1, cv.D - wd + r + 1);
 	}
 	cv.bandDecks << 0 << F - 1;
 	if(pavilions)
@@ -3824,13 +3824,13 @@ struct Builder
 						continue;
 					// Towards the hull: a cell beside the outside or a cut cell,
 					// or one more on the way to such a cell.
-					bool near = false;
-					for(int sd = 0; sd < 4 && !near; ++sd)
-						near = OuterWall(d, q, sd) || (round == 0 && !Whole(d, q + kSteps[sd]) && !mine.contains(q + kSteps[sd]));
-					for(int sd = 0; sd < 4 && !near && round == 0; ++sd)
-						for(int sd2 = 0; sd2 < 4 && !near; ++sd2)
-							near = OuterWall(d, q + kSteps[sd], sd2) && Whole(d, q + kSteps[sd]) && !taken.contains(q + kSteps[sd]);
-					if(near)
+					bool byHull = false;
+					for(int sd = 0; sd < 4 && !byHull; ++sd)
+						byHull = OuterWall(d, q, sd) || (round == 0 && !Whole(d, q + kSteps[sd]) && !mine.contains(q + kSteps[sd]));
+					for(int sd = 0; sd < 4 && !byHull && round == 0; ++sd)
+						for(int sd2 = 0; sd2 < 4 && !byHull; ++sd2)
+							byHull = OuterWall(d, q + kSteps[sd], sd2) && Whole(d, q + kSteps[sd]) && !taken.contains(q + kSteps[sd]);
+					if(byHull)
 						add << q;
 				}
 			if(add.isEmpty())

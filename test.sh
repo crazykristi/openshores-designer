@@ -3321,6 +3321,38 @@ PY
 		echo "  FAIL  generated vehicle bays or transporter rooms"
 		grep -h 'No room\|Errors' "$WORK/gen/bays.txt" "$WORK/gen/bays-build.txt" | head -4
 	fi
+	# Styles scaled to a size asked for (the user, 2026-12-02): a cruiser at
+	# twice its length has twice the decks, still builds and walks as one;
+	# --no-scale keeps the style's three decks. Holographic panels: the desks
+	# see-through and glowing, an emitter pad under them.
+	scaled=1
+	"$SHIPGEN" generate-plan "$WORK/gen/big.json" --kind ship --style cruiser --seed 1 --length 420 --tries 1 --builds 0 > "$WORK/gen/big.txt" 2>&1 || scaled=0
+	grep -q 'The style scaled to the size asked for' "$WORK/gen/big.txt" || scaled=0
+	"$SHIPGEN" build-plan "$WORK/gen/big.json" --out "$WORK/gen/big.SoH" > "$WORK/gen/big-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/big-build.txt" || scaled=0
+	"$SHIPGEN" path-check "$WORK/gen/big.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || scaled=0
+	"$SHIPGEN" generate-plan "$WORK/gen/bigoff.json" --kind ship --style cruiser --seed 1 --length 420 --no-scale --tries 1 --builds 0 > /dev/null 2>&1 || scaled=0
+	"$SHIPGEN" generate-plan "$WORK/gen/holo.json" --kind ship --style wedge --console lcars --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 || scaled=0
+	python3 - "$WORK/gen" <<'PY' || scaled=0
+import json, sys
+g = sys.argv[1]
+assert json.load(open(g + '/big.json'))['decks'] == 6
+assert json.load(open(g + '/bigoff.json'))['decks'] == 3
+p = json.load(open(g + '/holo.json')); p['consoleHolo'] = True
+json.dump(p, open(g + '/holo.json', 'w'))
+PY
+	"$SHIPGEN" build-plan "$WORK/gen/holo.json" --out "$WORK/gen/holo.SoH" > "$WORK/gen/holo-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/holo-build.txt" || scaled=0
+	desk=$("$SHIPGEN" parts "$WORK/gen/holo.SoH" 2>&1 | grep -m1 'Mesh  \[Bridge 1\]' | awk '{print $1}')
+	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | grep -q 'slot 4 .*opacity 0.60  self-lit 1.00' || scaled=0
+	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | grep -q 'opacity 0.10  self-lit 1.00' || scaled=0
+	if [ $scaled = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    styles scaled to the length asked for (or not, with --no-scale); holographic desk panels"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  scaled styles or holographic desk panels"
+	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are
 	# painted, so both colours stay (the top and the bottom) and the sides

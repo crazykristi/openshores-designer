@@ -1666,6 +1666,7 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--no-sick-bay")				settings.sickBay = false;
 		else if(a == "--no-weapons")				settings.weapons = false;
 		else if(a == "--no-shields")				settings.shields = false;
+		else if(a == "--no-scale")					settings.scaleParts = false;
 		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
 		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
 		else if(!a.startsWith("--") && outFile.isEmpty())	outFile = a;
@@ -1689,7 +1690,7 @@ int cmdGeneratePlan(const QStringList& args)
 				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
 				 "         [--bays none|ground|fighters|both] [--launchers] [--no-transporter] [--no-sick-bay]\n"
-				 "         [--no-weapons] [--no-shields]\n"
+				 "         [--no-weapons] [--no-shields] [--no-scale]\n"
 				 "       or: shipgen generate-plan --list\n";
 		return 2;
 	}
@@ -3460,7 +3461,8 @@ void usage()
 			 "                    [--console <bridge style>] [--tries <n>] [--builds <n>]  a plan from a seed, a style and a\n"
 			 "                    purpose; --list: the styles. Ships: [--bays none|ground|fighters|both] vehicle bays\n"
 			 "                    (else the style's), [--launchers] fighter launchers and a recovery runway,\n"
-			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them\n";
+			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them;\n"
+			 "                    --no-scale: a length or width set stretches the hull, the style's parts keep their size\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
 	out() << "                     [--texture <file.png|#rrggbb>]... [--paint <mode>] [--paint-scale <feet>]\n";
 	out() << "                     [--scale <n>] [--faces <n>]\n";

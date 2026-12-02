@@ -213,6 +213,9 @@ QJsonArray PlanToolDefinitions()
 		p["sickBay"] = Prop("boolean", "Ships: a sick bay with its medic station (default true); false: none.");
 		p["weapons"] = Prop("boolean", "Ships: a weapon bay with fire control and its weapons (default true); false: none.");
 		p["shields"] = Prop("boolean", "Ships: shields and their station (default true); false: none.");
+		p["scaleParts"] = Prop("boolean", "With a length or width set: the style is drawn at its own size and scaled to "
+				"it, its parts and decks growing with it (default true); false: the parts keep their size and the hull "
+				"is stretched round them, which can come out odd.");
 		p["tries"] = Prop("integer", "Seeds tried, from 'seed' up (default 6); the best is kept.");
 		p["builds"] = Prop("integer", "How many of the best tries are built and checked (default 2, about 10 to 20 s each; 0: none).");
 		tools << Tool("generate_plan", "Makes a whole plan from a style, a purpose and a seed, in place of the one open (the "
@@ -2854,6 +2857,7 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.sickBay = args.value("sickBay").toBool(true);
 	st.weapons = args.value("weapons").toBool(true);
 	st.shields = args.value("shields").toBool(true);
+	st.scaleParts = args.value("scaleParts").toBool(true);
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);
 	const PlanGenResult gen = GeneratePlan(st);

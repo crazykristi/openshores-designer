@@ -3965,6 +3965,18 @@ void DesignerWindow::OnGenerate()
 	form->addRow("Length", length);
 	form->addRow("Width", width);
 	form->addRow("Floors or decks", decks);
+	QCheckBox* scaleParts = new QCheckBox("Scale the style with the size");
+	scaleParts->setChecked(true);
+	scaleParts->setToolTip("With a length or width set, the style is drawn at its own size and scaled to it: its "
+			"pods, hangars, towers and decks grow or shrink with it, the halls and ladders keep their size.");
+	QLabel* scaleWarning = new QLabel("Off: the hull is stretched to the size while the style's parts keep theirs. "
+			"This can give odd results.");
+	scaleWarning->setWordWrap(true);
+	scaleWarning->setStyleSheet("color: #b8860b;");
+	scaleWarning->setVisible(false);
+	connect(scaleParts, &QCheckBox::toggled, scaleWarning, [scaleWarning](bool on) { scaleWarning->setVisible(!on); });
+	form->addRow("", scaleParts);
+	form->addRow("", scaleWarning);
 	form->addRow("Seeds to try", tries);
 	form->addRow("Of those, build and check", builds);
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -3991,6 +4003,7 @@ void DesignerWindow::OnGenerate()
 	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
 	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();
 	settings.decks = decks->value();
+	settings.scaleParts = scaleParts->isChecked();
 	settings.tries = tries->value();
 	settings.builds = builds->value();
 	settings.keepDesigns = true;

@@ -75,6 +75,11 @@ struct PlanGenSettings
 	bool	sickBay = true;
 	bool	weapons = true;
 	bool	shields = true;
+	// A length or width set: the style is drawn at its own size and scaled
+	// to it, its parts (pods, hangars, decks) growing with it (the user,
+	// 2026-12-02). false: the parts keep their size and the hull is
+	// stretched round them, which can come out odd.
+	bool	scaleParts = true;
 	int		tries = 6;			// Seeds tried: seed, seed + 1, ...
 	int		builds = 2;			// The best plans (by their own score) built and checked; 0: none.
 	// Keep each built plan's blueprint in the result's options (to show

@@ -2187,6 +2187,157 @@ void DressForLook(Canvas& cv, const LookShape& look, Rng& rng, int stairCells, Q
 		log << QString("On the roofs, for the look: %1 (%2).").arg(kind).arg(placed);
 }
 
+// The style drawn at its own size, scaled to the size asked for (the user,
+// 2026-12-02): kx along x, ky along y, its decks to 'deckCount' (each new
+// deck a copy of the one it comes from). The hull, pods, hangars and paint
+// grow with it; the halls keep their width and the ladders and stairs their
+// size, each kept as far from its hall as it was, so that they still meet.
+void ScaleCanvas(Canvas& cv, double kx, double ky, int deckCount)
+{
+	const int n = qMax(1, cv.decks.size());
+	const int T = qMax(1, deckCount);
+	auto src = [&](int t) { return qMin(n - 1, t * n / T); };
+	auto sx = [&](double x) { return x * kx; };
+	auto sy = [&](double y) { return y * ky; };
+	auto poly = [&](const QPolygonF& p) {
+		QPolygonF q;
+		for(const QPointF& pt : p)
+			q << QPointF(sx(pt.x()), sy(pt.y()));
+		return q;
+	};
+	// A hall: along its length scaled, across it its width kept, about its
+	// scaled middle. A one-cell piece (of a ring, a round hall) covers the
+	// cells it scales to, so that the pieces still touch.
+	auto hall = [&](const QRect& r) {
+		const bool alongX = r.width() > r.height(), alongY = r.height() > r.width();
+		const int x0 = int(std::floor(sx(r.left()))), x1 = int(std::ceil(sx(r.right() + 1))) - 1;
+		const int y0 = int(std::floor(sy(r.top()))), y1 = int(std::ceil(sy(r.bottom() + 1))) - 1;
+		if(!alongX && !alongY && r.width() > 1)
+		{
+			const int cx = int(std::floor(sx(r.center().x() + .5))) - r.width() / 2;
+			const int cy = int(std::floor(sy(r.center().y() + .5))) - r.height() / 2;
+			return QRect(cx, cy, r.width(), r.height());
+		}
+		if(alongX)
+		{
+			const int cy = int(std::floor(sy(r.top() + r.height() / 2.0))) - r.height() / 2;
+			return QRect(QPoint(x0, cy), QPoint(x1, cy + r.height() - 1));
+		}
+		if(alongY)
+		{
+			const int cx = int(std::floor(sx(r.left() + r.width() / 2.0))) - r.width() / 2;
+			return QRect(QPoint(cx, y0), QPoint(cx + r.width() - 1, y1));
+		}
+		return QRect(QPoint(x0, y0), QPoint(qMax(x0, x1), qMax(y0, y1)));
+	};
+	// A cell near a hall keeps its distance from the hall's side (the
+	// nearest hall on that deck); else it is scaled.
+	auto keepBy = [&](int deck, const QPoint& c) {
+		const DeckSpec& ds = cv.decks.at(qBound(0, deck, n - 1));
+		int best = -1, bestD = 4;
+		for(int i = 0; i < ds.corridors.size(); ++i)
+		{
+			const QRect& r = ds.corridors.at(i);
+			const int dx = c.x() < r.left() ? r.left() - c.x() : c.x() > r.right() ? c.x() - r.right() : 0;
+			const int dy = c.y() < r.top() ? r.top() - c.y() : c.y() > r.bottom() ? c.y() - r.bottom() : 0;
+			if(dx + dy < bestD)
+			{
+				bestD = dx + dy;
+				best = i;
+			}
+		}
+		QPoint out(int(std::floor(sx(c.x() + .5))), int(std::floor(sy(c.y() + .5))));
+		if(best < 0)
+			return out;
+		const QRect& r = ds.corridors.at(best);
+		const QRect h = hall(r);
+		// Across the hall (or both ways for a short piece): the same offset
+		// from its side.
+		if(r.width() <= r.height() || c.x() < r.left() || c.x() > r.right())
+			out.setX(c.x() < r.left() ? h.left() - (r.left() - c.x()) : c.x() > r.right() ? h.right() + (c.x() - r.right())
+					: qBound(h.left(), h.left() + (c.x() - r.left()), h.right()));
+		if(r.height() <= r.width() || c.y() < r.top() || c.y() > r.bottom())
+			out.setY(c.y() < r.top() ? h.top() - (r.top() - c.y()) : c.y() > r.bottom() ? h.bottom() + (c.y() - r.bottom())
+					: qBound(h.top(), h.top() + (c.y() - r.top()), h.bottom()));
+		return out;
+	};
+
+	Canvas out = cv;
+	out.W = qMax(4, int(std::round(cv.W * kx)));
+	out.D = qMax(4, int(std::round(cv.D * ky)));
+	out.decks.clear();
+	out.decks.resize(T);
+	for(int t = 0; t < T; ++t)
+	{
+		const DeckSpec& from = cv.decks.at(src(t));
+		DeckSpec& to = out.decks[t];
+		to.rooms = from.rooms;
+		for(const QPolygonF& p : from.hull)
+			to.hull << poly(p);
+		for(const QPolygonF& p : from.solid)
+			to.solid << poly(p);
+		for(const QRect& r : from.corridors)
+			to.corridors << hall(r);
+	}
+	auto firstOf = [&](int d) { for(int t = 0; t < T; ++t) if(src(t) >= d) return t; return T - 1; };
+	auto lastOf = [&](int d) { for(int t = T - 1; t >= 0; --t) if(src(t) <= d) return t; return 0; };
+	out.cores.clear();
+	for(const Core& c : cv.cores)
+	{
+		Core k = c;
+		const QPoint at = keepBy(c.deckLo, QPoint(c.x, c.y));
+		k.x = at.x();
+		k.y = at.y();
+		k.deckLo = firstOf(c.deckLo);
+		k.deckHi = qMax(k.deckLo, lastOf(c.deckHi));
+		out.cores << k;
+	}
+	out.passages.clear();
+	for(const Canvas::Passage& g : cv.passages)
+		for(int t = 0; t < T; ++t)
+			if(src(t) == g.deck && (t == firstOf(g.deck)))
+				out.passages << Canvas::Passage{ t, keepBy(g.deck, g.from), g.step };
+	out.entrance = QPointF(sx(cv.entrance.x()), sy(cv.entrance.y()));
+	out.bays.clear();
+	for(const Canvas::Bay& b : cv.bays)
+	{
+		// Its size scaled, its side by the hall kept by the hall.
+		Canvas::Bay k = b;
+		const QPoint a = keepBy(b.deck, b.cells.topLeft()), z = keepBy(b.deck, b.cells.bottomRight());
+		const int w = qMax(b.cells.width(), int(std::round(b.cells.width() * kx)));
+		const int h = qMax(b.cells.height(), int(std::round(b.cells.height() * ky)));
+		QRect r(a, QSize(w, h));
+		if(b.outSide == TRI_S || b.outSide == TRI_W)
+			r.moveBottomRight(QPoint(b.outSide == TRI_W ? a.x() + b.cells.width() - 1 : z.x(), z.y()));
+		k.cells = r;
+		k.deck = firstOf(b.deck);
+		out.bays << k;
+	}
+	out.boxes.clear();
+	for(const Canvas::BoxRec& b : cv.boxes)
+		for(int t = 0; t < T; ++t)
+			if(src(t) == b.deck)
+				out.boxes << Canvas::BoxRec{ t, sx(b.x0), sy(b.y0), sx(b.x1), sy(b.y1), b.chamfer * qMin(kx, ky), b.index };
+	out.accent.clear();
+	for(const QPair<int, QPolygonF>& a : cv.accent)
+		for(int t = 0; t < T; ++t)
+			if(src(t) == a.first)
+				out.accent << qMakePair(t, poly(a.second));
+	for(Canvas::Extra& e : out.extras)
+	{
+		QList<QPair<int, QPolygonF> > areas;
+		for(const QPair<int, QPolygonF>& a : e.areas)
+			for(int t = 0; t < T; ++t)
+				if(src(t) == a.first)
+					areas << qMakePair(t, poly(a.second));
+		e.areas = areas;
+	}
+	out.bandDecks.clear();
+	for(int d : cv.bandDecks)
+		out.bandDecks << lastOf(d);
+	cv = out;
+}
+
 struct StyleDef
 {
 	PlanGenStyle	info;
@@ -4831,8 +4982,37 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		in.s = &varied;
 	}
 	Canvas cv;
-	style.fill(cv, in);
 	QStringList dressLog;
+	// A size asked for: the style at its own size, scaled to it (its parts
+	// grow with it), unless that is turned off (the parts keep their size,
+	// the hull is stretched round them). The rockets and the Expanse towers
+	// scale with their width already.
+	const bool ownScale = style.info.key == "tailsitter" || style.info.key == "expanse";
+	if(s.scaleParts && !ownScale && (s.lengthFeet > 0 || s.widthFeet > 0))
+	{
+		PlanGenSettings natural = *in.s;
+		natural.lengthFeet = natural.widthFeet = 0;
+		natural.decks = 0;
+		StyleInput nin = in;
+		nin.s = &natural;
+		style.fill(cv, nin);
+		const double wantW = s.lengthFeet > 0 ? s.lengthFeet / plan.cellFeet : 0;
+		const double wantD = s.widthFeet > 0 ? s.widthFeet / plan.cellFeet : 0;
+		double kx = wantW > 0 ? wantW / qMax(1, cv.W) : 0, ky = wantD > 0 ? wantD / qMax(1, cv.D) : 0;
+		if(kx <= 0)
+			kx = ky;
+		if(ky <= 0)
+			ky = kx;
+		const int deckCount = s.decks > 0 ? s.decks : qMax(1, int(std::round(cv.decks.size() * std::sqrt(kx * ky))));
+		if(std::fabs(kx - 1) > .02 || std::fabs(ky - 1) > .02 || deckCount != cv.decks.size())
+		{
+			ScaleCanvas(cv, kx, ky, deckCount);
+			dressLog << QString("The style scaled to the size asked for: %1 times along, %2 across, %3 decks.")
+					.arg(kx, 0, 'f', 2).arg(ky, 0, 'f', 2).arg(deckCount);
+		}
+	}
+	else
+		style.fill(cv, in);
 	const QString look = s.look.isEmpty() ? style.info.look : s.look;
 	if(building)
 		if(const LookShape* shape = FindLookShape(look))

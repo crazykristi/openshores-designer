@@ -4,6 +4,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "triplan.h"
+#include "texcompress.h"
 
 #include <QSet>
 #include <QMap>
@@ -2299,6 +2300,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["consoleHolo"] = true;
 	if(!statusDisplays)
 		root["statusDisplays"] = false;
+	if(textureCompression != "auto")
+		root["textureCompression"] = textureCompression;
 	if(deskHeightFeet > 0)
 		root["deskHeight"] = deskHeightFeet;
 	{
@@ -2691,6 +2694,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 				o["textureOffsetY"] = std::round(p.texOffsetY * 100) / 100;
 			if(p.texOnce)
 				o["textureOnce"] = true;
+			if(!p.texCompression.isEmpty())
+				o["textureCompression"] = p.texCompression;
 			if(p.tint > 0.f)
 				o["tint"] = Rounded(p.tint);
 		}
@@ -2833,6 +2838,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.deskStanding = root["deskStanding"].toBool(false);
 	plan.consoleHolo = root["consoleHolo"].toBool(false);
 	plan.statusDisplays = root["statusDisplays"].toBool(true);
+	plan.textureCompression = root["textureCompression"].toString("auto");
+	if(!IsTexCompressionKey(plan.textureCompression, true))
+		plan.textureCompression = "auto";
 	plan.deskHeightFeet = root["deskHeight"].toDouble(0);
 	{
 		const QJsonObject hand = root["handModules"].toObject();
@@ -3202,6 +3210,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			p.texOffsetX = qBound(-10000.0, o["textureOffsetX"].toDouble(0.0), 10000.0);
 			p.texOffsetY = qBound(-10000.0, o["textureOffsetY"].toDouble(0.0), 10000.0);
 			p.texOnce = o["textureOnce"].toBool(false);
+			p.texCompression = o["textureCompression"].toString();
+			if(!IsTexCompressionKey(p.texCompression))
+				p.texCompression.clear();
 			p.tint = float(qBound(0.0, o["tint"].toDouble(0.0), 1.0));
 			plan.palette << p;
 		}

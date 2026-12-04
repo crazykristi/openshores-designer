@@ -190,6 +190,7 @@ private:
 	void		RefreshBrushedHull();
 	void		RefreshBrushInfo();
 	void		EditTexture(const std::function<void(PlanPaint&)>& change);
+	QImage		PaintPreviewImage(const PlanPaint& p) const;
 	void		RefreshDecks();
 	void		RefreshTitle();
 	void		ApplyDrawMode();
@@ -206,8 +207,10 @@ private:
 		PlanHull				hull;
 		QVector<QVector<bool> >	roomable;
 		AuScDesign*				design = 0;
+		QString					error;		// It failed (out of memory): what to say.
 	};
 	static void	RunShapeJob(ShapeJob& job, const PlanProgress& progress);
+	static void	RunShapeJobSteps(ShapeJob& job, const PlanProgress& progress);
 	void		ApplyShapeJob(ShapeJob& job);
 	void		ShapingDone();
 	// The plan changed: shape it after the pause, or mark the 3D view out of
@@ -382,6 +385,8 @@ private:
 	QDoubleSpinBox*	m_texOffsetY = 0;
 	QCheckBox*		m_texOnce = 0;
 	QSpinBox*		m_texTint = 0;
+	QPushButton*	m_texCompress = 0;		// PlanPaint::texCompression, with a preview (#26).
+	QPushButton*	m_planCompress = 0;		// TriPlan::textureCompression.
 	QPushButton*	m_brushOn = 0;
 	QComboBox*		m_brushShape = 0;
 	QDoubleSpinBox*	m_brushSize = 0;

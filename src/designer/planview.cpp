@@ -363,7 +363,12 @@ void PlanView::paintEvent(QPaintEvent*)
 	const int W = m_plan->Width(), D = m_plan->Depth();
 	const double s = m_plan->cellFeet;
 	const double cellPixels = s * m_scale;
-	const bool haveRoomable = m_mode != HullMode && m_mode != LineMode && m_mode != PaintMode && m_roomable.size() == m_plan->Decks();
+	// The roomable triangles fit the plan they were found for: after a resize
+	// (decks, or the width and depth) they wait for the next shaping. A
+	// stale grid read past its end (a crash, 4 Dec 2026).
+	const bool haveRoomable = m_mode != HullMode && m_mode != LineMode && m_mode != PaintMode &&
+			m_roomable.size() == m_plan->Decks() && m_deck >= 0 && m_deck < m_roomable.size() &&
+			m_roomable[m_deck].size() == W * D * 4;
 
 	// The grid area.
 	const QPointF g0 = ToScreen(m_plan->Corner(0, 0)), g1 = ToScreen(m_plan->Corner(W, D));

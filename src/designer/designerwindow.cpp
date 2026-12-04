@@ -8,6 +8,8 @@
 #include "effects.h"
 #include "folders.h"
 #include "texturepreview.h"
+#include "texcompressdialog.h"
+#include "texcompress.h"
 #include "updater.h"
 #include "interior.h"
 #include "plangen.h"
@@ -62,6 +64,8 @@
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QThread>
+#include <exception>
+#include <new>
 #include <QTreeWidget>
 #include <QTimer>
 #include <QUrl>
@@ -2453,6 +2457,14 @@ QWidget* DesignerWindow::MakePaintPage()
 	m_texTint = percent("How much of the colour itself is laid over the texture: 0 % shows the texture as it is, "
 			"100 % only the colour. The game mixes them this way.");
 	texForm->addRow("Colour over it:", m_texTint);
+	m_texCompress = new QPushButton;
+	m_texCompress->setToolTip("How this image is stored in the blueprint: fewer bits a pixel leave more room under "
+			"the game's size limit. Opens a preview of the image as it would be stored.");
+	texForm->addRow("Compression:", m_texCompress);
+	m_planCompress = new QPushButton;
+	m_planCompress->setToolTip("How the design's own texture images are stored, unless a colour picks its own: "
+			"the door and console pictures, decals and the images of colours left 'As the plan'.");
+	texForm->addRow("All images:", m_planCompress);
 	layout->addWidget(texture);
 	// A change to the procedural texture: made again from its recipe.
 	auto editProc = [this](const std::function<void(ProcTex&)>& change) {
@@ -2583,6 +2595,45 @@ QWidget* DesignerWindow::MakePaintPage()
 	});
 	connect(m_texTint, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
 		EditTexture([v](PlanPaint& p) { p.tint = float(v) / 100.f; });
+	});
+	connect(m_texCompress, &QPushButton::clicked, this, [this]() {
+		const int row = m_palette->currentRow();
+		if(row < 0 || row >= m_plan.palette.size())
+			return;
+		const PlanPaint& p = m_plan.palette.at(row);
+		const QImage image = PaintPreviewImage(p);
+		if(image.isNull())
+			return;
+		QString key = p.texCompression;
+		if(!PickTextureCompression(this, image, QString("Compression of '%1'").arg(p.name.isEmpty() ? p.colour.name()
+				: p.name), key, true, m_plan.textureCompression, false))
+			return;
+		EditTexture([key](PlanPaint& q) { q.texCompression = key; });
+	});
+	connect(m_planCompress, &QPushButton::clicked, this, [this]() {
+		// The selected colour's image as the sample, else the first one with
+		// an image, else a procedural panel texture.
+		QImage image;
+		const int row = m_palette->currentRow();
+		if(row >= 0 && row < m_plan.palette.size())
+			image = PaintPreviewImage(m_plan.palette.at(row));
+		for(int i = 0; image.isNull() && i < m_plan.palette.size(); ++i)
+			image = PaintPreviewImage(m_plan.palette.at(i));
+		if(image.isNull())
+		{
+			ProcTex tex;
+			DefaultProcTex("panels", tex);
+			image = MakeProcTex(tex);
+		}
+		QString key = m_plan.textureCompression;
+		if(!PickTextureCompression(this, image, "Compression of all texture images", key, false, QString(), true))
+			return;
+		if(key == m_plan.textureCompression)
+			return;
+		OnAboutToChange();
+		m_plan.textureCompression = key;
+		OnColourSelected(m_palette->currentRow());
+		OnPlanChanged(true);
 	});
 
 	connect(m_finishPreset, QOverload<int>::of(&QComboBox::activated), this, [this](int which) {
@@ -4769,8 +4820,27 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	// A blueprint (.SoH): its hull as it is, with its rooms and doors.
 	const bool blueprint = modelFile.endsWith(".soh", Qt::CaseInsensitive);
 	QThread* worker = QThread::create([&]() {
-		made = blueprint ? PlanFromBlueprint(modelFile, options, plan, notes, error)
-				: PlanFromModel(modelFile, options, plan, notes, error, &report);
+		// An exception here would end the program (std::terminate).
+		try
+		{
+			made = blueprint ? PlanFromBlueprint(modelFile, options, plan, notes, error)
+					: PlanFromModel(modelFile, options, plan, notes, error, &report);
+		}
+		catch(const std::bad_alloc&)
+		{
+			made = false;
+			error = "Not enough memory to read it.";
+		}
+		catch(const std::exception& e)
+		{
+			made = false;
+			error = QString("Reading it failed: %1").arg(e.what());
+		}
+		catch(...)
+		{
+			made = false;
+			error = "Reading it failed.";
+		}
 	});
 	// The progress shows in the task bar at the bottom of the window, which
 	// cannot be used meanwhile.
@@ -5534,7 +5604,30 @@ void DesignerWindow::RefreshTexture()
 	m_texOffsetY->setValue(Shown(p.texOffsetY));
 	m_texTint->setEnabled(textured);
 	m_texTint->setValue(qRound(p.tint * 100.f));
+	const bool ownImage = valid && (kind == "file" || kind == "proc");
+	m_texCompress->setEnabled(ownImage);
+	m_texCompress->setText(!ownImage ? QString("(game textures are not in the blueprint)") : p.texCompression.isEmpty()
+			? QString("As the plan (%1)...").arg(TexCompressionLabel(m_plan.textureCompression))
+			: TexCompressionLabel(p.texCompression) + "...");
+	m_planCompress->setText(TexCompressionLabel(m_plan.textureCompression) + "...");
 	m_updating = was;
+}
+
+// The colour's own texture image as the build would put it in the blueprint,
+// before compression (at most the game's 256 pixels a side); null for none
+// or a game texture.
+QImage DesignerWindow::PaintPreviewImage(const PlanPaint& p) const
+{
+	if(p.texLib >= 0 || p.texFile.isEmpty())
+		return QImage();
+	QImage image;
+	QString unused;
+	if(!LoadPaintImage(p.texFile, image, unused) || image.isNull())
+		return QImage();
+	const int most = AuDesignTex::MaxImageDimension();
+	if(image.width() > most || image.height() > most)
+		image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	return image;
 }
 
 void DesignerWindow::EditTexture(const std::function<void(PlanPaint&)>& change)
@@ -5547,7 +5640,8 @@ void DesignerWindow::EditTexture(const std::function<void(PlanPaint&)>& change)
 	const PlanPaint& old = m_plan.palette.at(row);
 	if(p.texLib == old.texLib && p.texFile == old.texFile && p.wrap == old.wrap && p.texFeet == old.texFeet &&
 			p.texRotate == old.texRotate && p.tint == old.tint && p.texHeightFeet == old.texHeightFeet &&
-			p.texOffsetX == old.texOffsetX && p.texOffsetY == old.texOffsetY && p.texOnce == old.texOnce)
+			p.texOffsetX == old.texOffsetX && p.texOffsetY == old.texOffsetY && p.texOnce == old.texOnce &&
+			p.texCompression == old.texCompression)
 		return;
 	OnAboutToChange();
 	m_plan.palette[row] = p;
@@ -5573,6 +5667,37 @@ void DesignerWindow::EditFinish(const std::function<void(PlanPaint&)>& change)
 }
 
 void DesignerWindow::RunShapeJob(ShapeJob& job, const PlanProgress& progress)
+{
+	// An exception on the worker thread ended the program (std::terminate:
+	// the lighthouse_v3 crashes, 4 Dec 2026); it is caught and said instead.
+	auto fail = [&job](const QString& why) {
+		ShapeJob empty;
+		empty.plan = job.plan;
+		empty.makeDesign = job.makeDesign;
+		delete job.design;
+		job = empty;
+		job.error = why;
+	};
+	try
+	{
+		RunShapeJobSteps(job, progress);
+	}
+	catch(const std::bad_alloc&)
+	{
+		fail("Not enough memory to shape this hull. Make the hull smaller, use fewer decks or a bigger cell size, "
+				"or choose a smoother hull style than angular.");
+	}
+	catch(const std::exception& e)
+	{
+		fail(QString("Shaping the hull failed: %1").arg(e.what()));
+	}
+	catch(...)
+	{
+		fail("Shaping the hull failed.");
+	}
+}
+
+void DesignerWindow::RunShapeJobSteps(ShapeJob& job, const PlanProgress& progress)
 {
 	job.hull = BuildPlanHull(job.plan, progress);
 	if(!job.hull.tris.isEmpty())
@@ -5639,6 +5764,15 @@ void DesignerWindow::RefreshBrushInfo()
 
 void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 {
+	if(!job.error.isEmpty())
+	{
+		delete job.design;
+		job.design = 0;
+		m_shapeStale = false;
+		m_hullInfo->setText(job.error);
+		m_status->setText(job.error);
+		return;
+	}
 	m_hull = job.hull;
 	m_hullShaped = !m_hull.tris.isEmpty();
 	// The roomable triangles fit the plan they were found for; after a
@@ -5717,8 +5851,9 @@ void DesignerWindow::ShapingDone()
 	std::shared_ptr<ShapeJob> job = m_shapeJob;
 	m_shapeJob.reset();
 	const qint64 ms = m_taskClock.elapsed();
+	const bool failed = !job->error.isEmpty();
 	ApplyShapeJob(*job);
-	EndTask(ms > 1500 ? QString("Shaped the hull in %1 s.").arg(ms / 1000.0, 0, 'f', 1) : QString());
+	EndTask(!failed && ms > 1500 ? QString("Shaped the hull in %1 s.").arg(ms / 1000.0, 0, 'f', 1) : QString());
 	if(m_shapeAgain)
 	{
 		if(m_autoRedraw)

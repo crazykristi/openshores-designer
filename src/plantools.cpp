@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "plantools.h"
+#include "texcompress.h"
 #include "plangen.h"
 #include "styleguide.h"
 #include "proctex.h"
@@ -255,6 +256,10 @@ QJsonArray PlanToolDefinitions()
 				"see-through glowing panel with the style's controls, over an emitter pad, the game's screen in it.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
+		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
+				"of the size limit: auto (the default: full colour, 256 colours near the limit), full (32-bit), 256, "
+				"64 or 16 colours (8-bit), grey (8-bit), 2 (two colours, 1-bit). Palette ones take -flat for no "
+				"dithering (256-flat). A colour's own textureCompression wins.");
 		{
 			QStringList keys;
 			QStringList what;
@@ -548,6 +553,9 @@ QJsonArray PlanToolDefinitions()
 									  "the facade wrap: a deck). Not for the sphere wrap.");
 		p["textureOffsetX"] = Prop("number", "Feet to move the texture along (0 if left out).");
 		p["textureOffsetY"] = Prop("number", "Feet to move the texture up (0 if left out).");
+		p["textureCompression"] = Prop("string", "How this colour's own image is stored (not for game textures): full, "
+				"256, 64, 16, grey or 2 (colours), palette ones with -flat for no dithering; empty: as the plan's "
+				"textureCompression.");
 		p["textureOnce"] = Prop("boolean", "One repeat up all the faces in this colour (from the lowest; the whole "
 								"hull if it is all this colour), so a line in the "
 								"texture (neon_strip) runs once along the ship instead of every repeat; textureOffsetY "
@@ -2094,6 +2102,8 @@ QString PaintSummary(const PlanPaint& p)
 	if(p.HasTexture() && (p.texHeightFeet > 0 || p.texOffsetX != 0 || p.texOffsetY != 0 || p.texOnce))
 		what << QString("repeat %1 ft high, moved %2, %3 ft%4").arg(p.texHeightFeet > 0 ? QString::number(p.texHeightFeet) : QString("as wide"))
 				.arg(p.texOffsetX).arg(p.texOffsetY).arg(p.texOnce ? ", once up its faces" : "");
+	if(!p.texCompression.isEmpty() && p.texLib < 0 && !p.texFile.isEmpty())
+		what << "stored as " + TexCompressionLabel(p.texCompression);
 	else if(!p.texFile.isEmpty())
 		what << "texture file " + p.texFile;
 	if(p.shine > 0 || p.reflect > 0)
@@ -2212,6 +2222,14 @@ PlanToolResult SetPaint(TriPlan& plan, const QJsonObject& args)
 		p.texOffsetY = qBound(-10000.0, NumArg(args, "textureOffsetY", 0), 10000.0);
 	if(Has(args, "textureOnce"))
 		p.texOnce = BoolArg(args, "textureOnce", false);
+	if(Has(args, "textureCompression"))
+	{
+		const QString c = StrArg(args, "textureCompression");
+		if(!c.isEmpty() && !IsTexCompressionKey(c))
+			throw Fail{ QString("textureCompression must be empty or one of %1 (palette ones with -flat).")
+					.arg(TexCompressionKeys().join(", ")) };
+		p.texCompression = c;
+	}
 	if(Has(args, "tint"))
 		p.tint = float(qBound(0.0, NumArg(args, "tint", 0), 1.0));
 	if(Has(args, "shine"))
@@ -2966,6 +2984,14 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.autoPaths = BoolArg(args, "autoPaths", plan.autoPaths);
 		else if(key == "statusDisplays")
 			plan.statusDisplays = BoolArg(args, "statusDisplays", plan.statusDisplays);
+		else if(key == "textureCompression")
+		{
+			const QString c = StrArg(args, "textureCompression");
+			if(!IsTexCompressionKey(c, true))
+				throw Fail{ QString("textureCompression must be auto or one of %1 (palette ones with -flat).")
+						.arg(TexCompressionKeys().join(", ")) };
+			plan.textureCompression = c;
+		}
 		else if(key == "consoleHolo")
 			plan.consoleHolo = BoolArg(args, "consoleHolo", plan.consoleHolo);
 		else if(key == "bridgeStyle")

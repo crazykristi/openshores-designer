@@ -3103,6 +3103,27 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  camouflage procedural texture"
 		cat "$WORK/plan/camo.txt" | head -3; grep -E 'slot 14|Errors' "$WORK/plan/camo-faces.txt" "$WORK/plan/camo-build.txt" | head -3
 	fi
+	# Texture compression (#26): a colour's image stored as 256 colours, the
+	# plan's other images as two colours; read back from the blueprint in
+	# those formats. The CLI says what the game reads back.
+	"$SHIPGEN" texcompress proc:camo 256 "$WORK/plan/tc-256.png" > "$WORK/plan/tc-256.txt" 2>&1
+	"$SHIPGEN" texcompress proc:camo 2-flat "$WORK/plan/tc-2.png" > "$WORK/plan/tc-2.txt" 2>&1
+	sed -e 's|"textureFile": "proc:camo"|"textureFile": "proc:camo", "textureCompression": "256"|' "$WORK/plan/camo.json" > "$WORK/plan/tc.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/plan/tc.json" --out "$WORK/plan/tc.SoH" > "$WORK/plan/tc-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/plan/tc.SoH" > "$WORK/plan/tc-faces.txt" 2>&1
+	if grep -q 'stored:   256 x 256, palette of .* 8 bits a pixel, 64 KB' "$WORK/plan/tc-256.txt" &&
+			grep -q 'stored:   256 x 256, 2 colours, 1 bit a pixel, 8.0 KB' "$WORK/plan/tc-2.txt" &&
+			! grep -q 'format changed' "$WORK/plan/tc-256.txt" "$WORK/plan/tc-2.txt" &&
+			grep -q 'Errors (0)' "$WORK/plan/tc-build.txt" && grep -q 'Textures stored compressed: 64 KB instead of 256 KB' "$WORK/plan/tc-build.txt" &&
+			qgrep -E '^  slot 14: .*image 256x256 camo-1.png \(8-bit, [0-9]+ colours\)' "$WORK/plan/tc-faces.txt" &&
+			qgrep -E '^  slot 14: .*image 256x256 camo-1.png$' "$WORK/plan/camo-faces.txt"; then
+		pass=$((pass+1))
+		echo "  ok    texture compression: 256 colours and 2 colours stored and read back so"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  texture compression"
+		cat "$WORK/plan/tc-256.txt" "$WORK/plan/tc-2.txt" | head -8; grep -E 'slot 14|Errors|Textures stored' "$WORK/plan/tc-faces.txt" "$WORK/plan/tc-build.txt" | head -4
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

@@ -4,6 +4,7 @@
 
 #include "effects.h"
 #include "planbuild.h"
+#include "texcompress.h"
 #include "stats.h"
 #include "proctex.h"
 #include "paint.h"
@@ -5425,7 +5426,7 @@ static void GreedyMergeQuads(IndexedMesh& mesh, const QVector<HullQuad>& quads, 
 // planes of the surface round it meet (dual contouring), so that the edges
 // and corners stay sharp and the flat panels flat; then the flat areas are
 // merged (DecimateHull with a small limit, in BuildPlanHull).
-static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hullTris)
+static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hullTris, QStringList* notes = 0)
 {
 	const int W = plan.Width(), D = plan.Depth(), decks = plan.Decks();
 	const double cell = plan.cellFeet, deckH = plan.deckFeet;
@@ -5440,7 +5441,25 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	// every part of a deck blended with every part of the next, which made
 	// curved fillets between parts (a wing and the body beside it).
 	const double reach = cell * 1.5;
-	const double h = cell / 4;
+	// The cubes are a quarter of a cell, bigger on a hull so big that they
+	// would not fit in memory: the lighthouse_v3 plan (220 by 220 cells of
+	// 5 ft, 96 decks) wanted 613 million cubes, 2.4 GB for their values
+	// alone, past what one Qt container holds; the std::bad_alloc on the
+	// designer's worker thread ended the program (4 Dec 2026). The distance
+	// fields are on a grid of half a cube, so they shrink with it.
+	const double kMostCubes = 250e6;
+	double h = cell / 4;
+	{
+		const double cubes = (W * cell / h + 8) * (D * cell / h + 8) * (decks * deckH / h + 8);
+		if(cubes > kMostCubes)
+		{
+			h *= std::cbrt(cubes / kMostCubes);
+			if(notes)
+				*notes << QString("The hull is so big that its angular shape was worked out in steps of %1 ft "
+						"instead of %2 ft (to fit in memory): small details may come out a little rounder.")
+						.arg(h, 0, 'f', 2).arg(cell / 4, 0, 'f', 2);
+		}
+	}
 	auto isHull = [&](const TriRef& t) {
 		return plan.Valid(t) && hullTris[((t.deck * D + t.cy) * W + t.cx) * 4 + t.k];
 	};
@@ -5832,7 +5851,7 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 		return IndexedMesh();
 	auto index = [nx, ny](int i, int j, int k) { return (qint64(k) * ny + j) * nx + i; };
 	auto centreOf = [&](int i, int j, int k) { return origin + AuPoint(i + .5, j + .5, k + .5) * h; };
-	QVector<float> value(qint64(nx) * ny * nz);
+	std::vector<float> value(size_t(nx) * ny * nz);	// Past 2^31 values a QVector cannot hold them.
 	float* const valueAt = value.data();
 	ParallelFor(nz, [&](int k) {		// A layer of cubes each.
 		for(int j = 0; j < ny; ++j)
@@ -6220,7 +6239,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		const QVector<bool> hullTris = ManifoldHull(plan, added);
 		const int W = plan.Width(), D = plan.Depth();
 		if(plan.hullStyle == "angular")
-			mesh = AngularHullMesh(plan, hullTris);
+			mesh = AngularHullMesh(plan, hullTris, &out.notes);
 		else
 			mesh = BuildPrisms(plan, [&](const TriRef& t) { return hullTris[((t.deck * D + t.cy) * W + t.cx) * 4 + t.k]; },
 					zOf, rows, true, false, [&plan](const TriRef& t) { return plan.Paint(t); });
@@ -8025,6 +8044,62 @@ static void ApplyPlanDecals(AuDesign& design, const TriPlan& plan, PlanBuildRepo
 	}
 }
 
+// The design's own texture images stored with fewer bits a pixel (#26,
+// texcompress.h), as the plan or the colour asks. "auto" ones only when the
+// blueprint is near the size limit (90 %), then as 256 colours. After every
+// slot has its image (paint, doors, consoles, decals), so each is done once.
+static void CompressPlanTextures(AuDesign& design, const TriPlan& plan, PlanBuildReport& report)
+{
+	AuDesignTex palette[SCTEXI_Count];
+	design.TexturePalette(palette);
+	QString keys[SCTEXI_Count];
+	bool any = false;
+	for(int i = 0; i < SCTEXI_Count; ++i)
+	{
+		if(palette[i].Image().isNull())
+			continue;
+		keys[i] = plan.textureCompression;
+		for(const PlanPaint& p : plan.palette)
+			if(p.slot == i && !p.texCompression.isEmpty())
+				keys[i] = p.texCompression;
+		any = true;
+	}
+	if(!any)
+		return;
+	auto apply = [&](bool autoOnes, const QString& autoKey, qint64& before, qint64& after) {
+		for(int i = 0; i < SCTEXI_Count; ++i)
+		{
+			if(keys[i].isEmpty() || (keys[i] == "auto") != autoOnes)
+				continue;
+			const QString key = autoOnes ? autoKey : keys[i];
+			if(key == "full")
+				continue;
+			const QImage& old = palette[i].Image();
+			const QImage small = CompressTexture(old, key);
+			before += old.sizeInBytes();
+			after += small.sizeInBytes();
+			palette[i].SetImage(palette[i].ImageName(), small);
+		}
+	};
+	qint64 before = 0, after = 0;
+	apply(false, QString(), before, after);
+	design.SetTexturePalette(palette);
+	if(after < before)
+		report.notes << QString("Textures stored compressed: %1 KB instead of %2 KB.")
+				.arg(qRound(after / 1024.0)).arg(qRound(before / 1024.0));
+	const double limit = plan.IsBuilding() ? 14000000.0 : 28000000.0;
+	if(double(design.MemoryUsage()) < limit * 0.9)
+		return;
+	before = after = 0;
+	apply(true, "256", before, after);
+	if(after >= before)
+		return;
+	design.SetTexturePalette(palette);
+	report.notes << QString("The blueprint is near the game's size limit, so its texture images were stored as 256 "
+			"colours (%1 KB instead of %2 KB). Choose the compression on the Paint page to keep full colour.")
+			.arg(qRound(after / 1024.0)).arg(qRound(before / 1024.0));
+}
+
 // Near or over the game's blueprint size limit (AuScReport::SizeLimit for
 // ships and stations, AuBdReport::SizeLimit for buildings, on the
 // uncompressed data): a warning saying what takes the room, so the cause is
@@ -8047,6 +8122,13 @@ static void WarnNearSizeLimit(const AuDesign& design, const TriPlan& plan, PlanB
 				: (p->Type() == AuScPart::Part_Hull && group.isEmpty()) ? "the hull"
 				: "the rest";
 		byWhat[what] += double(p->MemoryUsage());
+	}
+	{
+		double tex = 0.0;
+		for(int i = 0; i < SCTEXI_Count; ++i)
+			tex += double(design.TexturePaletteImage(i).sizeInBytes());
+		if(tex > 0.0)
+			byWhat["textures"] += tex;
 	}
 	QList<QPair<double, QString> > sorted;
 	for(auto it = byWhat.constBegin(); it != byWhat.constEnd(); ++it)
@@ -11646,6 +11728,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					"was opened up (%3 hull void boxes).").arg(cleared).arg(blocked).arg(boxes);
 	}
 
+	CompressPlanTextures(*design, plan, report);
 	WarnNearSizeLimit(*design, plan, report);
 
 	if(options.walkPaths)

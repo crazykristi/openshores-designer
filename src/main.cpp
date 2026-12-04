@@ -7,6 +7,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "proctex.h"
+#include "texcompress.h"
 #include "effects.h"
 #include "auscroute.h"
 #include "auquad.h"
@@ -1084,7 +1085,10 @@ int cmdFaces(const QStringList& given)
 		if(palette[i].TexLibId() || !palette[i].Image().isNull())
 			out() << "  slot " << i << ": library texture " << palette[i].TexLibId()
 				  << (palette[i].Image().isNull() ? QString() : QString(", image %1x%2 %3").arg(palette[i].Image().width())
-						.arg(palette[i].Image().height()).arg(palette[i].ImageName())) << "\n";
+						.arg(palette[i].Image().height()).arg(palette[i].ImageName())
+						+ (palette[i].Image().depth() == 32 ? QString() : QString(" (%1-bit, %2 colours)")
+						.arg(palette[i].Image().depth()).arg(palette[i].Image().depth() == 1 ? 2
+						: palette[i].Image().colorCount() ? palette[i].Image().colorCount() : 256))) << "\n";
 	const quint16 only = args.size() > 1 ? quint16(args[1].toUInt()) : 0;
 	const AuScParts& parts = design->Parts();
 	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
@@ -2339,6 +2343,59 @@ int cmdProcTex(const QStringList& args)
 		return 1;
 	}
 	out() << ProcTexSpec(tex) << "\n";
+	return 0;
+}
+
+// An image (or procedural texture) as one compression would store it (#26):
+// what it takes against the size limit before and after, and the stored
+// image written out to look at.
+int cmdTexCompress(const QStringList& args)
+{
+	if(args.size() < 3)
+	{
+		err() << "usage: shipgen texcompress <image|proc:recipe> <compression> <out.png>\n"
+				 "  compressions: " << TexCompressionKeys().join(", ") << " (palette ones take -flat: no dithering)\n";
+		return 2;
+	}
+	QImage image;
+	QString error;
+	if(!LoadPaintImage(args.at(0), image, error))
+	{
+		err() << error << "\n";
+		return 1;
+	}
+	const int most = AuDesignTex::MaxImageDimension();
+	if(image.width() > most || image.height() > most)
+		image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	const QString key = args.at(1);
+	if(!IsTexCompressionKey(key))
+	{
+		err() << "unknown compression " << key << "\n";
+		return 2;
+	}
+	const QImage small = CompressTexture(image, key);
+	// Through the blueprint stream and back, as the game reads it.
+	QByteArray ba;
+	{
+		QDataStream o(&ba, QIODevice::WriteOnly);
+		o.setVersion(QDataStream::Qt_4_1);
+		o << small;
+	}
+	QImage back;
+	{
+		QDataStream in(ba);
+		in.setVersion(QDataStream::Qt_4_1);
+		in >> back;
+	}
+	out() << "as it is: " << DescribeTexture(image) << "\n";
+	out() << "stored:   " << DescribeTexture(small) << "\n";
+	out() << "read back by the game: " << DescribeTexture(back) << (back.format() == small.format() ? "" : " (format changed!)")
+			<< "\n";
+	if(!small.save(args.at(2)))
+	{
+		err() << "could not write " << args.at(2) << "\n";
+		return 1;
+	}
 	return 0;
 }
 
@@ -3795,6 +3852,7 @@ int main(int argc, char* argv[])
 	if(command == "path-check")			return cmdPathCheck(rest);
 	if(command == "tris")				return cmdTris(rest);
 	if(command == "proctex")			return cmdProcTex(rest);
+	if(command == "texcompress")		return cmdTexCompress(rest);
 	if(command == "resave")				return cmdResave(rest);
 	if(command == "decal")				return cmdDecal(rest);
 	if(command == "parts")				return cmdParts(rest);

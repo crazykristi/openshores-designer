@@ -1021,3 +1021,16 @@ int RemoveDecals(AuDesign& design)
 	}
 	return ids.size();
 }
+
+QList<DecalOptions> DecalsMoved(const QList<DecalOptions>& decals, double dx, double dy, double dz)
+{
+	QList<DecalOptions> moved = decals;
+	for(DecalOptions& d : moved)
+		if(d.haveAim)
+		{
+			d.aimX += dx;
+			d.aimY += dy;
+			d.aimZ += dz;
+		}
+	return moved;
+}

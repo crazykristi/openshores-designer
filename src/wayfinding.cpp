@@ -91,76 +91,159 @@ QColor Mix(const QColor& a, const QColor& b, double t)
 			qRound(a.blue() + (b.blue() - a.blue()) * t));
 }
 
-//-- Pixel font ------------------------------------------------------------------------------------------------------------
+//-- Lettering -------------------------------------------------------------------------------------------------------------
 
-// 5 by 7, each row the low five bits, the top row first.
-const unsigned char* Glyph(QChar c)
+// A stroke font: each letter is lines and arcs on a grid 6 high (the capital
+// height; y down from the top) and its own width, drawn with a round pen and
+// soft edges at any size. Our own, so the command line and the Windows build
+// letter the same without system fonts. Commands: M x y (move), L x y (line),
+// A cx cy rx ry from sweep (an arc, joined on: degrees, y down, so 90 is the
+// bottom), B as A but lifting the pen first.
+struct StrokeGlyph
 {
-	static const unsigned char letters[26][7] = {
-		{ 0x0E,0x11,0x11,0x1F,0x11,0x11,0x11 }, { 0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E },
-		{ 0x0E,0x11,0x10,0x10,0x10,0x11,0x0E }, { 0x1E,0x11,0x11,0x11,0x11,0x11,0x1E },
-		{ 0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F }, { 0x1F,0x10,0x10,0x1E,0x10,0x10,0x10 },
-		{ 0x0E,0x11,0x10,0x17,0x11,0x11,0x0F }, { 0x11,0x11,0x11,0x1F,0x11,0x11,0x11 },
-		{ 0x0E,0x04,0x04,0x04,0x04,0x04,0x0E }, { 0x07,0x02,0x02,0x02,0x02,0x12,0x0C },
-		{ 0x11,0x12,0x14,0x18,0x14,0x12,0x11 }, { 0x10,0x10,0x10,0x10,0x10,0x10,0x1F },
-		{ 0x11,0x1B,0x15,0x15,0x11,0x11,0x11 }, { 0x11,0x11,0x19,0x15,0x13,0x11,0x11 },
-		{ 0x0E,0x11,0x11,0x11,0x11,0x11,0x0E }, { 0x1E,0x11,0x11,0x1E,0x10,0x10,0x10 },
-		{ 0x0E,0x11,0x11,0x11,0x15,0x12,0x0D }, { 0x1E,0x11,0x11,0x1E,0x14,0x12,0x11 },
-		{ 0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E }, { 0x1F,0x04,0x04,0x04,0x04,0x04,0x04 },
-		{ 0x11,0x11,0x11,0x11,0x11,0x11,0x0E }, { 0x11,0x11,0x11,0x11,0x11,0x0A,0x04 },
-		{ 0x11,0x11,0x11,0x15,0x15,0x15,0x0A }, { 0x11,0x11,0x0A,0x04,0x0A,0x11,0x11 },
-		{ 0x11,0x11,0x11,0x0A,0x04,0x04,0x04 }, { 0x1F,0x01,0x02,0x04,0x08,0x10,0x1F } };
-	static const unsigned char digits[10][7] = {
-		{ 0x0E,0x11,0x13,0x15,0x19,0x11,0x0E }, { 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E },
-		{ 0x0E,0x11,0x01,0x02,0x04,0x08,0x1F }, { 0x1F,0x02,0x04,0x02,0x01,0x11,0x0E },
-		{ 0x02,0x06,0x0A,0x12,0x1F,0x02,0x02 }, { 0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E },
-		{ 0x06,0x08,0x10,0x1E,0x11,0x11,0x0E }, { 0x1F,0x01,0x02,0x04,0x08,0x08,0x08 },
-		{ 0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E }, { 0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C } };
-	static const unsigned char dash[7] = { 0, 0, 0, 0x1F, 0, 0, 0 };
-	static const unsigned char dot[7] = { 0, 0, 0, 0, 0, 0x0C, 0x0C };
+	char		c;
+	double		width;
+	const char*	strokes;
+};
+
+const StrokeGlyph kGlyphs[] = {
+	{ 'A', 4.4, "M0 6 L2.2 0 L4.4 6 M0.8 4 L3.6 4" },
+	{ 'B', 4, "M0 6 L0 0 L2.5 0 A2.5 1.5 1.4 1.5 -90 180 L0 3 M2.5 3 A2.5 4.5 1.5 1.5 -90 180 L0 6" },
+	{ 'C', 4, "B2.1 3 2.1 3 -40 -280" },
+	{ 'D', 4, "M0 0 L0 6 L1.6 6 A1.6 3 2.4 3 90 -180 L0 0" },
+	{ 'E', 3.6, "M3.6 0 L0 0 L0 6 L3.6 6 M0 3 L3 3" },
+	{ 'F', 3.6, "M3.6 0 L0 0 L0 6 M0 3 L3 3" },
+	{ 'G', 4.2, "B2.1 3 2.1 3 -40 -280 L4.2 3.3 L2.4 3.3" },
+	{ 'H', 4, "M0 0 L0 6 M4 0 L4 6 M0 3 L4 3" },
+	{ 'I', 0, "M0 0 L0 6" },
+	{ 'J', 3.4, "M3.4 0 L3.4 4.3 A1.7 4.3 1.7 1.7 0 180" },
+	{ 'K', 4, "M0 0 L0 6 M4 0 L0 3.8 M1.4 2.7 L4 6" },
+	{ 'L', 3.4, "M0 0 L0 6 L3.4 6" },
+	{ 'M', 5, "M0 6 L0 0 L2.5 4.2 L5 0 L5 6" },
+	{ 'N', 4, "M0 6 L0 0 L4 6 L4 0" },
+	{ 'O', 4.4, "B2.2 3 2.2 3 0 360" },
+	{ 'P', 4, "M0 6 L0 0 L2.4 0 A2.4 1.6 1.6 1.6 -90 180 L0 3.2" },
+	{ 'Q', 4.4, "B2.2 3 2.2 3 0 360 M2.7 4.4 L4.4 6.2" },
+	{ 'R', 4, "M0 6 L0 0 L2.4 0 A2.4 1.6 1.6 1.6 -90 180 L0 3.2 M2.2 3.2 L4 6" },
+	{ 'S', 4, "B2 1.5 1.9 1.5 -20 -250 A2 4.5 2 1.5 -90 250" },
+	{ 'T', 4, "M0 0 L4 0 M2 0 L2 6" },
+	{ 'U', 4, "M0 0 L0 4 A2 4 2 2 180 -180 L4 0" },
+	{ 'V', 4.4, "M0 0 L2.2 6 L4.4 0" },
+	{ 'W', 5.6, "M0 0 L1.3 6 L2.8 1.6 L4.3 6 L5.6 0" },
+	{ 'X', 4, "M0 0 L4 6 M4 0 L0 6" },
+	{ 'Y', 4.4, "M0 0 L2.2 3.2 L4.4 0 M2.2 3.2 L2.2 6" },
+	{ 'Z', 4, "M0 0 L4 0 L0 6 L4 6" },
+	{ '0', 4, "B2 3 2 3 0 360" },
+	{ '1', 2.4, "M0 1.2 L1.6 0 L1.6 6" },
+	{ '2', 4, "B2 1.8 1.9 1.8 -160 200 L0 6 L4 6" },
+	{ '3', 4, "B2 1.5 1.8 1.5 -150 240 A2 4.5 2 1.5 -90 240" },
+	{ '4', 4, "M3 6 L3 0 L0 4.2 L4 4.2" },
+	{ '5', 4, "M3.8 0 L0.5 0 L0.3 2.9 A2 4.1 2 1.9 -125 275" },
+	{ '6', 4, "B2 4.1 2 1.9 0 360 M0 4.1 L0 3 A2.6 3 2.6 3 180 115" },
+	{ '7', 4, "M0 0 L4 0 L1.4 6" },
+	{ '8', 4, "B2 1.45 1.7 1.45 0 360 B2 4.4 2 1.6 0 360" },
+	{ '9', 4, "B2 1.9 2 1.9 0 360 M4 1.9 L4 3 A1.4 3 2.6 3 0 115" },
+	{ '-', 3, "M0 3.2 L3 3.2" },
+	{ '.', 0, "M0 5.9 L0 6" },
+	{ '/', 3, "M0 6 L3 0" },
+	{ ':', 0, "M0 1.9 L0 2 M0 5.9 L0 6" },
+	{ ' ', 1.6, "" } };
+const double kGlyphGap = 1.5;			// Between letters, in grid units.
+const double kPenShare = .16;			// The pen's width, as a share of the capital height.
+
+const StrokeGlyph* FindGlyph(QChar c)
+{
 	const QChar u = c.toUpper();
-	if(u >= 'A' && u <= 'Z')
-		return letters[u.unicode() - 'A'];
-	if(u >= '0' && u <= '9')
-		return digits[u.unicode() - '0'];
-	if(u == '-')
-		return dash;
-	if(u == '.')
-		return dot;
+	for(const StrokeGlyph& g : kGlyphs)
+		if(u == QChar(g.c))
+			return &g;
 	return 0;
 }
 
-const int kScale = 2;					// Font pixels to image pixels.
-const int kAdvance = 6 * kScale;		// A letter and its gap.
-const int kRowH = 20;					// A sign row's picture height.
-const int kRowW = 212;					// Room for an arrow and 15 letters ("ENGINEERING D12").
-const int kPlanPx = 128;				// A deck plan picture's side.
-const int kMarkerPx = 16;
-
-int TextWidth(const QString& text)
+QPainterPath GlyphPath(const StrokeGlyph& g)
 {
-	return text.isEmpty() ? 0 : text.size() * kAdvance - kScale;
+	QPainterPath path;
+	const QStringList t = QString(g.strokes).split(' ', QString::SkipEmptyParts);
+	auto num = [&](int i) { return i < t.size() ? t.at(i).toDouble() : 0.0; };
+	for(int i = 0; i < t.size();)
+	{
+		const QChar cmd = t.at(i).at(0);
+		const double x = t.at(i).mid(1).toDouble();
+		if(cmd == 'M' || cmd == 'L')
+		{
+			const QPointF to(x, num(i + 1));
+			if(cmd == 'M')
+				path.moveTo(to);
+			else
+				path.lineTo(to);
+			i += 2;
+		}
+		else if(cmd == 'A' || cmd == 'B')
+		{
+			const double cx = x, cy = num(i + 1), rx = num(i + 2), ry = num(i + 3), from = num(i + 4), sweep = num(i + 5);
+			const int steps = qMax(4, int(std::fabs(sweep) / 8));
+			for(int k = 0; k <= steps; ++k)
+			{
+				const double a = (from + sweep * k / steps) * M_PI / 180;
+				const QPointF q(cx + rx * std::cos(a), cy + ry * std::sin(a));
+				if(k == 0 && (cmd == 'B' || path.elementCount() == 0))
+					path.moveTo(q);
+				else
+					path.lineTo(q);
+			}
+			i += 6;
+		}
+		else
+			++i;
+	}
+	return path;
 }
 
-void DrawText(QImage& image, int x, int y, const QString& text, const QColor& colour)
+// The width of the lettering at capital height 'cap', in pixels.
+double TextWidth(const QString& text, double cap)
 {
-	const QRgb rgb = colour.rgba();
+	const double unit = cap / 6;
+	double w = 0;
+	int n = 0;
+	for(const QChar c : text)
+		if(const StrokeGlyph* g = FindGlyph(c))
+		{
+			w += g->width;
+			++n;
+		}
+	return n ? (w + kGlyphGap * (n - 1)) * unit + cap * kPenShare : 0;
+}
+
+// Letters 'text' with the top of its capitals at y, squeezed sideways to at
+// most 'most' pixels wide (0: as wide as it comes).
+void DrawText(QImage& image, double x, double y, const QString& text, const QColor& colour, double cap, double most = 0)
+{
+	const double unit = cap / 6, pen = cap * kPenShare;
+	const double natural = TextWidth(text, cap);
+	const double squeeze = most > 0 && natural > most ? most / natural : 1;
+	QPainter p(&image);
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(QPen(colour, pen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+	p.setBrush(Qt::NoBrush);
+	double at = x + pen / 2 * squeeze;
 	for(const QChar c : text)
 	{
-		if(const unsigned char* g = Glyph(c))
-			for(int row = 0; row < 7; ++row)
-				for(int col = 0; col < 5; ++col)
-					if(g[row] & (0x10 >> col))
-						for(int dy = 0; dy < kScale; ++dy)
-							for(int dx = 0; dx < kScale; ++dx)
-							{
-								const int px = x + col * kScale + dx, py = y + row * kScale + dy;
-								if(px >= 0 && py >= 0 && px < image.width() && py < image.height())
-									image.setPixel(px, py, rgb);
-							}
-		x += kAdvance;
+		const StrokeGlyph* g = FindGlyph(c);
+		if(!g)
+			continue;
+		QTransform t;
+		t.translate(at, y);
+		t.scale(unit * squeeze, unit);
+		p.drawPath(t.map(GlyphPath(*g)));
+		at += (g->width + kGlyphGap) * unit * squeeze;
 	}
 }
+
+const int kRowH = 36;					// A sign row's picture height.
+const int kRowW = 340;					// Room for an arrow and 15 letters ("ENGINEERING D12"), three across the atlas.
+const double kRowCap = 22;				// The capitals' height in a row.
+const int kPlanPx = 128;				// A deck plan picture's side.
+const int kMarkerPx = 16;
 
 //-- Pictures --------------------------------------------------------------------------------------------------------------
 
@@ -173,34 +256,36 @@ QImage RowPicture(const SignLook& look, const QString& label, Arrow arrow, int c
 	QImage image(kRowW, kRowH, QImage::Format_ARGB32);
 	image.fill(look.holo ? QColor(look.panel.red(), look.panel.green(), look.panel.blue(), 110) : look.panel);
 	QPainter p(&image);
+	p.setRenderHint(QPainter::Antialiasing);
 	p.setPen(Qt::NoPen);
 	QColor arrowColour = look.accent;
 	if(look.pills)
 	{
 		const QColor pill = kPillColours[colourIndex % 4];
 		p.setBrush(pill);
-		p.drawRoundedRect(QRectF(1, 2, kRowW - 2, kRowH - 4), (kRowH - 4) / 2.0, (kRowH - 4) / 2.0);
+		p.drawRoundedRect(QRectF(1, 3, kRowW - 2, kRowH - 6), (kRowH - 6) / 2.0, (kRowH - 6) / 2.0);
 		arrowColour = QColor(0, 0, 0);
 	}
 	// The arrow in a square at the left.
-	const double c = kRowH / 2.0, r = 6.5;
-	const double ax = 4 + c;
+	const double c = kRowH / 2.0, r = kRowH * .34, stem = kRowH * .2;
+	const double ax = 7 + c;
 	QPolygonF head;
 	switch(arrow)
 	{
-	case ARROW_Left:	head << QPointF(ax - r, c) << QPointF(ax + r * .2, c - r) << QPointF(ax + r * .2, c + r); break;
-	case ARROW_Right:	head << QPointF(ax + r, c) << QPointF(ax - r * .2, c - r) << QPointF(ax - r * .2, c + r); break;
-	case ARROW_Up:		head << QPointF(ax, c - r) << QPointF(ax - r, c + r * .2) << QPointF(ax + r, c + r * .2); break;
-	case ARROW_Down:	head << QPointF(ax, c + r) << QPointF(ax - r, c - r * .2) << QPointF(ax + r, c - r * .2); break;
+	case ARROW_Left:	head << QPointF(ax - r, c) << QPointF(ax + r * .1, c - r) << QPointF(ax + r * .1, c + r); break;
+	case ARROW_Right:	head << QPointF(ax + r, c) << QPointF(ax - r * .1, c - r) << QPointF(ax - r * .1, c + r); break;
+	case ARROW_Up:		head << QPointF(ax, c - r) << QPointF(ax - r, c + r * .1) << QPointF(ax + r, c + r * .1); break;
+	case ARROW_Down:	head << QPointF(ax, c + r) << QPointF(ax - r, c - r * .1) << QPointF(ax + r, c - r * .1); break;
 	}
 	p.setBrush(arrowColour);
 	p.drawPolygon(head);
 	if(arrow == ARROW_Left || arrow == ARROW_Right)
-		p.drawRect(QRectF(arrow == ARROW_Left ? ax : ax - r + 1, c - 2, r - 1, 4));
+		p.drawRect(QRectF(arrow == ARROW_Left ? ax : ax - r, c - stem / 2, r, stem));
 	else
-		p.drawRect(QRectF(ax - 2, arrow == ARROW_Up ? c : c - r + 1, 4, r - 1));
+		p.drawRect(QRectF(ax - stem / 2, arrow == ARROW_Up ? c : c - r, stem, r));
 	p.end();
-	DrawText(image, 4 + kRowH + 4, (kRowH - 7 * kScale) / 2, label.left(15), look.ink);
+	const double x = 7 + kRowH + 7;
+	DrawText(image, x, (kRowH - kRowCap) / 2, label.left(15), look.ink, kRowCap, kRowW - x - 8);
 	return image;
 }
 
@@ -209,15 +294,17 @@ QImage HeadingPicture(const SignLook& look, const QString& text)
 	QImage image(kRowW, kRowH, QImage::Format_ARGB32);
 	image.fill(look.holo ? QColor(look.panel.red(), look.panel.green(), look.panel.blue(), 110) : look.panel);
 	QPainter p(&image);
+	p.setRenderHint(QPainter::Antialiasing);
 	p.setPen(Qt::NoPen);
 	p.setBrush(look.accent);
 	if(look.pills)
-		p.drawRoundedRect(QRectF(1, 1, kRowW - 2, kRowH - 2), 8, 8);
+		p.drawRoundedRect(QRectF(1, 1, kRowW - 2, kRowH - 2), (kRowH - 2) / 2.0, (kRowH - 2) / 2.0);
 	else
-		p.drawRect(QRectF(0, kRowH - 2, kRowW, 2));
+		p.drawRect(QRectF(0, kRowH - 3, kRowW, 3));
 	p.end();
-	DrawText(image, (kRowW - TextWidth(text)) / 2, (kRowH - 7 * kScale) / 2 - (look.pills ? 0 : 1), text,
-			look.pills ? QColor(0, 0, 0) : look.accent);
+	const double w = qMin(TextWidth(text, kRowCap), kRowW - 16.0);
+	DrawText(image, (kRowW - w) / 2, (kRowH - kRowCap) / 2 - (look.pills ? 0 : 1.5), text,
+			look.pills ? QColor(0, 0, 0) : look.accent, kRowCap, kRowW - 16);
 	return image;
 }
 
@@ -532,7 +619,7 @@ QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& s
 
 //-- Holographic displays (#28) ------------------------------------------------------------------------------------------
 
-const int kHoloW = 192, kHoloH = 128;
+const int kHoloW = 384, kHoloH = 256;
 
 struct Lcg
 {
@@ -541,9 +628,25 @@ struct Lcg
 	double Next() { s = s * 1664525u + 1013904223u; return (s >> 8) / double(1 << 24); }
 };
 
-// One of five kinds of static picture, in the look's colours, bright on a
-// faint ground (the game multiplies glow by the texture, so dark content
-// would not show on a see-through plane).
+// Made-up star names for the charts.
+const char* const kStarNames[] = { "KESTREL", "ORDAN", "VEYL", "TAMSIN", "HALCYON", "BRAE", "CORVID", "ISOLDE",
+		"MERIDA", "PYRE", "SABLE", "THALO", "ASHEN", "QUILL", "RENNA", "DORUM" };
+
+// The ship's name in letters the font has, else "OWN SHIP".
+QString DisplayName(const QString& name)
+{
+	QString out;
+	for(const QChar c : name.toUpper())
+		out += FindGlyph(c) ? c : QChar(' ');
+	out = out.simplified();
+	return out.isEmpty() ? QString("OWN SHIP") : out.left(22);
+}
+
+// One of five kinds of static picture, laid out as a console screen is: a
+// title band, labelled readouts, names and numbers (high-fidelity designs'
+// screens are pictures of real-looking data, not abstract shapes). In the
+// look's colours, bright on a faint ground: the game multiplies glow by the
+// texture, so dark content would not show on a see-through plane.
 QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed)
 {
 	QImage image(kHoloW, kHoloH, QImage::Format_ARGB32);
@@ -551,55 +654,93 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 	const QColor line = look.pills ? kPillColours[kind % 4] : look.accent.lighter(130);
 	const QColor bright = look.pills ? QColor(255, 220, 180) : look.ink;
 	const QColor dim(line.red(), line.green(), line.blue(), 150);
+	const QColor faint(line.red(), line.green(), line.blue(), 70);
+	const QColor alert(255, 110, 70);
+	Lcg rng(quint32(seed * 7 + kind));
+	auto text = [&](double x, double y, const QString& t, double cap, const QColor& c, double most = 0) {
+		DrawText(image, x, y, t, c, cap, most);
+	};
+	auto number = [&](double lo, double hi, int places) {
+		return QString::number(lo + rng.Next() * (hi - lo), 'f', places);
+	};
 	QPainter p(&image);
 	p.setRenderHint(QPainter::Antialiasing, true);
-	Lcg rng(quint32(seed * 7 + kind));
-	// A frame, corner ticks only, as such displays have.
-	p.setPen(QPen(line, 2));
+	// The frame: corner ticks, and a title band across the top.
+	p.setPen(QPen(line, 2.5));
 	for(const QPointF& c : { QPointF(3, 3), QPointF(kHoloW - 3, 3), QPointF(3, kHoloH - 3), QPointF(kHoloW - 3, kHoloH - 3) })
 	{
 		const double sx = c.x() < kHoloW / 2 ? 1 : -1, sy = c.y() < kHoloH / 2 ? 1 : -1;
-		p.drawLine(c, c + QPointF(14 * sx, 0));
-		p.drawLine(c, c + QPointF(0, 14 * sy));
+		p.drawLine(c, c + QPointF(22 * sx, 0));
+		p.drawLine(c, c + QPointF(0, 22 * sy));
 	}
-	const QPointF mid(kHoloW / 2.0, kHoloH / 2.0);
+	p.setPen(Qt::NoPen);
+	p.setBrush(faint);
+	p.drawRect(QRectF(10, 10, kHoloW - 20, 24));
+	p.setBrush(line);
+	p.drawRect(QRectF(10, 33, kHoloW - 20, 1.5));
+	const QString titles[] = { "STELLAR CARTOGRAPHY", DisplayName(plan.name), "SENSOR PLOT", "SYSTEMS STATUS",
+			"SUBSPACE TELEMETRY" };
+	p.end();
+	text(18, 15, titles[kind % 5], 13, bright, kHoloW - 140);
+	text(kHoloW - 18 - TextWidth(QString("%1 / %2").arg(kind % 5 + 1, 2, 10, QChar('0')).arg(5, 2, 10, QChar('0')), 10), 17,
+			QString("%1 / %2").arg(kind % 5 + 1, 2, 10, QChar('0')).arg(5, 2, 10, QChar('0')), 10, dim);
+	p.begin(&image);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	const QRectF body(14, 44, kHoloW - 28, kHoloH - 58);
+	QList<QPair<QPointF, QString> > labels;		// Lettered after the painting, at these points.
 	switch(kind % 5)
 	{
-	case 0:		// A star chart: stars, a few joined, a course ring.
+	case 0:		// A star chart: named systems on orbit rings, the routes between them.
 	{
-		// Nine stars of a constellation round one spot, joined in order round
-		// it; the rest scattered.
-		QList<QPointF> stars;
-		const QPointF heart(50 + rng.Next() * (kHoloW - 100), 40 + rng.Next() * (kHoloH - 80));
-		QList<QPair<double, QPointF> > ring;
-		for(int i = 0; i < 9; ++i)
+		const QPointF heart(body.center().x() - 24, body.center().y() - 6);		// Clear of the footer.
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(faint, 1));
+		for(int r = 1; r <= 4; ++r)
+			p.drawEllipse(heart, r * 36.0, r * 21.0);
+		p.setPen(Qt::NoPen);
+		for(int i = 0; i < 90; ++i)
 		{
-			const double a = rng.Next() * 2 * M_PI, r = 10 + rng.Next() * 30;
-			ring << qMakePair(a, heart + QPointF(std::cos(a) * r * 1.3, std::sin(a) * r));
+			p.setBrush(i % 3 ? faint : dim);
+			const double r = .6 + rng.Next() * .9;
+			p.drawEllipse(QPointF(body.left() + rng.Next() * body.width(), body.top() + rng.Next() * body.height()), r, r);
 		}
-		std::sort(ring.begin(), ring.end(), [](const QPair<double, QPointF>& x, const QPair<double, QPointF>& y) {
-			return x.first < y.first; });
-		for(const auto& r : ring)
-			stars << r.second;
-		for(int i = 0; i < 61; ++i)
-			stars << QPointF(8 + rng.Next() * (kHoloW - 16), 8 + rng.Next() * (kHoloH - 16));
-		p.setPen(QPen(dim, 1));
-		for(int i = 0; i + 1 < 9; ++i)
-			if(i != 4)		// Two open chains, as constellations are drawn.
-				p.drawLine(stars.at(i), stars.at(i + 1));
+		QList<QPointF> stars;
+		const int first = int(rng.Next() * 16);
+		for(int i = 0; i < 8; ++i)
+		{
+			const double a = (i + rng.Next() * .6) * 2 * M_PI / 8, r = .35 + rng.Next() * .62;
+			stars << heart + QPointF(std::cos(a) * r * 136, std::sin(a) * r * 64);
+		}
+		stars.prepend(heart);
+		p.setPen(QPen(line, 1.6));
+		for(int i = 1; i < stars.size(); ++i)
+			if(i % 2 == 1)
+				p.drawLine(stars.first(), stars.at(i));
+			else
+				p.drawLine(stars.at(i - 1), stars.at(i));
+		p.setPen(QPen(bright, 1.4, Qt::DashLine));
+		p.drawLine(stars.at(1), stars.at(stars.size() - 1));
 		p.setPen(Qt::NoPen);
 		for(int i = 0; i < stars.size(); ++i)
 		{
-			p.setBrush(i < 9 ? bright : dim);
-			const double r = i < 9 ? 2.2 : .9 + rng.Next();
-			p.drawEllipse(stars.at(i), r, r);
+			p.setBrush(i ? bright : alert);
+			p.drawEllipse(stars.at(i), i ? 3.2 : 5.0, i ? 3.2 : 5.0);
+			labels << qMakePair(stars.at(i) + QPointF(6, 3), QString(kStarNames[(first + i) % 16]));
 		}
-		p.setBrush(Qt::NoBrush);
-		p.setPen(QPen(line, 1.5, Qt::DashLine));
-		p.drawEllipse(stars.at(4), 22, 22);
+		// A key at the right.
+		const double kx = body.right() - 74;
+		for(int i = 0; i < 3; ++i)
+		{
+			p.setBrush(i == 0 ? alert : i == 1 ? bright : line);
+			p.drawRect(QRectF(kx, body.top() + 8 + i * 16, 10, 3));
+		}
+		labels << qMakePair(QPointF(kx + 15, body.top() + 5), QString("HOME"))
+				<< qMakePair(QPointF(kx + 15, body.top() + 21), QString("COURSE"))
+				<< qMakePair(QPointF(kx + 15, body.top() + 37), QString("LANES"))
+				<< qMakePair(QPointF(body.left() + 4, body.bottom() - 10), QString("SECTOR %1 / LONG RANGE").arg(int(2 + rng.Next() * 40), 2, 10, QChar('0')));
 		break;
 	}
-	case 1:		// The ship itself from above: its hull's cells over all decks.
+	case 1:		// The ship itself from above: its hull's cells over all decks, with readouts.
 	{
 		QSet<qint64> cells;
 		int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
@@ -613,10 +754,11 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 							x0 = qMin(x0, cx); y0 = qMin(y0, cy); x1 = qMax(x1, cx); y1 = qMax(y1, cy);
 							break;
 						}
+		const QRectF area(body.left() + 4, body.top() + 6, body.width() - 120, body.height() - 12);
 		if(x1 >= 0)
 		{
-			const double sc = qMin((kHoloW - 30.0) / (x1 - x0 + 1), (kHoloH - 30.0) / (y1 - y0 + 1));
-			const double ox = mid.x() - (x1 - x0 + 1) * sc / 2, oy = mid.y() + (y1 - y0 + 1) * sc / 2;
+			const double sc = qMin(area.width() / (x1 - x0 + 1), area.height() / (y1 - y0 + 1));
+			const double ox = area.center().x() - (x1 - x0 + 1) * sc / 2, oy = area.center().y() + (y1 - y0 + 1) * sc / 2;
 			// Solid, cell edges touching (no soft seams between them), and an
 			// outline where hull meets space.
 			p.setRenderHint(QPainter::Antialiasing, false);
@@ -629,7 +771,7 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 			};
 			for(qint64 c : cells)
 				p.drawRect(cellRect(int(c & 0xffffffff), int(c >> 32)));
-			p.setPen(QPen(bright, 1));
+			p.setPen(QPen(bright, 1.5));
 			for(qint64 c : cells)
 			{
 				const int cx = int(c & 0xffffffff), cy = int(c >> 32);
@@ -643,72 +785,156 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 				if(!cells.contains(qint64(cy - 1) << 32 | cx))
 					p.drawLine(r.left(), r.bottom(), r.right(), r.bottom());
 			}
-			// Short readouts at the sides, like a status display's.
-			p.setPen(Qt::NoPen);
-			p.setBrush(line);
-			for(int i = 0; i < 5; ++i)
-			{
-				p.drawRect(QRectF(8, 14 + i * 6, 8 + rng.Next() * 14, 2));
-				p.drawRect(QRectF(kHoloW - 8 - (8 + rng.Next() * 14), kHoloH - 44 + i * 6, 8 + rng.Next() * 14, 2));
-			}
+			p.setRenderHint(QPainter::Antialiasing, true);
 		}
-		break;
-	}
-	case 2:		// A tactical plot: a grid, range rings, contacts.
-	{
-		p.setPen(QPen(QColor(dim.red(), dim.green(), dim.blue(), 90), 1));
-		for(int x = 16; x < kHoloW; x += 16)
-			p.drawLine(x, 6, x, kHoloH - 6);
-		for(int y = 16; y < kHoloH; y += 16)
-			p.drawLine(6, y, kHoloW - 6, y);
-		p.setPen(QPen(line, 1.5));
-		p.setBrush(Qt::NoBrush);
-		for(int r = 18; r < 64; r += 18)
-			p.drawEllipse(mid, r, r);
+		// Readouts at the right: the ship's own sizes, then bars.
+		const double rx = body.right() - 108;
+		const int length = qRound((x1 - x0 + 1) * plan.cellFeet), beam = qRound((y1 - y0 + 1) * plan.cellFeet);
+		const QString rows[] = { QString("DECKS %1").arg(plan.Decks()), QString("LENGTH %1").arg(qMax(length, beam)),
+				QString("BEAM %1").arg(qMin(length, beam)) };
+		for(int i = 0; i < 3; ++i)
+			labels << qMakePair(QPointF(rx, body.top() + 6 + i * 20), rows[i]);
+		const char* const bars[] = { "HULL", "SHIELDS", "POWER" };
 		p.setPen(Qt::NoPen);
-		for(int i = 0; i < 7; ++i)
-		{
-			p.setBrush(i < 2 ? QColor(255, 90, 60) : bright);
-			const QPointF at = mid + QPointF((rng.Next() - .5) * 120, (rng.Next() - .5) * 100);
-			p.drawConvexPolygon(QPolygonF() << at + QPointF(0, -4) << at + QPointF(4, 3) << at + QPointF(-4, 3));
-		}
-		break;
-	}
-	case 3:		// Ring dials.
-	{
 		for(int i = 0; i < 3; ++i)
 		{
-			const QPointF c(34 + i * 62, mid.y() - 8);
-			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(dim, 5, Qt::SolidLine, Qt::FlatCap));
-			p.drawArc(QRectF(c - QPointF(24, 24), QSizeF(48, 48)), -30 * 16, 240 * 16);
-			p.setPen(QPen(bright, 5, Qt::SolidLine, Qt::FlatCap));
-			p.drawArc(QRectF(c - QPointF(24, 24), QSizeF(48, 48)), 210 * 16, -int((60 + rng.Next() * 170) * 16));
-			p.setPen(Qt::NoPen);
-			p.setBrush(line);
-			p.drawRect(QRectF(c.x() - 14, c.y() + 32, 28 * (.3 + .7 * rng.Next()), 4));
+			const double y = body.top() + 86 + i * 34, fill = .55 + rng.Next() * .45;
+			labels << qMakePair(QPointF(rx, y), QString(bars[i]));
+			p.setBrush(faint);
+			p.drawRect(QRectF(rx, y + 15, 96, 6));
+			p.setBrush(i == 0 ? bright : line);
+			p.drawRect(QRectF(rx, y + 15, 96 * fill, 6));
 		}
 		break;
 	}
-	default:	// Bar graphs over blocks of text-like lines.
+	case 2:		// A sensor plot: a grid, range rings, a sweep, labelled contacts.
 	{
-		p.setPen(Qt::NoPen);
+		const QPointF c(body.left() + 96, body.center().y());
+		const double R = qMin(96.0, body.height() / 2 - 2);
+		p.setPen(QPen(faint, 1));
+		for(double x = body.left(); x <= body.left() + 192; x += 16)
+			p.drawLine(QPointF(x, body.top()), QPointF(x, body.bottom()));
+		for(double y = body.top(); y <= body.bottom(); y += 16)
+			p.drawLine(QPointF(body.left(), y), QPointF(body.left() + 192, y));
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(line, 1.4));
+		for(int r = 1; r <= 4; ++r)
+			p.drawEllipse(c, R * r / 4, R * r / 4);
+		p.drawLine(c - QPointF(R, 0), c + QPointF(R, 0));
+		p.drawLine(c - QPointF(0, R), c + QPointF(0, R));
+		// The sweep: a fan fading behind its edge (still, not turning).
+		const double sweepAt = -20 - rng.Next() * 50;
 		for(int i = 0; i < 12; ++i)
 		{
-			const double h = 10 + rng.Next() * 44;
-			p.setBrush(i % 4 == 3 ? bright : line);
-			p.drawRect(QRectF(14 + i * 14, 64 - h, 9, h));
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(line.red(), line.green(), line.blue(), 10 + i * 6));
+			p.drawPie(QRectF(c - QPointF(R, R), QSizeF(2 * R, 2 * R)), int((sweepAt - 36 + i * 3) * 16), 3 * 16);
 		}
-		p.setBrush(dim);
-		for(int row = 0; row < 6; ++row)
-			for(double x = 14; x < kHoloW - 20; )
+		p.setPen(Qt::NoPen);
+		QList<QPointF> contacts;
+		for(int i = 0; i < 6; ++i)
+		{
+			// Apart enough that their names do not run together.
+			QPointF at;
+			for(int attempt = 0; attempt < 40; ++attempt)
 			{
-				const double w = 6 + rng.Next() * 26;
-				p.drawRect(QRectF(x, 74 + row * 8, qMin(w, kHoloW - 14 - x), 3));
-				x += w + 5;
+				const double a = rng.Next() * 2 * M_PI, r = (.25 + rng.Next() * .7) * R;
+				at = c + QPointF(std::cos(a) * r, std::sin(a) * r);
+				bool clear = true;
+				for(const QPointF& o : contacts)
+					clear = clear && (std::fabs(o.x() - at.x()) > 46 || std::fabs(o.y() - at.y()) > 18);
+				if(clear)
+					break;
 			}
+			contacts << at;
+			p.setBrush(i < 1 ? alert : bright);
+			p.drawConvexPolygon(QPolygonF() << at + QPointF(0, -5) << at + QPointF(5, 4) << at + QPointF(-5, 4));
+			labels << qMakePair(at + QPointF(7, -9), QString("C%1").arg(i + 1, 2, 10, QChar('0')));
+		}
+		const double rx = body.left() + 214;
+		const QString rows[] = { QString("RANGE %1").arg(number(40, 400, 0)), QString("BEARING %1").arg(number(0, 359, 0)),
+				QString("CONTACTS 06"), QString("HOSTILE 01"), QString("MODE PASSIVE") };
+		for(int i = 0; i < 5; ++i)
+			labels << qMakePair(QPointF(rx, body.top() + 8 + i * 30), rows[i]);
 		break;
 	}
+	case 3:		// Systems: ring dials with their names and readings, a status list.
+	{
+		const char* const names[] = { "POWER", "LIFE SUP", "SHIELDS" };
+		for(int i = 0; i < 3; ++i)
+		{
+			const QPointF c(body.left() + 56 + i * 118, body.top() + 64);
+			const double v = .45 + rng.Next() * .55;
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(faint, 9, Qt::SolidLine, Qt::FlatCap));
+			p.drawArc(QRectF(c - QPointF(42, 42), QSizeF(84, 84)), -30 * 16, 240 * 16);
+			p.setPen(QPen(i == 2 ? bright : line, 9, Qt::SolidLine, Qt::FlatCap));
+			p.drawArc(QRectF(c - QPointF(42, 42), QSizeF(84, 84)), 210 * 16, -int(240 * v * 16));
+			const QString pc = QString::number(qRound(v * 100));
+			labels << qMakePair(c - QPointF(TextWidth(pc, 18) / 2, 9), pc + "|18")
+					<< qMakePair(QPointF(c.x() - TextWidth(names[i], 10) / 2, c.y() + 46), QString(names[i]));
+		}
+		const char* const systems[] = { "FTL DRIVE", "MANEUVER", "SENSORS", "COMMS" };
+		p.setPen(Qt::NoPen);
+		for(int i = 0; i < 4; ++i)
+		{
+			const double x = body.left() + 6 + (i % 2) * 180, y = body.top() + 140 + (i / 2) * 22;
+			p.setBrush(i == 3 && rng.Next() < .5 ? alert : line);
+			p.drawEllipse(QPointF(x + 4, y + 5), 4, 4);
+			labels << qMakePair(QPointF(x + 14, y), QString("%1  %2").arg(systems[i]).arg(i == 3 ? "STANDBY" : "ONLINE"));
+		}
+		break;
+	}
+	default:	// Telemetry: named channels with values and traces; channel levels.
+	{
+		const char* const channels[] = { "FLUX", "SUBSPACE", "THERMAL" };
+		for(int i = 0; i < 3; ++i)
+		{
+			const double y = body.top() + 4 + i * 64;
+			p.setPen(QPen(dim, 1));
+			p.drawLine(QPointF(body.left(), y + 58), QPointF(body.left() + 226, y + 58));
+			labels << qMakePair(QPointF(body.left() + 2, y + 4), QString(channels[i]))
+					<< qMakePair(QPointF(body.left() + 2, y + 24), number(20, 480, 1) + "|18");
+			QPolygonF trace;
+			double v = rng.Next();
+			for(int k = 0; k <= 24; ++k)
+			{
+				v = qBound(0.0, v + (rng.Next() - .5) * .55, 1.0);
+				trace << QPointF(body.left() + 96 + k * 5.2, y + 50 - v * 38);
+			}
+			p.setPen(QPen(i == 1 ? bright : line, 1.8));
+			p.drawPolyline(trace);
+		}
+		// Channel levels at the right, in blocks.
+		const double rx = body.left() + 244;
+		p.setPen(Qt::NoPen);
+		for(int ch = 0; ch < 8; ++ch)
+		{
+			const double y = body.top() + 6 + ch * 23;
+			labels << qMakePair(QPointF(rx, y), QString("CH%1").arg(ch + 1, 2, 10, QChar('0')));
+			const int lit = 3 + int(rng.Next() * 6);
+			for(int b = 0; b < 8; ++b)
+			{
+				p.setBrush(b < lit ? (b == 7 ? alert : line) : faint);
+				p.drawRect(QRectF(rx + 38 + b * 10, y + 1, 7, 9));
+			}
+		}
+		break;
+	}
+	}
+	p.end();
+	// Lettering: a "|n" at the end of a label sets its capital height.
+	for(const auto& l : labels)
+	{
+		QString t = l.second;
+		double cap = 10;
+		const int bar = t.lastIndexOf('|');
+		if(bar > 0)
+		{
+			cap = t.mid(bar + 1).toDouble();
+			t = t.left(bar);
+		}
+		text(l.first.x(), l.first.y(), t, cap, bright, kHoloW - 8 - l.first.x());
 	}
 	return image;
 }
@@ -760,7 +986,12 @@ struct Atlas
 	}
 	void Pack()
 	{
-		const int width = 512, gap = 2;
+		// 512 wide, or 1024 when that would make it tall: the game draws a
+		// texture no matter its shape, but a squarer one wastes less.
+		qint64 area = 0;
+		for(const QImage& p : pictures)
+			area += qint64(p.width() + 2) * (p.height() + 2);
+		const int width = area > 512 * 640 ? 1024 : 512, gap = 2;
 		int x = 0, y = 0, rowH = 0;
 		// Tallest first packs the shelves well.
 		QList<int> order;
@@ -1073,7 +1304,12 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 	const int marker = atlas.Add("marker", [] { return MarkerPicture(); });
 	QList<Panel> panels;
 	QList<Spot> taken;
-	const double signWidth = 2.9, planSide = 1.9, rowFeet = signWidth * kRowH / kRowW;
+	// Wall signs are read up close, by the lift or the ladder; hall signs from
+	// down the hall, so they are as wide as the hall leaves room for and their
+	// letters bigger (high-fidelity designs letter their signs far bigger
+	// than a small wall plate).
+	const double signWidth = 3.4, planSide = 1.9, rowFeet = signWidth * kRowH / kRowW;
+	const double hallSignWidth = qMin(4.6, plan.cellFeet - 1.2);		// Clear of the hall's walls.
 	int hanging = 0;
 	QSet<int> decks;
 	for(auto it = anchors.constBegin(); it != anchors.constEnd(); ++it)
@@ -1228,7 +1464,15 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		// way along the hall that goes on through; high enough to walk under.
 		for(const Junction& j : junctions.value(deck))
 		{
-			const int most = int((clear - .5 - 6.8) / rowFeet);
+			// As wide as the hall leaves room for, narrower when the headroom
+			// has room for less than one row that size; none in a hall too
+			// narrow or too low for a readable one.
+			const double headroom = clear - .5 - 6.8;
+			const double width = qMin(hallSignWidth, headroom * kRowW / kRowH);
+			if(width < 2.4)
+				continue;
+			const double hallRow = width * kRowH / kRowW;
+			const int most = int(headroom / hallRow + 1e-9);
 			if(most < 1)
 				continue;
 			const QPointF axis = j.alongX ? QPointF(1, 0) : QPointF(0, 1);
@@ -1239,9 +1483,9 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 				panel.rows = signRows(atlas, walk.Node(j.tri), j.at, -towardsReader, -1, qMin(4, most));
 				if(panel.rows.isEmpty())
 					continue;
-				panel.spot = Spot{ deck, j.at, towardsReader, signWidth };
+				panel.spot = Spot{ deck, j.at, towardsReader, width };
 				panel.off = 0;
-				panel.height = rowFeet * panel.rows.size();
+				panel.height = hallRow * panel.rows.size();
 				panel.bottom = clear - .5 - panel.height;
 				panel.ceiling = clear;
 				pair << panel;
@@ -1265,7 +1509,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		// Holographic displays high on the bridge's walls, the fore wall first
 		// (over the forward stations), clear of the game's status displays and
 		// everything else on the walls.
-		const double holoW = 3.4, holoH = holoW * kHoloH / kHoloW, holoOut = .45;
+		const double holoW = 4.0, holoH = holoW * kHoloH / kHoloW, holoOut = .45;
 		const double holoBottom = qMax(5.4, clear - .35 - holoH);
 		for(const TriRef& start : bridges.value(deck))
 		{

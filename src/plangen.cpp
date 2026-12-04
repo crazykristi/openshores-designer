@@ -5293,6 +5293,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	}
 	plan.name = QString("%1 %2").arg(style.info.label).arg(seed);
 	plan.directionSigns = plan.deckPlans = s.signs;
+	plan.volumeGrid = true;			// Ships only; a building ignores it.
 	StyleInput in;
 	in.s = &s;
 	in.rng = &rng;

@@ -621,6 +621,11 @@ public:
 	// Holographic display planes high on the bridge walls (#28): "none",
 	// "few" (two a bridge) or "many" (five).
 	QString	holoDisplays = "none";
+	// Ships: the hull moved by up to half a meter fore and aft and up and down
+	// (never sideways, so it stays on the centre line) to where the game's
+	// volume measure, which counts whole-meter grid points inside the hull,
+	// comes out highest. Off in plans saved before it existed.
+	bool	volumeGrid = false;
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

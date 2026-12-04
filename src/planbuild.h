@@ -96,6 +96,9 @@ struct PlanBuildReport
 	int				hullFaces = 0;			// After the doors and windows are cut.
 	int				shapedFaces = 0;		// As shaped, before the cuts; this is what the budget is for.
 	double			hullVolumeM3 = 0;
+	// How far the volume grid fit (TriPlan::volumeGrid) moved the design, in
+	// feet; decal aims are kept as if it had not, and get it added.
+	double			volumeShiftX = 0, volumeShiftY = 0, volumeShiftZ = 0;
 	int				rooms = 0;
 	int				doors = 0;
 	int				windows = 0;

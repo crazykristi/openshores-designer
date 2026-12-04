@@ -3198,6 +3198,49 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  holographic displays"
 		grep -hE 'Holographic|Errors' "$WORK/way/holo-build.txt" | head -3
 	fi
+	# Signs to read from a distance: a hanging sign is as wide as its hall
+	# leaves room for (5 ft cells: 3.8 ft, clear of the walls) and no
+	# narrower than 2.4 ft; a holographic display is 4 ft across.
+	"$SHIPGEN" parts "$WORK/way/ship.SoH" > "$WORK/way/ship-parts.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/way/holo.SoH" > "$WORK/way/holo-parts.txt" 2>&1
+	span_of() {
+		grep "\[$1 " "$2" | sed -E 's/.* x (-?[0-9.]+)\.\.(-?[0-9.]+)  y (-?[0-9.]+)\.\.(-?[0-9.]+) .*/\1 \2 \3 \4/' |
+			awk '{ a = $2 - $1; b = $4 - $3; print (a > b ? a : b) }'
+	}
+	hall_spans=$(span_of "Hall Sign" "$WORK/way/ship-parts.txt")
+	holo_spans=$(span_of "Holo Display" "$WORK/way/holo-parts.txt")
+	if [ -n "$hall_spans" ] && [ -n "$holo_spans" ] &&
+			echo "$hall_spans" | awk '$1 < 2.4 || $1 > 3.85 { bad = 1 } END { exit bad }' &&
+			echo "$holo_spans" | awk '$1 < 3.95 || $1 > 4.05 { bad = 1 } END { exit bad }'; then
+		pass=$((pass+1))
+		echo "  ok    hanging signs as wide as the hall leaves room for; holographic displays 4 ft across"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  sign and display sizes"
+		echo "hall: $hall_spans / holo: $holo_spans" | tr '\n' ' ' | head -c 300; echo
+	fi
+	# The volume grid fit: a generated ship asks for it and is moved fore and
+	# aft and up and down (never sideways) to where the game counts more of
+	# its hull; the same plan without it is not moved, and counts less.
+	"$SHIPGEN" generate-plan "$WORK/way/vg.json" --kind ship --style cruiser --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
+	sed -e 's|"volumeGrid": true, *||; s|, *"volumeGrid": true||' "$WORK/way/vg.json" > "$WORK/way/vg-off.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/way/vg.json" --out "$WORK/way/vg.SoH" > "$WORK/way/vg-build.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/vg-off.json" --out "$WORK/way/vg-off.SoH" > "$WORK/way/vg-off-build.txt" 2>&1
+	vg_on=$("$SHIPGEN" inspect "$WORK/way/vg.SoH" 2>/dev/null | awk '/^Hull volume/ { print $4 }')
+	vg_off=$("$SHIPGEN" inspect "$WORK/way/vg-off.SoH" 2>/dev/null | awk '/^Hull volume/ { print $4 }')
+	vg_x_on=$("$SHIPGEN" inspect "$WORK/way/vg.SoH" 2>/dev/null | grep -m1 '  Hull  hull mesh' | sed -E 's/.*  x ([-0-9.]+\.\.[-0-9.]+) .*/\1/')
+	vg_x_off=$("$SHIPGEN" inspect "$WORK/way/vg-off.SoH" 2>/dev/null | grep -m1 '  Hull  hull mesh' | sed -E 's/.*  x ([-0-9.]+\.\.[-0-9.]+) .*/\1/')
+	if grep -q '"volumeGrid": true' "$WORK/way/vg.json" && ! grep -q 'volumeGrid' "$WORK/way/vg-off.json" &&
+			grep -q 'Volume grid: the design was moved' "$WORK/way/vg-build.txt" && ! grep -q 'Volume grid' "$WORK/way/vg-off-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/vg-build.txt" && [ -n "$vg_on" ] && [ -n "$vg_off" ] && [ "$vg_on" -gt "$vg_off" ] &&
+			[ -n "$vg_x_on" ] && [ "$vg_x_on" = "$vg_x_off" ]; then
+		pass=$((pass+1))
+		echo "  ok    the volume grid fit moves a ship fore and aft and up and down (not sideways) to where the game counts more hull ($vg_off -> $vg_on cubic meters)"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  volume grid fit"
+		echo "on $vg_on off $vg_off x $vg_x_on / $vg_x_off"; grep -h 'Volume grid\|Errors' "$WORK/way/vg-build.txt" | head -2
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

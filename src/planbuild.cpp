@@ -2323,6 +2323,91 @@ AuPoint OriginShift(const AuScDesign& design)
 	return AuPoint(shiftFor(mn.x, mx.x), shiftFor(mn.y, mx.y), shiftFor(mn.z, mx.z));
 }
 
+// The game measures a hull's volume as the least of three: the box round
+// it, the sum of each hull part's own outline, and the number of whole-meter
+// grid points inside the hull (auscparts.cpp, AuScParts::HullVolume). The
+// grid is fixed to the origin, so where the hull sits on it changes the
+// count, often by a few percent. This moves the design to the best of a few
+// places up to half a meter fore and aft (y) and up and down (z), never
+// sideways, so that it stays on the centre line for mirroring in the game's
+// designer; the origin stays inside the hull. Each place is measured as the
+// game does, with the parts' outlines built afresh. Returns the move, in
+// feet ((0, 0, 0) when nothing was better); 'before' and 'after' are the
+// volumes.
+AuPoint FitVolumeGrid(AuScDesign& design, quint32& before, quint32& after)
+{
+	AuScParts& parts = design.Parts();
+	parts.RefreshObstructionsCache();
+	before = after = parts.HullVolume();
+	if(!before)
+		return AuPoint(0, 0, 0);
+	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
+	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
+		if(it.value() && it.value()->IsHullMesh())
+		{
+			AuPoint a, b;
+			it.value()->ModelExtents(a, b);
+			mn = mn.Min(a);
+			mx = mx.Max(b);
+		}
+	if(mn.x > mx.x)
+		return AuPoint(0, 0, 0);
+	// The origin kept inside, with room: a twentieth of the size, at most a foot.
+	auto keepsOrigin = [&](const AuPoint& move) {
+		for(int axis = 1; axis <= 2; ++axis)
+		{
+			const double lo = (axis == 1 ? mn.y : mn.z) + (axis == 1 ? move.y : move.z);
+			const double hi = (axis == 1 ? mx.y : mx.z) + (axis == 1 ? move.y : move.z);
+			const double room = qMin(1.0, (hi - lo) * .05);
+			if(lo > -room || hi < room)
+				return false;
+		}
+		return true;
+	};
+	AuPoint at(0, 0, 0), best(0, 0, 0);
+	auto moveTo = [&](const AuPoint& to) {
+		const AuPoint d = to - at;
+		if(d.x == 0 && d.y == 0 && d.z == 0)
+			return;
+		AuMatrix4x4 move;
+		move.LoadIdentity();
+		move.Translate(d);
+		parts.Transform(move);
+		at = to;
+	};
+	// A quarter of a meter apart over the whole meter: the count repeats
+	// every meter. One axis at a time, twice round.
+	const double meter = FeetPerMeter();
+	const double steps[] = { 0, .25, .5, -.25 };
+	QSet<QPair<int, int> > tried;
+	tried.insert(qMakePair(0, 0));
+	for(int round = 0; round < 2; ++round)
+		for(int axis = 1; axis <= 2; ++axis)
+			for(const double step : steps)
+			{
+				AuPoint to = best;
+				if(axis == 1)
+					to.y = step * meter;
+				else
+					to.z = step * meter;
+				const QPair<int, int> key(qRound(to.y / meter * 4), qRound(to.z / meter * 4));
+				if(tried.contains(key) || !keepsOrigin(to))
+					continue;
+				tried.insert(key);
+				moveTo(to);
+				parts.RefreshObstructionsCache();
+				const quint32 v = parts.HullVolume();
+				if(v > after)
+				{
+					after = v;
+					best = to;
+				}
+			}
+	moveTo(best);
+	parts.RefreshObstructionsCache();
+	return best;
+}
+
 AuScDesign* NewPlanDesign(const TriPlan& plan)
 {
 	AuScDesign* design = new AuScDesign;
@@ -7709,6 +7794,7 @@ struct WrapFrame
 {
 	AuPoint	mid, along, across;
 	double	floor0 = 0;
+	AuPoint	shift;			// The volume grid fit's move: the facade wrap keeps its place on the hull.
 };
 
 // A face's corners in feet across and up the texture, as wrap 'wrap' lays
@@ -7740,7 +7826,7 @@ void WrapFeet(const QString& wrap, const AuScFace* f, const WrapFrame& fr, QVect
 		const AuPoint q = at - fr.mid;
 		lon[v] = 0;
 		if(wrap == "facade")
-			feet[v] = wall ? QPointF(at.Dot(facadeAlong), at.z - fr.floor0) : QPointF(q.Dot(fr.across), q.Dot(fr.along));
+			feet[v] = wall ? QPointF((at - fr.shift).Dot(facadeAlong), at.z - fr.floor0) : QPointF(q.Dot(fr.across), q.Dot(fr.along));
 		else if(wrap == "top")
 			feet[v] = QPointF(q.Dot(fr.across), q.Dot(fr.along));
 		else if(wrap == "side")
@@ -7816,6 +7902,7 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 	frame.across = longAxis ? AuPoint(1, 0, 0) : AuPoint(0, 1, 0);
 	// The facade wrap's storeys: deck 1's floor where the build put it.
 	frame.floor0 = plan.DeckFloor(0) + zShift;
+	frame.shift = AuPoint(report.volumeShiftX, report.volumeShiftY, report.volumeShiftZ);
 	const double deckFeet = qMax(1.0, plan.deckFeet);
 
 	// Each colour's repeat: its width, its height, and where its first
@@ -8038,7 +8125,8 @@ static void ApplyPlanDecals(AuDesign& design, const TriPlan& plan, PlanBuildRepo
 {
 	if(!plan.buildLeaveOut.contains("decals"))
 	{
-		const DecalsApplied applied = ApplyDecals(design, plan.decals);
+		const DecalsApplied applied = ApplyDecals(design, DecalsMoved(plan.decals, report.volumeShiftX,
+				report.volumeShiftY, report.volumeShiftZ));
 		report.decals = applied.parts;
 		report.decalFaces = applied.faces;
 		report.notes << applied.notes;
@@ -11512,7 +11600,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// from the origin (the Omega: 17,817 cubic meters, 18,320 moved), and the
 	// FTL drive and the capacitor are sized by it. What is still in plan
 	// space (the room boxes and the weapon emitters) gets the same move.
-	const AuPoint originShift = OriginShift(*design);
+	AuPoint originShift = OriginShift(*design);
 	const bool shifted = originShift.x != 0 || originShift.y != 0 || originShift.z != 0;
 	if(shifted)
 	{
@@ -11525,6 +11613,25 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 								.arg(QString::number(originShift.Length(), 'f', 1))
 								.arg(originShift.z < 0 ? ": it begins above the floor of the lowest deck, which may be empty"
 									: originShift.z > 0 ? ": it is all below the origin" : " from the side");
+	}
+	// Then onto the best place on the game's volume grid, if the plan asks;
+	// everything still in plan space gets this move too.
+	if(plan.volumeGrid)
+	{
+		quint32 before = 0, after = 0;
+		const AuPoint fit = FitVolumeGrid(*design, before, after);
+		if(fit.y != 0 || fit.z != 0)
+		{
+			originShift = originShift + fit;
+			report.volumeShiftY = fit.y;
+			report.volumeShiftZ = fit.z;
+			report.notes << QString("Volume grid: the design was moved %1 ft fore and aft and %2 ft up and down, where "
+					"the game counts %3 cubic meters of hull instead of %4 (it counts whole-meter grid points inside "
+					"the hull).").arg(fit.y, 0, 'f', 2).arg(fit.z, 0, 'f', 2).arg(after).arg(before);
+		}
+		else if(before)
+			report.notes << QString("Volume grid: the hull already sits where the game counts the most of it (%1 cubic "
+					"meters).").arg(before);
 	}
 	if(!AnalyseHull(*design, layout, analysis, error))
 		report.warnings << QString("The turned hull could not be measured: %1").arg(error);

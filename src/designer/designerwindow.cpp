@@ -2817,6 +2817,13 @@ QWidget* DesignerWindow::MakeBuildPage()
 		layout->addLayout(row);
 		connect(m_holoDisplays, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	}
+	m_volumeGrid = new QCheckBox("Fit the ship to the game's volume grid");
+	m_volumeGrid->setToolTip("Ships: the game counts a hull's volume as whole-meter grid points inside it, so where "
+			"the hull sits on that grid changes it, often by a few percent. This moves the design up to half a meter "
+			"fore and aft and up and down (never sideways) to where the count is highest. Decals stay where they "
+			"were put.");
+	layout->addWidget(m_volumeGrid);
+	connect(m_volumeGrid, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3306,10 +3313,11 @@ void DesignerWindow::OnDecalPicked(const QVector3D& point, const QVector3D& norm
 		return;
 	OnAboutToChange();
 	DecalOptions& d = m_plan.decals[row];
+	// Kept as if the volume grid fit had not moved the design (the build adds it).
 	d.haveAim = true;
-	d.aimX = point.x();
-	d.aimY = point.y();
-	d.aimZ = point.z();
+	d.aimX = point.x() - m_report.volumeShiftX;
+	d.aimY = point.y() - m_report.volumeShiftY;
+	d.aimZ = point.z() - m_report.volumeShiftZ;
 	if(m_decalFrom->currentIndex() == kDecalSideCount)
 	{
 		// Square to the surface.
@@ -3365,7 +3373,8 @@ bool DesignerWindow::ReapplyDecals(bool ask)
 	RemoveDecals(*m_design);
 	DecalsApplied applied;
 	if(!m_plan.buildLeaveOut.contains("decals"))
-		applied = ApplyDecals(*m_design, m_plan.decals);
+		applied = ApplyDecals(*m_design, DecalsMoved(m_plan.decals, m_report.volumeShiftX, m_report.volumeShiftY,
+				m_report.volumeShiftZ));
 	const int faces = DesignFaceCount(*m_design);
 	const double size = DesignSizePercent(*m_design);
 	const bool overFaces = applied.faces > 0 && m_plan.maxFaces > 0 && m_report.hullFaces + applied.faces > m_plan.maxFaces;
@@ -3501,6 +3510,7 @@ void DesignerWindow::RefreshAll()
 	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.bridgeStyle == "holographic");
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_directionSigns->setChecked(m_plan.directionSigns);
+	m_volumeGrid->setChecked(m_plan.volumeGrid);
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
@@ -5267,6 +5277,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.bridgeStyle != "holographic";
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_plan.directionSigns = m_directionSigns->isChecked();
+	m_plan.volumeGrid = m_volumeGrid->isChecked();
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));

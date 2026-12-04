@@ -214,6 +214,8 @@ QJsonArray PlanToolDefinitions()
 		p["sickBay"] = Prop("boolean", "Ships: a sick bay with its medic station (default true); false: none.");
 		p["weapons"] = Prop("boolean", "Ships: a weapon bay with fire control and its weapons (default true); false: none.");
 		p["shields"] = Prop("boolean", "Ships: shields and their station (default true); false: none.");
+		p["signs"] = Prop("boolean", "Direction signs and deck plans by the lifts, ladders and stairs, and hanging "
+				"signs where halls branch (default true); false: none.");
 		p["scaleParts"] = Prop("boolean", "With a length or width set: the style is drawn at its own size and scaled to "
 				"it, its parts and decks growing with it (default true); false: the parts keep their size and the hull "
 				"is stretched round them, which can come out odd.");
@@ -262,6 +264,8 @@ QJsonArray PlanToolDefinitions()
 		p["holoDisplays"] = Prop("string", "Holographic display planes high on the bridge walls, the fore wall first: "
 				"none, few (two a bridge) or many (five). See-through and glowing over an emitter bar, with static "
 				"pictures in the console style.");
+		p["volumeGrid"] = Prop("boolean", "Ships: move the hull up to half a meter fore and aft and up and down (never "
+				"sideways) to where the game's hull volume, counted on a whole-meter grid, comes out highest.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
@@ -2895,6 +2899,7 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.sickBay = args.value("sickBay").toBool(true);
 	st.weapons = args.value("weapons").toBool(true);
 	st.shields = args.value("shields").toBool(true);
+	st.signs = args.value("signs").toBool(true);
 	st.scaleParts = args.value("scaleParts").toBool(true);
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);
@@ -3008,6 +3013,8 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.directionSigns = BoolArg(args, "directionSigns", plan.directionSigns);
 		else if(key == "deckPlans")
 			plan.deckPlans = BoolArg(args, "deckPlans", plan.deckPlans);
+		else if(key == "volumeGrid")
+			plan.volumeGrid = BoolArg(args, "volumeGrid", plan.volumeGrid);
 		else if(key == "holoDisplays")
 		{
 			const QString h = args["holoDisplays"].toString();

@@ -123,6 +123,11 @@ struct DecalsApplied
 };
 DecalsApplied		ApplyDecals(AuDesign& design, const QList<DecalOptions>& decals);
 
+// The decals with their aim points moved by (dx, dy, dz) feet: the volume
+// grid fit moves the whole design, and a decal's aim is kept as if it had not
+// (PlanBuildReport::volumeShiftX...). Decals without an aim are unchanged.
+QList<DecalOptions>	DecalsMoved(const QList<DecalOptions>& decals, double dx, double dy, double dz);
+
 // Takes away the decal parts and markings this tool made (named "Decal ..."), so that a
 // changed list can be put on again. Returns how many went.
 int					RemoveDecals(AuDesign& design);

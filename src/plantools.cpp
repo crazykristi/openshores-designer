@@ -259,6 +259,9 @@ QJsonArray PlanToolDefinitions()
 				"galley, quarters, lifts, ladders and stairs on that deck, in the console style.");
 		p["deckPlans"] = Prop("boolean", "A 'you are here' plan of the deck by every lift door, ladder and stair, turned "
 				"so the way the reader faces is up, in the console style.");
+		p["holoDisplays"] = Prop("string", "Holographic display planes high on the bridge walls, the fore wall first: "
+				"none, few (two a bridge) or many (five). See-through and glowing over an emitter bar, with static "
+				"pictures in the console style.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
@@ -3005,6 +3008,13 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.directionSigns = BoolArg(args, "directionSigns", plan.directionSigns);
 		else if(key == "deckPlans")
 			plan.deckPlans = BoolArg(args, "deckPlans", plan.deckPlans);
+		else if(key == "holoDisplays")
+		{
+			const QString h = args["holoDisplays"].toString();
+			if(h != "none" && h != "few" && h != "many")
+				throw Fail{ QString("holoDisplays is none, few or many, not '%1'").arg(h) };
+			plan.holoDisplays = h;
+		}
 		else if(key == "textureCompression")
 		{
 			const QString c = StrArg(args, "textureCompression");

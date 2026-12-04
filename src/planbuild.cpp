@@ -8241,10 +8241,72 @@ static void AssignWeaponEmitters(AuScParts& parts, const QVector<AuPoint>& emitt
 								   .arg(placedEmitters == 1 ? "is" : "are").arg(placedEmitters);
 }
 
+// A texture slot no face, textured colour or image of the design uses yet,
+// -1 if none.
+static int FreeTextureSlot(AuDesign& design, const TriPlan& plan)
+{
+	AuDesignTex palette[SCTEXI_Count];
+	design.TexturePalette(palette);
+	QSet<int> busy;
+	busy << SCTEXI_Material << 0 << 1 << 2 << 5;
+	for(const PlanPaint& p : plan.palette)
+		if(p.slot >= 0)
+			busy << p.slot;
+	// A door lists only the faces of the state it is in, so a slot with an
+	// image (the door pictures) is taken whatever the faces say.
+	for(int i = 0; i < SCTEXI_Count; ++i)
+		if(!palette[i].Image().isNull())
+			busy << i;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		if(!it.value())
+			continue;
+		AuScFaceList faces;
+		it.value()->Faces(faces);
+		for(const AuScFace* f : faces)
+			busy << int(f->TextureIndex());
+	}
+	for(int i = 0; i < SCTEXI_Count; ++i)
+		if(!busy.contains(i))
+			return i;
+	return -1;
+}
+
+// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
+// their pictures in a slot of their own.
+static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
+		PlanBuildReport& report)
+{
+	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many")
+		return;
+	const int slot = FreeTextureSlot(design, plan);
+	if(slot < 0)
+	{
+		report.warnings << "Every texture slot is in use, so no direction signs or deck plans were added.";
+		return;
+	}
+	const WayfindingResult way = AddWayfinding(design, plan, turn, shift, slot);
+	report.notes << way.notes;
+	if(way.atlas.isNull())
+		return;
+	AuDesignTex palette[SCTEXI_Count];
+	design.TexturePalette(palette);
+	// One byte a pixel whatever the colours, so 256 of them: the holographic
+	// pictures' soft edges keep.
+	const QImage stored = CompressTexture(way.atlas, "256-flat");
+	palette[slot].SetImage(WayfindingImageName(), stored);
+	if(!qEnvironmentVariableIsEmpty("SHIPGEN_SAVE_WAYFINDING"))
+		stored.save(qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING"));
+	design.SetTexturePalette(palette);
+	report.notes << QString("Wayfinding (texture slot %1): %2 direction sign(s), %3 deck plan(s) from %4 "
+			"picture(s), %5 holographic display(s).").arg(slot).arg(way.signs).arg(way.plans).arg(way.pictures)
+			.arg(way.holoPlanes);
+}
+
 static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, const QList<DeckRoom>& deckRooms,
 		const QVector<AuPoint>& weaponEmitters, const QVector<int>& weaponModules, const QVector<int>& weaponBays,
 		PlanBuildReport& report,
-		double* zShift = 0)
+		double* zShift = 0, AuPoint* fullShift = 0)
 {
 	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
 	for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
@@ -8270,6 +8332,8 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 	design->Parts().Transform(move);
 	if(zShift)
 		*zShift = shift.z;		// For the facade wrap's storeys.
+	if(fullShift)
+		*fullShift = shift;
 
 	QList<PlacedRoom> rooms;
 	for(const DeckRoom& dr : deckRooms)
@@ -11423,10 +11487,14 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	if(plan.IsBuilding())
 	{
 		double buildingShift = 0;
+		AuPoint buildingMove(0, 0, 0);
 		AuDesign* building = FinishPlanBuilding(design, plan, deckRooms, weaponEmitters, weaponModules, weaponBays, report,
-				&buildingShift);
+				&buildingShift, &buildingMove);
 		if(building)
 		{
+			AuMatrix4x4 noTurn;
+			noTurn.LoadIdentity();
+			AddPlanWayfinding(*building, plan, noTurn, buildingMove, report);
 			if(plan.windowLining)
 				report.windowLining = SealWindowLeaks(*building, report.notes, report.canopyRooms);
 			ApplyPlanTexturePaint(*building, plan, buildingShift, report);
@@ -11659,35 +11727,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// Console desks in a style with controls round the screen (#10): the
 	// pictures of every style are one image in one slot, which no face and no
 	// textured colour of the plan uses.
-	// A texture slot no face, textured colour or image of the design uses
-	// yet, -1 if none.
-	auto freeSlot = [&]() {
-		AuDesignTex palette[SCTEXI_Count];
-		design->TexturePalette(palette);
-		QSet<int> busy;
-		busy << SCTEXI_Material << 0 << 1 << 2 << 5;
-		for(const PlanPaint& p : plan.palette)
-			if(p.slot >= 0)
-				busy << p.slot;
-		// A door lists only the faces of the state it is in, so a slot with an
-		// image (the door pictures) is taken whatever the faces say.
-		for(int i = 0; i < SCTEXI_Count; ++i)
-			if(!palette[i].Image().isNull())
-				busy << i;
-		for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
-		{
-			if(!it.value())
-				continue;
-			AuScFaceList faces;
-			it.value()->Faces(faces);
-			for(const AuScFace* f : faces)
-				busy << int(f->TextureIndex());
-		}
-		for(int i = 0; i < SCTEXI_Count; ++i)
-			if(!busy.contains(i))
-				return i;
-		return -1;
-	};
+	auto freeSlot = [&]() { return FreeTextureSlot(*design, plan); };
 	if(SetConsolePictureSlot(*design, -1))
 	{
 		AuDesignTex palette[SCTEXI_Count];
@@ -11705,31 +11745,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 	}
 
-	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
-	// their pictures in a slot of their own.
-	if(plan.directionSigns || plan.deckPlans)
-	{
-		const int slot = freeSlot();
-		if(slot < 0)
-			report.warnings << "Every texture slot is in use, so no direction signs or deck plans were added.";
-		else
-		{
-			const WayfindingResult way = AddWayfinding(*design, plan, QuarterTurnToFore(), originShift, slot);
-			report.notes << way.notes;
-			if(!way.atlas.isNull())
-			{
-				AuDesignTex palette[SCTEXI_Count];
-				design->TexturePalette(palette);
-				const QImage stored = CompressTexture(way.atlas, "16-flat");
-				palette[slot].SetImage(WayfindingImageName(), stored);
-				if(!qEnvironmentVariableIsEmpty("SHIPGEN_SAVE_WAYFINDING"))
-					stored.save(qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING"));
-				design->SetTexturePalette(palette);
-				report.notes << QString("Wayfinding (texture slot %1): %2 direction sign(s), %3 deck plan(s) from %4 "
-						"picture(s).").arg(slot).arg(way.signs).arg(way.plans).arg(way.pictures);
-			}
-		}
-	}
+	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs.
+	AddPlanWayfinding(*design, plan, QuarterTurnToFore(), originShift, report);
 
 	// The cuts for doors and windows add faces to the hull.
 	report.hullFaces = 0;

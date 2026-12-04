@@ -474,6 +474,7 @@ private:
 	QCheckBox*		m_statusDisplays = 0;
 	QCheckBox*	m_directionSigns = nullptr;
 	QCheckBox*	m_deckPlans = nullptr;
+	QComboBox*	m_holoDisplays = nullptr;
 	QDoubleSpinBox*	m_deskHeight = 0;
 	QCheckBox*		m_consoleHolo = 0;
 	// Decals: images laid over the built hull (decal.h, TriPlan::decals).

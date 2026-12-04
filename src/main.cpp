@@ -1067,9 +1067,17 @@ int cmdFaces(const QStringList& given)
 {
 	QStringList args = given;
 	const bool where = args.removeAll("--where") > 0;		// The box each look's faces take up, too.
+	QString saveDir;										// --save <dir>: the palette's images as PNG.
+	const int saveAt = args.indexOf("--save");
+	if(saveAt >= 0 && saveAt + 1 < args.size())
+	{
+		saveDir = args[saveAt + 1];
+		args.removeAt(saveAt + 1);
+		args.removeAt(saveAt);
+	}
 	if(args.isEmpty())
 	{
-		err() << "usage: shipgen faces <design.SoH> [<part id>] [--where]\n";
+		err() << "usage: shipgen faces <design.SoH> [<part id>] [--where] [--save <dir>]\n";
 		return 2;
 	}
 	AuDesign* design = LoadForTool(args[0]);
@@ -1089,6 +1097,17 @@ int cmdFaces(const QStringList& given)
 						+ (palette[i].Image().depth() == 32 ? QString() : QString(" (%1-bit, %2 colours)")
 						.arg(palette[i].Image().depth()).arg(palette[i].Image().depth() == 1 ? 2
 						: palette[i].Image().colorCount() ? palette[i].Image().colorCount() : 256))) << "\n";
+	if(!saveDir.isEmpty())
+	{
+		QDir().mkpath(saveDir);
+		for(int i = 0; i < SCTEXI_Count; ++i)
+			if(!palette[i].Image().isNull())
+			{
+				const QString file = QDir(saveDir).filePath(QString("slot%1.png").arg(i, 2, 10, QChar('0')));
+				if(!palette[i].Image().save(file, "PNG"))
+					err() << "could not write " << file << "\n";
+			}
+	}
 	const quint16 only = args.size() > 1 ? quint16(args[1].toUInt()) : 0;
 	const AuScParts& parts = design->Parts();
 	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
@@ -1670,6 +1689,7 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--no-sick-bay")				settings.sickBay = false;
 		else if(a == "--no-weapons")				settings.weapons = false;
 		else if(a == "--no-shields")				settings.shields = false;
+		else if(a == "--no-signs")					settings.signs = false;
 		else if(a == "--no-scale")					settings.scaleParts = false;
 		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
 		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
@@ -1701,7 +1721,7 @@ int cmdGeneratePlan(const QStringList& args)
 				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
 				 "         [--bays none|ground|fighters|both] [--launchers] [--no-transporter] [--no-sick-bay]\n"
-				 "         [--no-weapons] [--no-shields] [--no-scale]\n"
+				 "         [--no-weapons] [--no-shields] [--no-scale] [--no-signs]\n"
 				 "       or: shipgen generate-plan --list\n";
 		return 2;
 	}
@@ -3466,7 +3486,7 @@ void usage()
 		"  shipgen facing-check <design.SoH>  which way the hull triangles face, by the game's clockwise rule\n";
 	out() << "  shipgen parts     <design.SoH> [<type>]  every part: type, group, door tie, module, bounds\n";
 	out() << "  shipgen kit       list | <key> | all  [--out <dir>]  the Aether kit: high-tech and magic blueprints\n";
-	out() << "  shipgen faces     <design.SoH> [<part>] [--where]  how the faces look: texture slot, paint, opacity, glow,\n"
+	out() << "  shipgen faces     <design.SoH> [<part>] [--where] [--save <dir>]  how the faces look: texture slot, paint, opacity, glow,\n"
 			 "                     effect (--where: and the box the faces of each look take up)\n";
 	out() << "  shipgen walk      <design.SoH> x0 y0 z0 x1 y1 z1 [--closed]  where a straight walk is stopped, as the game moves people\n";
 	out() << "  shipgen probe     <design.SoH> x y z  what stops someone standing there, part by part\n";
@@ -3526,7 +3546,8 @@ void usage()
 			 "                    [--console <bridge style>] [--tries <n>] [--builds <n>]  a plan from a seed, a style and a\n"
 			 "                    purpose; --list: the styles. Ships: [--bays none|ground|fighters|both] vehicle bays\n"
 			 "                    (else the style's), [--launchers] fighter launchers and a recovery runway,\n"
-			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them;\n"
+			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them; [--no-signs]\n"
+			 "                    without direction signs and deck plans;\n"
 			 "                    --no-scale: a length or width set stretches the hull, the style's parts keep their size\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
 	out() << "                     [--texture <file.png|#rrggbb>]... [--paint <mode>] [--paint-scale <feet>]\n";

@@ -5292,6 +5292,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 			plan.leaveOut << "shield";
 	}
 	plan.name = QString("%1 %2").arg(style.info.label).arg(seed);
+	plan.directionSigns = plan.deckPlans = s.signs;
 	StyleInput in;
 	in.s = &s;
 	in.rng = &rng;
@@ -5372,6 +5373,9 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	if(!building)
 	{
 		plan.bridgeStyle = ShipConsoles(s, style);
+		// A holographic bridge gets holographic displays too (#28).
+		if(plan.bridgeStyle == "holographic" || plan.consoleHolo)
+			plan.holoDisplays = "few";
 		// Rooms only where the ship needs them (NameShipRooms), each cut to
 		// its size; the rest of the hull is volume for the systems.
 		cv.smallest = qMax(6, cv.smallest);

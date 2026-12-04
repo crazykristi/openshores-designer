@@ -618,6 +618,9 @@ public:
 	// deck plans by every lift door, ladder and stair, in the console style.
 	bool	directionSigns = false;
 	bool	deckPlans = false;
+	// Holographic display planes high on the bridge walls (#28): "none",
+	// "few" (two a bridge) or "many" (five).
+	QString	holoDisplays = "none";
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

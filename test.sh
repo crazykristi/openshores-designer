@@ -3162,6 +3162,42 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  wayfinding signs"
 		grep -E 'Wayfinding|Errors' "$WORK/way/build.txt" | head -3
 	fi
+	# Generated plans have them already; a building's point to its exits, a
+	# ship's to places on other decks, and branching halls get hanging ones.
+	"$SHIPGEN" generate-plan "$WORK/way/bld.json" --kind building --seed 4 --tries 1 --builds 0 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/bld.json" --out "$WORK/way/bld.SoH" > "$WORK/way/bld-build.txt" 2>&1
+	SHIPGEN_SAVE_WAYFINDING="$WORK/way/ship-atlas.png" "$SHIPGEN" build-plan "$WORK/way/ship.json" --out "$WORK/way/ship.SoH" > "$WORK/way/ship-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/ship.SoH" > "$WORK/way/ship-faces.txt" 2>&1
+	"$SHIPGEN" generate-plan "$WORK/way/none.json" --kind ship --seed 5 --tries 1 --builds 0 --no-signs > /dev/null 2>&1
+	if grep -qE 'Wayfinding \(texture slot [0-9]+\): [1-9][0-9]* direction sign' "$WORK/way/bld-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/bld-build.txt" && grep -q '\[Hall Sign ' "$WORK/way/ship-faces.txt" &&
+			grep -q 'hanging sign(s) where halls branch' "$WORK/way/ship-build.txt" && test -s "$WORK/way/ship-atlas.png" &&
+			test -s "$WORK/way/none.json" && ! grep -q '"directionSigns"' "$WORK/way/none.json"; then
+		pass=$((pass+1))
+		echo "  ok    generated plans get signs (buildings too, hanging ones where halls branch); --no-signs leaves them out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated plans' signs"
+		grep -hE 'Wayfinding|Errors' "$WORK/way/bld-build.txt" "$WORK/way/ship-build.txt" | head -4
+	fi
+	# Holographic displays (#28): a holographic bridge gets them from the
+	# generator; "many" puts five on the bridge walls, see-through and lit,
+	# each over an emitter bar.
+	"$SHIPGEN" generate-plan "$WORK/way/holo.json" --kind ship --seed 5 --tries 1 --builds 0 --console holographic > /dev/null 2>&1
+	sed -e 's|"holoDisplays": "few"|"holoDisplays": "many"|' "$WORK/way/holo.json" > "$WORK/way/holo-many.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/way/holo-many.json" --out "$WORK/way/holo.SoH" > "$WORK/way/holo-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/holo.SoH" > "$WORK/way/holo-faces.txt" 2>&1
+	if grep -q '"holoDisplays": "few"' "$WORK/way/holo.json" && grep -q 'Holographic displays: 5 on the bridge' "$WORK/way/holo-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/holo-build.txt" &&
+			[ "$(grep -c '\[Holo Emitter ' "$WORK/way/holo-faces.txt")" = 5 ] &&
+			grep -A2 '\[Holo Display ' "$WORK/way/holo-faces.txt" | grep -q 'opacity 0.50  self-lit 1.00'; then
+		pass=$((pass+1))
+		echo "  ok    holographic displays on the bridge walls, see-through and lit, over their emitters"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  holographic displays"
+		grep -hE 'Holographic|Errors' "$WORK/way/holo-build.txt" | head -3
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

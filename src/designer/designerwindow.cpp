@@ -2802,6 +2802,21 @@ QWidget* DesignerWindow::MakeBuildPage()
 			"glowing marker where they stand. Decks drawn alike share one picture.");
 	layout->addWidget(m_deckPlans);
 	connect(m_deckPlans, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	{
+		QHBoxLayout* row = new QHBoxLayout;
+		row->addWidget(new QLabel("Holographic displays on the bridge:"));
+		m_holoDisplays = new QComboBox;
+		m_holoDisplays->addItem("None", "none");
+		m_holoDisplays->addItem("Few (two)", "few");
+		m_holoDisplays->addItem("Many (five)", "many");
+		m_holoDisplays->setToolTip("See-through, glowing planes high on the bridge walls over an emitter bar, the fore "
+				"wall first, with static pictures in the console style: a star chart, the ship's outline, a tactical "
+				"plot, dials, graphs. Kept clear of the status displays and anything else on the walls.");
+		row->addWidget(m_holoDisplays);
+		row->addStretch(1);
+		layout->addLayout(row);
+		connect(m_holoDisplays, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+	}
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3487,6 +3502,7 @@ void DesignerWindow::RefreshAll()
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_directionSigns->setChecked(m_plan.directionSigns);
 	m_deckPlans->setChecked(m_plan.deckPlans);
+	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
@@ -4030,6 +4046,11 @@ void DesignerWindow::OnGenerate()
 	form->addRow("The ship has", has);
 	form->addRow("Vehicle bays", bays);
 	form->addRow("", launchers);
+	QCheckBox* signs = new QCheckBox("Direction signs and deck plans");
+	signs->setChecked(true);
+	signs->setToolTip("By every lift door, ladder and stair a sign with arrows to the main rooms (on this deck and "
+			"the others) and a \"you are here\" plan of the deck, and signs where the halls branch, in the console style.");
+	form->addRow("", signs);
 	form->addRow("Seed", seed);
 	form->addRow("Length", length);
 	form->addRow("Width", width);
@@ -4112,6 +4133,7 @@ void DesignerWindow::OnGenerate()
 	settings.sickBay = hasSickBay->isChecked();
 	settings.weapons = hasWeapons->isChecked();
 	settings.shields = hasShields->isChecked();
+	settings.signs = signs->isChecked();
 	settings.seed = quint32(seed->value());
 	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
 	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();
@@ -5246,6 +5268,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_plan.directionSigns = m_directionSigns->isChecked();
 	m_plan.deckPlans = m_deckPlans->isChecked();
+	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));

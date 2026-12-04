@@ -13,6 +13,12 @@
 // and Windows builds draw the same). Every picture is one atlas image in one
 // free texture slot, as the console pictures are; identical deck plans share
 // one picture.
+//
+// Holographic displays (#28, TriPlan::holoDisplays): see-through, glowing
+// planes high on the bridge walls, the fore wall first, each over a glowing
+// emitter bar, with static pictures in the console style (a star chart, the
+// ship's own outline, a tactical plot, ring dials, graphs). They share the
+// atlas. Every panel keeps clear of the parts already on the walls.
 
 #ifndef SHIPGEN_WAYFINDING_H
 #define SHIPGEN_WAYFINDING_H
@@ -30,6 +36,7 @@ struct WayfindingResult
 	int			signs = 0;			// Direction signs placed.
 	int			plans = 0;			// Deck plans placed.
 	int			pictures = 0;		// Distinct deck plan pictures.
+	int			holoPlanes = 0;		// Holographic displays on the bridges (#28).
 	QImage		atlas;				// For the slot; null when nothing was placed.
 	QStringList	notes;
 };

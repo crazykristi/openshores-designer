@@ -2304,6 +2304,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["directionSigns"] = true;
 	if(deckPlans)
 		root["deckPlans"] = true;
+	if(holoDisplays != "none")
+		root["holoDisplays"] = holoDisplays;
 	if(textureCompression != "auto")
 		root["textureCompression"] = textureCompression;
 	if(textureMaxSide != 256)
@@ -2848,6 +2850,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.statusDisplays = root["statusDisplays"].toBool(true);
 	plan.directionSigns = root["directionSigns"].toBool(false);
 	plan.deckPlans = root["deckPlans"].toBool(false);
+	plan.holoDisplays = root["holoDisplays"].toString("none");
+	if(plan.holoDisplays != "few" && plan.holoDisplays != "many")
+		plan.holoDisplays = "none";
 	plan.textureCompression = root["textureCompression"].toString("auto");
 	if(!IsTexCompressionKey(plan.textureCompression, true))
 		plan.textureCompression = "auto";

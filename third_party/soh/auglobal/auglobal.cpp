@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auglobal.cpp,v 1.311 2022/05/19 16:13:30 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -14,7 +15,10 @@
 #endif
 #include <QDir>
 #include <QFile>
+#include <QHash>
+#include <QMutex>
 #include <QString>
+#include <QAtomicInt>
 #include <QTextStream>
 
 AUGLOBAL_DLL AuGlobal*					gp_AuGlobal = 0;		// This is the one and only global data pointer.
@@ -153,6 +157,9 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 
 	m_DesignerGravityOn = Settings().readBoolEntry("Designer/GravityOn", false);
 
+	m_DesignerOldShipView = OLDSHIP_Off;
+	m_DesignerDamagePreview = 0;
+
 	m_Data = data;
 
 	m_DetailedTerrainRange = m_Settings.readNumEntry("/Settings/DetailedTerrainRange", 800);
@@ -249,9 +256,15 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 		m_DivTexels = 3;
 
 	m_DrawBody = m_Settings.readNumEntry("/Settings/DrawBodyModel", 1);
-	m_DrawClouds = m_Settings.readNumEntry("/Settings/DrawClouds", 3);
+	m_DrawClouds = m_Settings.readNumEntry("/Settings/DrawClouds", 1);
 	if(m_DrawClouds < 0 || m_DrawClouds > 3)
-		m_DrawClouds = 3;
+		m_DrawClouds = 1;
+	m_CloudMode = m_Settings.readNumEntry("/Settings/CloudMode", 1);
+	if(m_CloudMode < 0 || m_CloudMode > 1)
+		m_CloudMode = 1;
+	m_CloudVolumeScale = m_Settings.readNumEntry("/Settings/CloudVolumeScale", 50);
+	if(m_CloudVolumeScale != 100 && m_CloudVolumeScale != 25)
+		m_CloudVolumeScale = 50;
 	m_DrawFramedPictures = m_Settings.readBoolEntry("/Settings/DrawFramedPictures", true);
 	m_DrawGun = m_Settings.readBoolEntry("/Settings/DrawGun", true);
 	m_DrawHelmetHUDAlways = m_Settings.readBoolEntry("/Settings/DrawHelmetHUDAlways", true);
@@ -264,6 +277,7 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	if(m_SkyBoxPaneSize < 256 || m_SkyBoxPaneSize > 4096)
 		m_SkyBoxPaneSize = 1024;
 	m_DrawWeatherEffects = m_Settings.readBoolEntry("/Settings/DrawWeatherEffects", true);
+	m_UseClassicLoadingAnimation = m_Settings.readBoolEntry("/Settings/UseClassicLoadingAnimation", false);
 
 	m_FramedPictureSize = m_Settings.readNumEntry("/Settings/FramedPictureSize", 512);
 	if(m_FramedPictureSize < 64 || m_FramedPictureSize > 2048)
@@ -272,6 +286,29 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_ResourceIconSize = m_Settings.readNumEntry("/Settings/ResourceIconSize", 100);
 	if(m_ResourceIconSize < 1 || m_ResourceIconSize > 200)
 		m_ResourceIconSize = 100;
+
+	m_PerPixelLighting = m_Settings.readBoolEntry(PerPixelLightingKey(), true);
+	m_Shadows = m_Settings.readBoolEntry(ShadowsKey(), false);
+	m_ShadowsDebug = m_Settings.readBoolEntry(ShadowsDebugKey(), false);
+	m_ShadowMaps = m_Settings.readBoolEntry(ShadowMapsKey(), false);
+	m_ShadowMapSize = MAX(MIN(8192, m_Settings.readNumEntry(ShadowMapSizeKey(), 2048)), 512);
+	m_ShadowMapRadius = MAX(MIN(5000, (int)m_Settings.readNumEntry(ShadowMapRadiusKey(), 500.)), 20);
+	m_ShadowMapSoftness = MAX(MIN(2, m_Settings.readNumEntry(ShadowMapSoftnessKey(), 1)), 0);
+	m_ShadowMapBias = MAX(MIN(10., m_Settings.readNumEntry(ShadowMapBiasKey(), 1.)), 0.);
+	m_PerPixelSkinGloss = MAX(MIN(1., m_Settings.readNumEntry(PerPixelSkinGlossKey(), .4)), 0.);
+	m_PerPixelClothGloss = MAX(MIN(1., m_Settings.readNumEntry(PerPixelClothGlossKey(), .1)), 0.);
+	m_PerPixelHairGloss = MAX(MIN(1., m_Settings.readNumEntry(PerPixelHairGlossKey(), .5)), 0.);
+	m_RenderCounters = m_Settings.readBoolEntry(RenderCountersKey(), false);
+	m_ShadowSecondSun = m_Settings.readBoolEntry(ShadowSecondSunKey(), false);
+	m_ShadowLights = MAX(MIN(4, m_Settings.readNumEntry(ShadowLightsKey(), 0)), 0);
+	m_ShadowCasters = (unsigned int)m_Settings.readNumEntry(ShadowCastersKey(), 15) & 15u;
+	m_ShadowCreatureDistance = MAX(MIN(500, m_Settings.readNumEntry(ShadowCreatureDistanceKey(), 100)), 10);
+	m_ShadowPlantDistance = MAX(MIN(1000, m_Settings.readNumEntry(ShadowPlantDistanceKey(), 150)), 10);
+	m_ShadowGrassDistance = MAX(MIN(100, m_Settings.readNumEntry(ShadowGrassDistanceKey(), 0)), 0);
+	m_NewFlora = m_Settings.readBoolEntry(NewFloraKey(), true);
+	m_TerrainBlending = m_Settings.readBoolEntry(TerrainBlendingKey(), true);
+	m_ClassicGroundTextures = m_Settings.readBoolEntry(ClassicGroundTexturesKey(), false);
+	m_MipmapGroundTextures = m_Settings.readBoolEntry(MipmapGroundTexturesKey(), true);
 
 	for(int joy=0; joy<6; joy++)
 		m_EnableJoystick[joy] = m_Settings.readBoolEntry(QString("/Settings/EnableJoystick%1").arg(joy), true);
@@ -282,16 +319,7 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_ModelsGL = 0;
 	m_SceneMasterName = AuUtil::SceneMasterName();
 
-	if(IsSceneSolo())
-		m_Rating = Everyone;
-	else
-	{
-		m_Rating = (RATING)m_Settings.readNumEntry("/Settings/Rating", Mature);
-		if(m_Rating < Everyone)
-			m_Rating = Everyone;
-		else if(m_Rating > Adult)
-			m_Rating = Adult;
-	}
+	m_Rating = Everyone;
 
 	m_BaseDir = QDir::home().absoluteFilePath(QString("%1").arg(ApplicationName()));
 	m_BaseDir = m_Settings.readEntry("/Settings/BaseDir", m_BaseDir);
@@ -355,7 +383,7 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	else if(m_MaxLights > MAX_POINT_LIGHTS)
 		m_MaxLights = MAX_POINT_LIGHTS;
 
-	m_GroundTextureSize = m_Settings.readNumEntry("/Settings/GroundTextureSize", 128);
+	m_GroundTextureSize = m_Settings.readNumEntry("/Settings/GroundTextureSize", 256);
 	if(m_GroundTextureSize < 64)
 		m_GroundTextureSize = 64;
 	else if(m_GroundTextureSize > 256)
@@ -449,9 +477,11 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 #endif
 	}
 	else if(IsSceneWorker())
-		m_LogMessages = LOG_Log|LOG_Debug|LOG_Warning|LOG_Error|LOG_LoadBalance|LOG_Admin;
+		m_LogMessages = LOG_Log|LOG_Debug|LOG_Warning|LOG_Error|LOG_LoadBalance|LOG_Admin
+				|LOG_Travel|LOG_Spawn;
 	else
-		m_LogMessages = LOG_Log|LOG_Debug|LOG_Warning|LOG_Error|LOG_LoadBalance|LOG_Admin|LOG_Status;
+		m_LogMessages = LOG_Log|LOG_Debug|LOG_Warning|LOG_Error|LOG_LoadBalance|LOG_Admin|LOG_Status
+				|LOG_Travel|LOG_Spawn;
 
 	//m_LogMessages |= LOG_Database;
 
@@ -504,6 +534,8 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_EnablePassengerAI = true;
 	m_EnablePirateEncounters = true;
 	m_EnableReportOfficers = true;
+	m_EnableCityCitizens = true;
+	m_EnableVekTar = false;
 	m_EnableSensorScanByCity = true;
 	m_EnableSensorScanByShip = true;
 	m_EnableSensorScanByStation = true;
@@ -547,10 +579,84 @@ void AuGlobal::LogFile(FILE* fp, const QString& message)
 	}
 }
 
+struct AuLogFiles
+{
+	QMutex								lock;
+	QHash<QString, QFile*>				files;
+	QAtomicInt							keepOpen;
+
+	AuLogFiles() : keepOpen(0)
+	{
+	}
+};
+
+static AuLogFiles& LogFiles()
+{
+	static AuLogFiles* s = new AuLogFiles;
+	return *s;
+}
+
+void AuGlobal::KeepLogsOpen()
+{
+	LogFiles().keepOpen.store(1);
+}
+
+void AuGlobal::CloseLog(const QString& fileName)
+{
+	AuLogFiles& lf = LogFiles();
+	QMutexLocker locker(&lf.lock);
+	for(QHash<QString, QFile*>::iterator fi = lf.files.begin(); fi != lf.files.end();)
+	{
+		if(fileName.isEmpty() || fi.key() == fileName)
+		{
+			delete fi.value();
+			fi = lf.files.erase(fi);
+		}
+		else
+			fi++;
+	}
+}
+
+bool AuGlobal::RemoveLog(const QString& fileName)
+{
+	AuLogFiles& lf = LogFiles();
+	QMutexLocker locker(&lf.lock);
+	delete lf.files.take(fileName);
+	return QFile::remove(fileName);
+}
+
 // Adds a timestamped message to a log file.
 //static
 void AuGlobal::Log(const QString& fileName, const QString& message)
 {
+	AuLogFiles& lf = LogFiles();
+	if(lf.keepOpen.load())
+	{
+		QMutexLocker locker(&lf.lock);
+		QFile* file = lf.files.value(fileName);
+		if(!file)
+		{
+			file = new QFile(fileName);
+			if(!file->open(QIODevice::Append))
+			{
+				delete file;
+				return;
+			}
+			lf.files.insert(fileName, file);
+		}
+		file->seek(file->size());
+		{
+			QTextStream ts(file);
+#if defined(Q_OS_WIN)
+			ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << "\r\n";
+#else
+			ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << '\n';
+#endif
+		}
+		file->flush();
+		return;
+	}
+
 	// Append the message to the log file.
 	QFile file(fileName);
 	if(file.open(QIODevice::Append))
@@ -744,6 +850,9 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 	// This will be our return result.
 	bool isLoggedIn = false;
 	bool deferred;
+	QElapsedTimer checkTime;
+	checkTime.start();
+	int deferrals = 0;
 	do
 	{
 		// Connect to the login server.
@@ -773,7 +882,7 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 			quint32 packetSize = 0;
 			int packetSizeBytesLeft = 0;
 			tcpSocket.waitForReadyRead(10000);
-			while(tcpSocket.state() == QAbstractSocket::ConnectedState || tcpSocket.bytesAvailable())
+			for(qint64 leftOver = -1; AuUtil::KeepReading(tcpSocket, leftOver); )
 			{
 				// Pull in any data that is waiting for us.
 				while(tcpSocket.bytesAvailable())
@@ -851,6 +960,11 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 
 				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 					tcpSocket.waitForDisconnected(100);
+				if(checkTime.elapsed() > 30 * 1000)
+				{
+					deferred = false;
+					break;
+				}
 			}
 
 			// Close the tcp connection.
@@ -862,7 +976,7 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 			}
 		}
 	}
-	while(deferred);
+	while(deferred && ++deferrals < 5 && checkTime.elapsed() < 30 * 1000);
 	
 	// Return the final result.
 	return isLoggedIn;
@@ -1266,7 +1380,7 @@ bool AuGlobal::ListPlayerUnits(const AuId& unitId, AuId* idUnits)
 			quint32 packetSize = 0;
 			int packetSizeBytesLeft = 0;
 			tcpSocket.waitForReadyRead(10000);
-			while(tcpSocket.state() == QAbstractSocket::ConnectedState || tcpSocket.bytesAvailable())
+			for(qint64 leftOver = -1; AuUtil::KeepReading(tcpSocket, leftOver); )
 			{
 				// Pull in any data that is waiting for us.
 				while(tcpSocket.bytesAvailable())
@@ -1888,11 +2002,8 @@ void AuGlobal::TallyAtomTockerSystemStatus(QHash<AuId, unsigned int>& systemTota
 
 const char* AuGlobal::Address() const
 {
-	return "Hazeron Freehold LLC\n"
-		"3900 N. 37th St.\n"
-		"Norfolk, NE 68701\n"
-		"402-379-0181\n"
-		"Shores@Hazeron.com";
+	return "OpenShores\n"
+		"https://openshores.net";
 }
 
 QString AuGlobal::CommodityName(COMMODITYID cid) const
@@ -2062,18 +2173,141 @@ bool AuGlobal::UseNativeFontDialog() const
 	return m_UseNativeFontDialog;
 }
 
+void AuGlobal::SetPerPixelLighting(bool perPixelLighting)
+{
+	m_PerPixelLighting = perPixelLighting;
+	m_Settings.writeEntry(PerPixelLightingKey(), m_PerPixelLighting);
+}
+
+void AuGlobal::SetShadows(bool shadows)
+{
+	m_Shadows = shadows;
+	m_Settings.writeEntry(ShadowsKey(), m_Shadows);
+}
+
+void AuGlobal::SetShadowsDebug(bool on)
+{
+	m_ShadowsDebug = on;
+	m_Settings.writeEntry(ShadowsDebugKey(), m_ShadowsDebug);
+}
+
+void AuGlobal::SetShadowMaps(bool on)
+{
+	m_ShadowMaps = on;
+	m_Settings.writeEntry(ShadowMapsKey(), m_ShadowMaps);
+}
+
+void AuGlobal::SetShadowMapSize(int texels)
+{
+	m_ShadowMapSize = MAX(MIN(8192, texels), 512);
+	m_Settings.writeEntry(ShadowMapSizeKey(), m_ShadowMapSize);
+}
+
+void AuGlobal::SetShadowMapRadius(int meters)
+{
+	m_ShadowMapRadius = MAX(MIN(5000, meters), 20);
+	m_Settings.writeEntry(ShadowMapRadiusKey(), m_ShadowMapRadius);
+}
+
+void AuGlobal::SetShadowMapSoftness(int texels)
+{
+	m_ShadowMapSoftness = MAX(MIN(2, texels), 0);
+	m_Settings.writeEntry(ShadowMapSoftnessKey(), m_ShadowMapSoftness);
+}
+
+void AuGlobal::SetShadowMapBias(double bias)
+{
+	m_ShadowMapBias = MAX(MIN(10., bias), 0.);
+	m_Settings.writeEntry(ShadowMapBiasKey(), m_ShadowMapBias);
+}
+
+void AuGlobal::SetPerPixelSkinGloss(double gloss)
+{
+	m_PerPixelSkinGloss = MAX(MIN(1., gloss), 0.);
+	m_Settings.writeEntry(PerPixelSkinGlossKey(), m_PerPixelSkinGloss);
+}
+
+void AuGlobal::SetPerPixelClothGloss(double gloss)
+{
+	m_PerPixelClothGloss = MAX(MIN(1., gloss), 0.);
+	m_Settings.writeEntry(PerPixelClothGlossKey(), m_PerPixelClothGloss);
+}
+
+void AuGlobal::SetPerPixelHairGloss(double gloss)
+{
+	m_PerPixelHairGloss = MAX(MIN(1., gloss), 0.);
+	m_Settings.writeEntry(PerPixelHairGlossKey(), m_PerPixelHairGloss);
+}
+
+void AuGlobal::SetRenderCounters(bool on)
+{
+	m_RenderCounters = on;
+	m_Settings.writeEntry(RenderCountersKey(), m_RenderCounters);
+}
+
+void AuGlobal::SetShadowSecondSun(bool on)
+{
+	m_ShadowSecondSun = on;
+	m_Settings.writeEntry(ShadowSecondSunKey(), m_ShadowSecondSun);
+}
+
+void AuGlobal::SetShadowLights(int count)
+{
+	m_ShadowLights = MAX(MIN(4, count), 0);
+	m_Settings.writeEntry(ShadowLightsKey(), m_ShadowLights);
+}
+
+void AuGlobal::SetShadowCasters(unsigned int families)
+{
+	m_ShadowCasters = families & 15u;
+	m_Settings.writeEntry(ShadowCastersKey(), (int)m_ShadowCasters);
+}
+
+void AuGlobal::SetShadowCreatureDistance(int meters)
+{
+	m_ShadowCreatureDistance = MAX(MIN(500, meters), 10);
+	m_Settings.writeEntry(ShadowCreatureDistanceKey(), m_ShadowCreatureDistance);
+}
+
+void AuGlobal::SetShadowPlantDistance(int meters)
+{
+	m_ShadowPlantDistance = MAX(MIN(1000, meters), 10);
+	m_Settings.writeEntry(ShadowPlantDistanceKey(), m_ShadowPlantDistance);
+}
+
+void AuGlobal::SetShadowGrassDistance(int meters)
+{
+	m_ShadowGrassDistance = MAX(MIN(100, meters), 0);
+	m_Settings.writeEntry(ShadowGrassDistanceKey(), m_ShadowGrassDistance);
+}
+
+void AuGlobal::SetNewFlora(bool newFlora)
+{
+	m_Settings.writeEntry(NewFloraKey(), newFlora);
+}
+
+void AuGlobal::SetTerrainBlending(bool terrainBlending)
+{
+	m_TerrainBlending = terrainBlending;
+	m_Settings.writeEntry(TerrainBlendingKey(), m_TerrainBlending);
+}
+
+void AuGlobal::SetClassicGroundTextures(bool classicGroundTextures)
+{
+	m_ClassicGroundTextures = classicGroundTextures;
+	m_Settings.writeEntry(ClassicGroundTexturesKey(), m_ClassicGroundTextures);
+}
+
+void AuGlobal::SetMipmapGroundTextures(bool mipmapGroundTextures)
+{
+	m_MipmapGroundTextures = mipmapGroundTextures;
+	m_Settings.writeEntry(MipmapGroundTexturesKey(), m_MipmapGroundTextures);
+}
+
 void AuGlobal::SetBumpMapSeas(bool bumpMapSeas)
 {
 	m_BumpMapSeas = bumpMapSeas;
 	m_Settings.writeEntry("/Settings/BumpMapSeas", m_BumpMapSeas);
-}
-
-void AuGlobal::SetRating(RATING rating)
-{
-	if(rating < Everyone || rating > Adult)
-		return;
-	m_Rating = rating;
-	m_Settings.writeEntry("/Settings/Rating", m_Rating);
 }
 
 void AuGlobal::SetChatPort(quint16 chatPort)
@@ -2574,6 +2808,7 @@ void AuGlobal::SetSceneServer(const QString& serverName, quint16 serverPort, uns
 
 void AuGlobal::SetCacheApp(const QString& dir)
 {
+	CloseLog(QString());
 	m_CacheDir = dir;
 	m_Settings.writeEntry("/Settings/CacheDir", m_CacheDir);
 }
@@ -2614,6 +2849,18 @@ void AuGlobal::SetDrawClouds(int drawClouds)
 	if(m_DrawClouds < 0 || m_DrawClouds > 3)
 		m_DrawClouds = 3;
 	m_Settings.writeEntry("/Settings/DrawClouds", m_DrawClouds);
+}
+
+void AuGlobal::SetCloudMode(int cloudMode)
+{
+	m_CloudMode = cloudMode == 1 ? 1 : 0;
+	m_Settings.writeEntry("/Settings/CloudMode", m_CloudMode);
+}
+
+void AuGlobal::SetCloudVolumeScale(int percent)
+{
+	m_CloudVolumeScale = percent == 100 || percent == 25 ? percent : 50;
+	m_Settings.writeEntry("/Settings/CloudVolumeScale", m_CloudVolumeScale);
 }
 
 void AuGlobal::SetDrawFramedPictures(bool drawFramedPictures)
@@ -2674,6 +2921,12 @@ void AuGlobal::SetDrawWeatherEffects(bool drawWeatherEffects)
 {
 	m_DrawWeatherEffects = drawWeatherEffects;
 	m_Settings.writeEntry("/Settings/DrawWeatherEffects", m_DrawWeatherEffects);
+}
+
+void AuGlobal::SetUseClassicLoadingAnimation(bool useClassicLoadingAnimation)
+{
+	m_UseClassicLoadingAnimation = useClassicLoadingAnimation;
+	m_Settings.writeEntry("/Settings/UseClassicLoadingAnimation", m_UseClassicLoadingAnimation);
 }
 
 void AuGlobal::SetFramedPictureSize(int framedPictureSize)
@@ -2859,7 +3112,7 @@ QString AuGlobal::CacheMail() const
         mailPath = QDir::homePath() + "/Hazeron Starship/Mail";		// There is only one solo app that caches mail.
     else
 	{
-        mailPath = QDir::homePath() + "/Shores of Hazeron/Mail";	// Can't use ApplicationName() because SoH and SoH Mail apps.
+        mailPath = QDir::homePath() + "/OpenShores/Mail";	// Can't use ApplicationName() because SoH and SoH Mail apps.
 		if(MailMasterName() != AuUtil::MailMasterName())
 			mailPath += "Alt";										// Debug servers in use.
 	}
@@ -2893,28 +3146,8 @@ QString AuGlobal::GameName() const
 	if(IsSceneApp())
 		return m_AppName;
 	else
-		return QString("Shores of Hazeron");
+		return QString("OpenShores");
 }
 
 //static
-QString AuGlobal::RatingDescription(RATING rating)
-{
-	QString desc;
-	switch(rating)
-	{
-	case Everyone:
-		desc = QObject::tr("Everyone - No mating. No nudity.");
-		break;
-	case Teen:
-		desc = QObject::tr("Teen - No mating. Nudity ok.");
-		break;
-	case Mature:
-		desc = QObject::tr("Mature - Mating ok. Nudity only while mating.");
-		break;
-	case Adult:
-		desc = QObject::tr("Adult - Mating ok. Nudity ok.");
-		break;
-	}
-	return desc;
-}
 

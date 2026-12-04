@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscdesign.cpp,v 1.226 2022/04/12 17:09:11 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -769,6 +770,9 @@ void AuScDesign::operator<<(QDataStream& in)
 	quint8 ver;
 	in >> ver;
 	ver = ver >> 4;
+
+	if(ver >= 0x07)
+		SkipStarshipChecklist(in);
 
 	if(ver == 0)
 	{
@@ -2219,14 +2223,14 @@ double AuScDesign::EquipmentMass() const
 		mass += mu * CapacitorVolumeCuFt();
 	}
 
-	quint32 bay = BayVolumeCuFt();
+	double bay = floor(BayVolumeCuFt());
 	if(bay)
 	{
 		double mu = (1800 * PoundsPerKilogram()) / 256.;
 		mass += mu * bay;
 	}
 
-	quint32 ftl = FTLDriveVolumeCuFt();
+	double ftl = floor(FTLDriveVolumeCuFt());
 	if(ftl)
 	{
 		double mu = (700 * PoundsPerKilogram()) / 256.;
@@ -2260,10 +2264,10 @@ quint32 AuScDesign::HoldCapacity() const
 		return 0;						// No hold space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 holdVol = (quint32)HoldVolumeCuFt();
+	double holdVol = floor(HoldVolumeCuFt());
 	if(holdVol < 3)
 		return 1;
-	quint32 hold = holdVol / 3;
+	quint32 hold = SatU32(holdVol / 3.);
 	return hold;
 }
 
@@ -2274,7 +2278,7 @@ quint32 AuScDesign::FuelCapacity() const
 		return 0;						// No fuel cell space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 fuelVol = (quint32)FuelVolumeCuFt();
+	quint32 fuelVol = SatU32(FuelVolumeCuFt());
 	if(fuelVol < 1)
 		return 1;
 	quint32 fuel = fuelVol;

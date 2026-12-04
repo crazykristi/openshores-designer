@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auglobal.h,v 1.385 2022/05/19 16:12:18 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -26,6 +27,8 @@
 
 using namespace std;
 #include <unordered_map>
+#include <QAtomicInt>
+#include <QElapsedTimer>
 
 class AuAtomChatList;
 class AuAtomManagerDispatch;
@@ -512,6 +515,8 @@ private:
 
 	int									m_DrawBody;				// 0=no, 1=yes, 2=headless
 	int									m_DrawClouds;			// 0=no, 1=thin, 2=thick, 3=thickest
+	int									m_CloudMode;
+	int									m_CloudVolumeScale;
 	bool								m_DrawGun;
 	bool								m_DrawFramedPictures;	// Download pictures for picture frames.
 	bool								m_DrawHelmetHUDAlways;	// When true, helmet HUD appears even if screen elements are off.
@@ -522,6 +527,29 @@ private:
 	bool								m_SkyBoxMipMap;
 	unsigned int						m_SkyBoxPaneSize;		// Pixel edge size of sky box panes.
 	bool								m_DrawWeatherEffects;
+	bool								m_UseClassicLoadingAnimation;
+	bool								m_PerPixelLighting;
+	bool								m_Shadows;
+	bool								m_ShadowsDebug;
+	bool								m_ShadowMaps;
+	int									m_ShadowMapSize;
+	int									m_ShadowMapRadius;
+	int									m_ShadowMapSoftness;
+	double								m_ShadowMapBias;
+	double								m_PerPixelSkinGloss;
+	double								m_PerPixelClothGloss;
+	double								m_PerPixelHairGloss;
+	bool								m_RenderCounters;
+	bool								m_ShadowSecondSun;
+	int									m_ShadowLights;
+	unsigned int						m_ShadowCasters;
+	int									m_ShadowCreatureDistance;
+	int									m_ShadowPlantDistance;
+	int									m_ShadowGrassDistance;
+	bool								m_NewFlora;
+	bool								m_TerrainBlending;
+	bool								m_ClassicGroundTextures;
+	bool								m_MipmapGroundTextures;
 	int									m_FramedPictureSize;	// Maximum size of a framed picture.
 	int									m_ResourceIconSize;		// modifier for the top down view sprite sizes. Percentage of size.
 	int									m_BodyStatSize;			// modifier for the body/vehicle status bar sizes. % of max size.
@@ -558,6 +586,8 @@ private:
 	QColor								m_DesignerBackColor;	// Color of back faces in object mode.
 	bool								m_DesignerBlockPaths;
 	bool								m_DesignerGravityOn;
+	quint8								m_DesignerOldShipView;
+	float								m_DesignerDamagePreview;
 	QColor								m_DesignerGridColor;	// Color of design grid lines.
 	QColor								m_DesignerGridXColor;	// Color of X axis line and text
 	QColor								m_DesignerGridYColor;	// Color of Y axis line and text
@@ -653,6 +683,8 @@ public:
 	bool			m_EnablePassengerAI;
 	bool			m_EnablePirateEncounters;
 	bool			m_EnableReportOfficers;
+	bool			m_EnableVekTar;
+	bool			m_EnableCityCitizens;
 	bool			m_EnableSensorScanByCity;
 	bool			m_EnableSensorScanByShip;
 	bool			m_EnableSensorScanByStation;
@@ -928,6 +960,20 @@ public:
 		Q_ASSERT(false);	// You must override this function to use it. See AuDbGlobal
 	}
 
+	inline int DbChangeGeneration() const
+	{
+		return m_DbChangeGeneration.loadAcquire();
+	}
+
+	inline void NextDbChangeGeneration()
+	{
+		m_DbChangeGeneration.fetchAndAddOrdered(1);
+	}
+
+private:
+	QAtomicInt							m_DbChangeGeneration;
+
+public:
 	virtual void AtomChanged(const AuId& /*id*/)
 	{
 		Q_ASSERT(false);	// You must override this function to use it. See AuDbGlobal
@@ -1720,6 +1766,16 @@ public:
 		return m_DrawClouds;
 	}
 
+	inline int CloudMode() const
+	{
+		return m_CloudMode;
+	}
+
+	inline int CloudVolumeScale() const
+	{
+		return m_CloudVolumeScale;
+	}
+
 	inline bool DrawFramedPictures() const
 	{
 		return m_DrawFramedPictures;
@@ -1768,6 +1824,81 @@ public:
 	inline bool DrawWeatherEffects() const
 	{
 		return m_DrawWeatherEffects;
+	}
+
+	inline bool UseClassicLoadingAnimation() const
+	{
+		return m_UseClassicLoadingAnimation;
+	}
+
+	static inline const char* PerPixelLightingKey()	{ return "/Settings/PerPixelLighting"; }
+	static inline const char* PerPixelSkinGlossKey()	{ return "/Settings/PerPixelSkinGloss"; }
+	static inline const char* PerPixelClothGlossKey()	{ return "/Settings/PerPixelClothGloss"; }
+	static inline const char* PerPixelHairGlossKey()	{ return "/Settings/PerPixelHairGloss"; }
+	static inline const char* ShadowsKey()			{ return "/Settings/Shadows"; }
+	static inline const char* ShadowsDebugKey()		{ return "/Settings/ShadowsDebug"; }
+	static inline const char* ShadowMapsKey()		{ return "/Settings/ShadowMaps"; }
+	static inline const char* ShadowMapSizeKey()		{ return "/Settings/ShadowMapSize"; }
+	static inline const char* ShadowMapRadiusKey()	{ return "/Settings/ShadowMapRadius"; }
+	static inline const char* ShadowMapSoftnessKey()	{ return "/Settings/ShadowMapSoftness"; }
+	static inline const char* ShadowMapBiasKey()		{ return "/Settings/ShadowMapBias"; }
+	static inline const char* RenderCountersKey()	{ return "/Settings/RenderCounters"; }
+	static inline const char* ShadowSecondSunKey()	{ return "/Settings/ShadowSecondSun"; }
+	static inline const char* ShadowLightsKey()		{ return "/Settings/ShadowLights"; }
+	static inline const char* ShadowCastersKey()		{ return "/Settings/ShadowCasters"; }
+	static inline const char* ShadowCreatureDistanceKey()	{ return "/Settings/ShadowCreatureDistance"; }
+	static inline const char* ShadowPlantDistanceKey()	{ return "/Settings/ShadowPlantDistance"; }
+	static inline const char* ShadowGrassDistanceKey()	{ return "/Settings/ShadowGrassDistance"; }
+	static inline const char* NewFloraKey()		{ return "/Settings/NewFlora"; }
+	static inline const char* TerrainBlendingKey()	{ return "/Settings/TerrainBlending"; }
+	static inline const char* ClassicGroundTexturesKey()	{ return "/Settings/ClassicGroundTextures"; }
+	static inline const char* MipmapGroundTexturesKey()	{ return "/Settings/MipmapGroundTextures"; }
+
+	inline bool Shadows() const
+	{
+		return m_Shadows;
+	}
+
+	inline bool ShadowsDebug() const		{ return m_ShadowsDebug; }
+	inline bool ShadowMaps() const			{ return m_ShadowMaps; }
+	inline int ShadowMapSize() const		{ return m_ShadowMapSize; }
+	inline int ShadowMapRadius() const		{ return m_ShadowMapRadius; }
+	inline int ShadowMapSoftness() const	{ return m_ShadowMapSoftness; }
+	inline double ShadowMapBias() const		{ return m_ShadowMapBias; }
+	inline double PerPixelSkinGloss() const	{ return m_PerPixelSkinGloss; }
+	inline double PerPixelClothGloss() const	{ return m_PerPixelClothGloss; }
+	inline double PerPixelHairGloss() const	{ return m_PerPixelHairGloss; }
+	inline bool RenderCounters() const		{ return m_RenderCounters; }
+	inline bool ShadowSecondSun() const		{ return m_ShadowSecondSun; }
+	inline int ShadowLights() const			{ return m_ShadowLights; }
+	inline unsigned int ShadowCasters() const	{ return m_ShadowCasters; }
+	inline int ShadowCreatureDistance() const	{ return m_ShadowCreatureDistance; }
+	inline int ShadowPlantDistance() const	{ return m_ShadowPlantDistance; }
+	inline int ShadowGrassDistance() const	{ return m_ShadowGrassDistance; }
+
+	inline bool NewFlora() const
+	{
+		return m_NewFlora;
+	}
+
+	inline bool TerrainBlending() const
+	{
+		return m_TerrainBlending;
+	}
+
+	inline bool ClassicGroundTextures() const
+	{
+		return m_ClassicGroundTextures;
+	}
+
+	inline bool MipmapGroundTextures() const
+	{
+		return m_MipmapGroundTextures;
+	}
+
+	inline bool PerPixelLighting() const
+	{
+		return m_PerPixelLighting;
 	}
 
 	inline double FieldOfViewXCos() const
@@ -1846,7 +1977,7 @@ public:
 	// Nudity is implicitly ok while mating.
 	inline bool IsMatingOk() const
 	{
-		return m_Rating == Mature || m_Rating == Adult;
+		return false;
 	}
 
 	// True if nudity is ok all the time.
@@ -2120,6 +2251,10 @@ public:
 	// Adds a timestamped message to a log file.
 	static void Log(const QString& fileName, const QString& message);
 
+	static void KeepLogsOpen();
+	static void CloseLog(const QString& fileName);
+	static bool RemoveLog(const QString& fileName);
+
 	// Adds a timestamped message to the connect log file.
 	inline void LogConnect(const QString& fileName, const QString& message)
 	{
@@ -2261,7 +2396,6 @@ public:
 		return m_Rating;
 	}
 
-	static QString RatingDescription(RATING rating);
 
 	inline float TreeTrunkMinDia() const
 	{
@@ -2371,7 +2505,6 @@ public:
 
 	void SetMode(MODE mode);
 
-	void SetRating(RATING rating);
 
 	// This is the overall sound volume for all sounds.
 	void SetSoundEffectsGain(float gain);
@@ -2574,6 +2707,33 @@ public:
 		return m_DesignerBlockPaths;
 	}
 
+	enum OLDSHIP_VIEW
+	{
+		OLDSHIP_Off,
+		OLDSHIP_Lines,
+		OLDSHIP_Solid
+	};
+
+	inline OLDSHIP_VIEW DesignerOldShipView() const
+	{
+		return (OLDSHIP_VIEW)m_DesignerOldShipView;
+	}
+
+	inline void DesignerSetOldShipView(OLDSHIP_VIEW view)
+	{
+		m_DesignerOldShipView = view;
+	}
+
+	inline float DesignerDamagePreview() const
+	{
+		return m_DesignerDamagePreview;
+	}
+
+	inline void DesignerSetDamagePreview(float damage)
+	{
+		m_DesignerDamagePreview = damage;
+	}
+
 	inline void DesignerSetBlockPaths(bool block)
 	{
 		m_DesignerBlockPaths = block;
@@ -2663,6 +2823,8 @@ public:
 	void SetDrawBodyModel(int drawBody);
 
 	void SetDrawClouds(int drawClouds);
+	void SetCloudMode(int cloudMode);
+	void SetCloudVolumeScale(int percent);
 
 	void SetDrawFramedPictures(bool drawFramedPictures);
 
@@ -2690,6 +2852,31 @@ public:
 	void SetSkyBoxPaneSize(unsigned int paneSize);
 
 	void SetDrawWeatherEffects(bool drawWeatherEffects);
+
+	void SetUseClassicLoadingAnimation(bool useClassicLoadingAnimation);
+
+	void SetPerPixelLighting(bool perPixelLighting);
+	void SetShadows(bool shadows);
+	void SetShadowsDebug(bool on);
+	void SetShadowMaps(bool on);
+	void SetShadowMapSize(int texels);
+	void SetShadowMapRadius(int meters);
+	void SetShadowMapSoftness(int texels);
+	void SetShadowMapBias(double bias);
+	void SetPerPixelSkinGloss(double gloss);
+	void SetPerPixelClothGloss(double gloss);
+	void SetPerPixelHairGloss(double gloss);
+	void SetRenderCounters(bool on);
+	void SetShadowSecondSun(bool on);
+	void SetShadowLights(int count);
+	void SetShadowCasters(unsigned int families);
+	void SetShadowCreatureDistance(int meters);
+	void SetShadowPlantDistance(int meters);
+	void SetShadowGrassDistance(int meters);
+	void SetNewFlora(bool newFlora);
+	void SetTerrainBlending(bool terrainBlending);
+	void SetClassicGroundTextures(bool classicGroundTextures);
+	void SetMipmapGroundTextures(bool mipmapGroundTextures);
 
 	void SetFramedPictureSize(int framedPictureSize);
 
@@ -2728,6 +2915,12 @@ public:
 	virtual void BdDesignNeeded(quint32 designId)
 	{
 		Q_UNUSED(designId);
+	}
+
+	virtual bool BdDesignMissing(quint32 designId)
+	{
+		Q_UNUSED(designId);
+		return false;
 	}
 
 	// You must override this to use it. See AuDbGlobal.
@@ -2818,6 +3011,12 @@ public:
 	virtual void ScDesignNeeded(quint32 designId)
 	{
 		Q_UNUSED(designId);
+	}
+
+	virtual bool ScDesignMissing(quint32 designId)
+	{
+		Q_UNUSED(designId);
+		return false;
 	}
 
 	// You must override this to use it. See AuDbGlobal.
@@ -3003,7 +3202,7 @@ public:
 
 	virtual const char* WebAddress() const
 	{
-		return "Hazeron.com";
+		return "openshores.net";
 	}
 
 	inline unsigned int WindowOpacity(bool active) const
@@ -3081,5 +3280,56 @@ protected:
 
 extern AUGLOBAL_DLL AuGlobal*				gp_AuGlobal;			// This is exported from my DLL.
 #define g_Au		(*gp_AuGlobal)	// Enables use of global data by reference.
+
+class AuTimedGate
+{
+private:
+	int									m_Ms;
+	QElapsedTimer						m_Timer;
+
+public:
+	inline AuTimedGate(int ms = 1000)
+	{
+		m_Ms = ms;
+	}
+
+	inline bool Due()
+	{
+		if(m_Timer.isValid() && m_Timer.elapsed() < m_Ms)
+			return false;
+		m_Timer.start();
+		return true;
+	}
+};
+
+class AuTimedSetting
+{
+private:
+	const char*							m_Key;
+	int									m_Default;
+	bool								m_Have;
+	int									m_Value;
+	QElapsedTimer						m_Read;
+
+public:
+	inline AuTimedSetting(const char* key, int def)
+	{
+		m_Key = key;
+		m_Default = def;
+		m_Have = false;
+		m_Value = def;
+	}
+
+	inline int Value()
+	{
+		if(!m_Have || m_Read.elapsed() >= 1000)
+		{
+			m_Value = g_Au.Settings().readNumEntry(m_Key, m_Default);
+			m_Read.start();
+			m_Have = true;
+		}
+		return m_Value;
+	}
+};
 
 #endif // AuGlobal_H

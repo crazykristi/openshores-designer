@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audice.h,v 1.27 2022/02/19 18:42:22 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -133,7 +134,10 @@ public:	// Methods
 		qint32 lResult = 0;
 		for(unsigned int die=0; die<lCount; die++)
 		{
-			qint32 lRoll = 1 + (qint32)((double)lFaces*Random() / ((quint32)0xffffffff + 1.));
+			double dRoll = (double)lFaces*Random() / ((quint32)0xffffffff + 1.);
+			if(dRoll > 2147483646.)
+				dRoll = 2147483646.;
+			qint32 lRoll = 1 + (qint32)dRoll;
 			lResult += lRoll;
 		}
 
@@ -160,7 +164,10 @@ public:	// Methods
 		qint32 lResult = 0;
 		for(unsigned int die=0; die<lCount; die++)
 		{
-			qint32 lRoll = 1 + (qint32)((double)lFaces*Random() / ((quint32)0xffffffff + 1.));
+			double dRoll = (double)lFaces*Random() / ((quint32)0xffffffff + 1.);
+			if(dRoll > 2147483646.)
+				dRoll = 2147483646.;
+			qint32 lRoll = 1 + (qint32)dRoll;
 			lResult += lRoll;
 		}
 

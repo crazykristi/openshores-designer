@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dgdata.h,v 1.350 2022/05/05 16:26:01 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -163,6 +164,7 @@ public:
 
 	// Returns the commodity made by 'mpid'.
 	COMMODITYID ManufacturingProcessMakes(int mpid) const;
+	bool ManufacturingProcessIsHandCraftOnly(int mpid) const;
 
 	// 'mpid' is a manufacturing process id.
 	// Returns the maximum Q of a process, based on the available patents.
@@ -468,6 +470,7 @@ public:
 	// Return random empire with open join policy
 	// Empire must have a city.
 	quint32 JoinRandomEmpire(quint32 exceptEmpireId) const;
+	quint32 AnyEmpireWithCapital(quint32 exceptEmpireId) const;
 
 	bool HasEmpire(quint32 empireId) const;
 
@@ -592,6 +595,10 @@ public:
 	// Hue value range is the full range of an unsigned byte.
 	// Saturation value is clamped to the range 64-191.
 	void SetEmpireContrailColor(quint32 empireId, quint8 hue, quint8 sat);
+
+	bool SetEmpireNameList(quint32 empireId, AuNameListChoices::LEVEL level, quint64 placeId, const AuNameListRef& ref);
+
+	AuNameListChoices EmpireNameLists(quint32 empireId) const;
 
 	void SetEmpireDefaultPoliticalStance(quint32 empireId, POLITICAL_STANCE stance);
 	void SetEmpireFlag(quint32 empireId, const QImage& flag);
@@ -845,6 +852,11 @@ public:
 	inline ACCOUNT ClientAccountType() const
 	{
 		return m_AccountType;
+	}
+
+	inline quint32 ClientPlayerId() const
+	{
+		return m_idPlayer;
 	}
 
 	inline bool ClientPlayerIsAgent() const

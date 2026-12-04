@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aupose.cpp,v 1.20 2022/04/14 17:01:11 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -17,6 +18,11 @@ QDebug operator<<(QDebug dbg, const AuPose& c)
 }
 
 float AuPose::Rhythm(float bodyHz, float cycleOffset, const AuElapsedTimer& when) const
+{
+	return Rhythm(bodyHz, cycleOffset, (double)when.msecsSinceReference() / 1000.0);
+}
+
+float AuPose::Rhythm(float bodyHz, float cycleOffset, double seconds) const
 {
 	float speed = 0.f;
 	switch(m_Pose)
@@ -206,9 +212,8 @@ float AuPose::Rhythm(float bodyHz, float cycleOffset, const AuElapsedTimer& when
 		break;
 	}
 
-	float time = when.MinCycle() * 60.f;		// 0..60 seconds
-	float cycles = time * bodyHz * speed;				// number of cycles
-	float rhythm = sinf(cycles * PIf*2 + cycleOffset);
+	double cycles = seconds * bodyHz * speed;				// number of cycles
+	float rhythm = sinf((float)(fmod(cycles, 1.0) * 6.283185307179586) + cycleOffset);
 	return rhythm;
 }
 

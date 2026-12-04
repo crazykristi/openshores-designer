@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audef.h,v 1.140 2022/03/04 21:47:46 build Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -8,6 +9,7 @@
 #define AuDef_H
 
 #include <math.h>
+#include <limits.h>
 #include <QColor>
 #include <QDataStream>
 #include <QObject>
@@ -61,6 +63,7 @@ namespace AuDef
 		AGENT_Enable		= 0x08,		// Agent power is enabled.
 		AGENT_Incognito		= 0x10,		// Agent is not highlighted in player on-line queries. Haxus doesn't show up at all.
 		AGENT_Invincible	= 0x20,		// Agent cannot be harmed.
+		AGENT_Seraph		= 0x40,
 	};
 
 	enum ALERT_CONDITION
@@ -531,6 +534,7 @@ namespace AuDef
 		OZONE_Outer,
 		OZONE_Frigid,
 		OZONE_DeepSpace,				// Not actually an orbit zone. Beyond the farthest orbit zone.
+		OZONE_Penumbral,
 	};
 
 	// Access is granted to specific sets of personnel by ORing these bits together.
@@ -668,8 +672,8 @@ namespace AuDef
 		{
 		case ReachForTheStars:
 		case CitizenOfTheGalaxy:
-			return true;
 		case SavageState:
+			return true;
 		case LostAtlantis:
 		case SCENARIO_Count:
 			break;
@@ -2477,11 +2481,21 @@ namespace AuDef
 		return 10000 * FeetPerMeter();
 	}
 
+	inline float PenumbralMaxSunlight()
+	{
+		return .25f;
+	}
+
+	inline float DaylightFloor()
+	{
+		return .25f;
+	}
+
 	inline QString OrbitZoneName(ORBITZONE ozone)
 	{
-		if(ozone < OZONE_Inferno || ozone > OZONE_DeepSpace)
+		if(ozone < OZONE_Inferno || ozone > OZONE_Penumbral)
 			return "";
-		QString names[OZONE_DeepSpace+1] =
+		QString names[OZONE_Penumbral+1] =
 		{
 			QObject::tr("Inferno"),
 			QObject::tr("Inner"),
@@ -2489,6 +2503,7 @@ namespace AuDef
 			QObject::tr("Outer"),
 			QObject::tr("Frigid"),
 			QObject::tr("Deep Space"),
+			QObject::tr("Penumbral"),
 		};
 		return names[ozone];
 	}
@@ -2765,4 +2780,43 @@ namespace AuDef
 
 using namespace AuDef;
 
+inline quint32 SatU32(double v)
+{
+	if(!(v > 0.))
+		return 0;
+	if(v >= 4294967295.)
+		return 0xFFFFFFFFu;
+	return (quint32)v;
+}
+
+inline quint32 SatU32(quint64 v)
+{
+	return v > 0xFFFFFFFFull ? 0xFFFFFFFFu : (quint32)v;
+}
+
+inline int SatInt(double v)
+{
+	if(v != v)
+		return 0;
+	if(v <= -2147483648.)
+		return INT_MIN;
+	if(v >= 2147483647.)
+		return INT_MAX;
+	return (int)v;
+}
+
+inline quint32 SatAddU32(quint32 a, quint32 b)
+{
+	return SatU32((quint64)a + b);
+}
+
+inline quint32 SatSubU32(quint32 a, quint32 b)
+{
+	return a > b ? a - b : 0;
+}
+
+inline quint32 SatSubMin1(quint32 a, quint32 b)
+{
+	return a > b ? a - b : 1;
+}
 #endif // AuDef_H

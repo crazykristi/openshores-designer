@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aucommpacket.h,v 1.178 2022/02/19 18:18:58 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -4890,7 +4891,7 @@ private:
 	QString								m_Text;					// Text of this announcement.
 
 public:
-	AuCommAnnouncement(const QString& text, const QString& fromName = QObject::tr("Hazeron"));
+	AuCommAnnouncement(const QString& text, const QString& fromName = QObject::tr("OpenShores"));
 	AuCommAnnouncement();
 	AuCommAnnouncement(const AuCommAnnouncement& c);
 

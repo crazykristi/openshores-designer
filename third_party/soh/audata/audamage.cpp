@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audamage.cpp,v 1.12 2022/02/19 18:20:02 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -144,7 +145,7 @@ void AuDamage::AddHitsDamage(const AuSysId& sysId, quint32 hits)
 {
 	QHash<AuSysId, quint32>::iterator hi = m_Hits.find(sysId);
 	if(hi != m_Hits.end())
-		*hi += hits;
+		*hi = SatAddU32(*hi, hits);
 	else
 		m_Hits.insert(sysId, hits);
 }

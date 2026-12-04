@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audna.h,v 1.106 2022/05/09 16:11:08 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -50,6 +51,14 @@ public:	// Constructors
 	{
 		m_Loc = c.m_Loc;
 		m_M = c.m_M;
+	}
+
+public:	// Operators
+	inline const AuAnimalBone& operator=(const AuAnimalBone& c)
+	{
+		m_Loc = c.m_Loc;
+		m_M = c.m_M;
+		return *this;
 	}
 
 public:	// Methods
@@ -1218,7 +1227,7 @@ public:	// Operators
 	virtual void WriteSpeciesKey(QDataStream& out) const;
 	virtual void ReadSpeciesKey(QDataStream& in, quint8 fileVer);
 
-	virtual bool operator==(const AuChromosomeWithGenes& dna) const
+	virtual bool operator==(const AuChromosome& dna) const
 	{
 		try
 		{
@@ -1243,7 +1252,7 @@ public:	// Operators
 		return true;
 	}
 
-	inline bool operator!=(const AuChromosomeWithGenes& dna) const
+	inline bool operator!=(const AuChromosome& dna) const
 	{
 		return !operator==(dna);
 	}

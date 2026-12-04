@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: demanufacturingprocess.cpp,v 1.179 2022/05/06 18:31:44 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -283,7 +284,7 @@ void DeManufacturingProcess::operator>>(QDataStream& out) const
 	out << m_QualityReq;
 	if(bits & 0x08)
 		out << m_QualitySet;
-	quint8 ver = 3;
+	quint8 ver = 4;
 	out << ver;
 	out << m_lProductionBoost;	// Became 32 bits in ver 1
 	out << m_lCID;
@@ -303,6 +304,7 @@ void DeManufacturingProcess::operator>>(QDataStream& out) const
 		out << m_QtyToProduce;
 	if(bits & 0x40)
 		out << m_WorkersPresent;
+	out << m_Free;
 }
 
 void DeManufacturingProcess::operator<<(QDataStream& in)
@@ -395,6 +397,9 @@ void DeManufacturingProcess::operator<<(QDataStream& in)
 		in >> m_QtyToProduce;
 	if(bits & 0x40)
 		in >> m_WorkersPresent;
+	m_Free = false;
+	if(ver >= 4)
+		in >> m_Free;
 
 	if(IsRunning() && !m_aComponents.IsCompleted())
 		qDebug() << "DeManufacturingProcess::operator<< error: running but components incomplete";
@@ -560,6 +565,18 @@ void DeManufacturingProcess::ApplyFetchedMaterial(AuItem& ci, quint8 elecSubQ, q
 // If 'elecSubQ' is non-zero, electricity can be substituted for sunlight but the elecSubQ is used.
 // If 'waterSubQ' is non-zero, bottled water can be substituted for hydrographics but the waterSubQ is used.
 // returns true if any materials are taken from the inventory
+bool DeManufacturingProcess::SupplyAllFree()
+{
+	bool any = false;
+	for(DeProcessComponentArray::iterator pci = m_aComponents.begin(); pci != m_aComponents.end(); pci++)
+		if((*pci).IsRequired() && !(*pci).IsSatisfied())
+		{
+			(*pci).SetAppliedMaterial((*pci).QtyConsumed() ? (*pci).QtyConsumed() : 1, 255);
+			any = true;
+		}
+	return any;
+}
+
 bool DeManufacturingProcess::FetchMaterials(AuItemHash& inventory, AuItemHash& tools, const AuKnownPatents& patents,
 		quint8 elecSubQ, quint8 waterSubQ, quint32& power)
 {
@@ -830,14 +847,18 @@ unsigned int DeManufacturingProcess::SecondsEstimated() const
 
 void DeManufacturingProcess::Run(const AuTime& start, unsigned int laborBoost, int productionBoost)
 {
-	unsigned int workForce;
-	if(m_WorkersPresent)
-		workForce = m_WorkersPresent;
-	else
-		workForce = 1;
 	// Remember production boost for process completion.
 	m_QtyToProduce = m_lQtyProduced;
-	m_lProductionBoost = productionBoost * workForce;
+	m_lProductionBoost = productionBoost;
+
+	AuTime begin = start;
+	if(!m_tmFinished.IsNull())
+	{
+		AuTime next = m_tmFinished.AddSecs(10);
+		if(next < start && next.SecsTo(start) <= 20)
+			begin = next;
+		m_tmFinished.SetNull();
+	}
 
 	// Calculate ending time based on current time and labor rate.
 	unsigned int laborPerSec = LABOR_PER_SEC + laborBoost;
@@ -848,14 +869,30 @@ void DeManufacturingProcess::Run(const AuTime& start, unsigned int laborBoost, i
 	if(!secsToRun)
 		secsToRun = 1;
 
-	m_tmComplete = start.AddSecs(secsToRun);
+	m_tmComplete = begin.AddSecs(secsToRun);
+}
+
+static bool IsHandWeaponBatch(COMMODITYID cid)
+{
+	switch(cid)
+	{
+	case CID_Bow:
+	case CID_Arrows:
+	case CID_Spear:
+	case CID_Javelin:
+	case CID_PaperCartridges:
+		return true;
+	default:
+		break;
+	}
+	return false;
 }
 
 void DeManufacturingProcess::RunHandCraft(const AuKnownPatents& patents)
 {
 	AuZoneResource naturalResourcesPresent;	// Not needed because no handcrafting process is affected by natural resources.
 	FinishOutput(naturalResourcesPresent, patents);
-	if(m_LastQuantity > 1)
+	if(m_LastQuantity > 1 && !IsHandWeaponBatch(CommodityId()))
 		m_LastQuantity = 1;				// Handcrafting only produces 1 item, regardless of the process.
 }
 
@@ -875,7 +912,13 @@ unsigned int DeManufacturingProcess::SecondsRemaining() const
 // Time to run based on standard unboosted labor rate and current labor needed, which grows as commodities are fetched.
 unsigned int DeManufacturingProcess::SecondsAccumulated() const
 {
-	unsigned int secsToRun = (m_lLaborNeeded + LABOR_PER_SEC - 1)/LABOR_PER_SEC;
+	unsigned int laborPerSec = LABOR_PER_SEC;
+	for(DeProcessComponentArray::const_iterator pc = m_aComponents.cbegin(); pc != m_aComponents.cend(); pc++)
+		if((*pc).Effect() == CE_DecreasesTime && (*pc).QtyApplied())
+			laborPerSec += AuItem::GetLaborBoost();
+	unsigned int secsToRun = (m_lLaborNeeded + laborPerSec - 1)/laborPerSec;
+	if(m_WorkersPresent > 1)
+		secsToRun /= m_WorkersPresent;
 	secsToRun += 10;	// For the tock delay when the process finishes. There is always a 10 second delay before it's really done.
 	if(!secsToRun)
 		secsToRun = 1;
@@ -931,7 +974,7 @@ void DeManufacturingProcess::SetWorkersPresent(quint32 workers)
 		// Process components.
 		for(DeProcessComponentArray::iterator pc = m_aComponents.begin(); pc != m_aComponents.end(); pc++)
 		{
-			if(!(*pc).IsRequired() || (*pc).QtyConsumed() == 0)
+			if((*pc).QtyConsumed() == 0)
 				continue;
 			// Determine the database prescribed amount for qty consumed.
 			for(DbManufacturingComponentArray::const_iterator it = gd.m_bManufacturingComponentArray.cbegin();

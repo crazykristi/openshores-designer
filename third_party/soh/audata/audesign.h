@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audesign.h,v 1.104 2022/02/19 18:19:00 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -77,6 +78,11 @@ public:
 		return m_Image;
 	}
 
+	inline void SetImage(const QImage& image)
+	{
+		m_Image = image;
+	}
+
 	inline const QString& ImageName() const
 	{
 		return m_ImageName;
@@ -85,6 +91,8 @@ public:
 	bool IsValid() const;
 
 	static int MaxImageDimension();
+
+	static int RepairPalette(AuDesignTex palette[SCTEXI_Count]);
 
 	quint64 MemoryUsage() const;
 
@@ -236,6 +244,8 @@ public:	// Operators
 
 	virtual void operator<<(QDataStream& in);
 
+	static void SkipStarshipChecklist(QDataStream& in);
+
 	virtual bool operator==(const AuDesign& c) const
 	{
 		Q_ASSERT(false);				//DHH Function added to satisfy dll export build in Windows. Does anybody use it?
@@ -366,6 +376,9 @@ public:	// Methods
 
 	// Prepares the design to be used for a preview in the designer.
 	virtual void FinalizePreview() = 0;
+
+	quint16 FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& sel, bool objectMode,
+			bool objectIsolate, AuPoint* snapLoc=0) const;
 
 	quint16 FindEdgeAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& sel, bool objectMode,
 			bool objectIsolate, AuPoint* snapLoc=0) const;
@@ -573,8 +586,8 @@ public:	// Methods
 	bool PartDeleteStop(quint16 partId, const QString& stop, AuScParts& partsChanged);
 
 	// Collects properties from selection. Sets uncommon values to invalid/grey states.
-	void PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& isAutomatic, Qt::CheckState& initLocked,
-			Qt::CheckState& remoteSpacecraft, Qt::CheckState& remoteVehicle);
+	void PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& isAutomatic, Qt::CheckState& isDecor,
+			Qt::CheckState& initLocked, Qt::CheckState& remoteSpacecraft, Qt::CheckState& remoteVehicle);
 
 	// For each part in 'partIds', fills the edge arrays with all possible edge ids.
 	void PartEdgeIds(AuScSelection& partIds) const;
@@ -817,8 +830,8 @@ public:	// Methods
 
 	// Returns true if any changes are made.
 	// 'partsChanged' is filled with clones for caller creation of undo data.
-	bool PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState initLocked,
-			Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged);
+	bool PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState isDecor,
+			Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged);
 
 	// Returns true if any changes are made.
 	// 'partsChanged' is filled with clones for caller creation of undo data.
@@ -1104,6 +1117,25 @@ public:	// Methods
 	void SetTexturePalette(const AuDesignTex texturePalette[SCTEXI_Count]);
 
 	void SetThumbnail(const QImage& img);
+
+	bool ShareImages(const QString& key, QString& error);
+
+	inline static int ThumbnailMax()
+	{
+		return 256;
+	}
+
+	inline static int ListThumbnailMax()
+	{
+		return 256;
+	}
+
+	inline static QImage ListThumbnail(const QImage& im)
+	{
+		if(im.width() > ListThumbnailMax() || im.height() > ListThumbnailMax())
+			return im.scaled(ListThumbnailMax(), ListThumbnailMax(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+		return im;
+	}
 
 	// Returns true if any changes are made.
 	// 'partsChanged' is filled with clones for caller creation of undo data.

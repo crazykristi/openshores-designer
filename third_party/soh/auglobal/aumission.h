@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aumission.h,v 1.120 2022/05/04 19:38:16 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -5000,7 +5001,9 @@ public:
 		if(m_CommodityId != CID_Magmex &&
 				m_CommodityId != CID_Myrathane &&
 				m_CommodityId != CID_Flomentum &&
-				m_CommodityId != CID_Water)
+				m_CommodityId != CID_Water &&
+				m_CommodityId != CID_ThermoclineBrine &&
+				m_CommodityId != CID_MetallicHydrogen)
 			return false;
 		return AuMissionOrder::IsValid();
 	}

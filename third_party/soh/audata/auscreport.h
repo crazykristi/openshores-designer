@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscreport.h,v 1.112 2022/02/19 18:19:17 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -365,6 +366,20 @@ public:	// Methods
 	{
 		return m_FuelBurnRate;
 	}
+
+	static inline double SolarArrayEfficiency()
+	{
+		return 0.10;
+	}
+
+	static double SolarArrayOutput(double fuelBurnRate, quint8 quality, double sunlight);
+
+	inline bool IsSolarPowerPlant() const
+	{
+		return m_PowerPlant.Module() == CID_SolarArrayModule;
+	}
+
+	double NominalPowerOutput() const;
 
 	// Return value is in commodity units which are also cubic feet of hydrogen.
 	inline quint32 FuelCapacity() const
@@ -1058,7 +1073,7 @@ public:	// Methods
 		//       distribution.
 		//       Also update AuSpacecraftDamage::HitsRemaining.
 		// Game tables don't contribute to hit points because we don't damage them.
-		return NonStructureHits() + StructureHits();
+		return SatAddU32(NonStructureHits(), StructureHits());
 	}
 
 	float TractorBeamRange(quint16 partId, unsigned int unitsFired) const;

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscface.h,v 1.85 2022/04/08 00:17:20 build Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -941,6 +942,63 @@ AUMATH_DLL unsigned int qHash(const AuScTri& key);
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+struct AuScTriLook
+{
+	quint32								id;
+
+	inline AuScTriLook() : id(0)
+	{
+	}
+};
+
+struct AuScLookColor
+{
+	quint8								theme;
+	quint8								r;
+	quint8								g;
+	quint8								b;
+
+	inline AuScLookColor() : theme(255), r(0), g(0), b(0)
+	{
+	}
+};
+
+struct AuScLook
+{
+	enum
+	{
+		FLAG_Hull = 1,
+		FLAG_Third = 2,
+		FLAG_Window = 4
+	};
+
+	quint8								pattern;
+	quint8								size;
+	quint8								angle;
+	quint8								soft;
+	quint8								wear;
+	quint8								weather;
+	quint8								flags;
+	quint8								window;
+	quint8								finish;
+	AuScLookColor						second;
+	AuScLookColor						third;
+	AuScLookColor						trim;
+	quint8								trimOpacity;
+	quint8								trimLow;
+	quint8								trimHigh;
+	qint16								base;
+	qint16								low;
+	qint16								high;
+
+	inline AuScLook() : pattern(0), size(16), angle(0), soft(0), wear(0), weather(0), flags(0), window(0), finish(0), trimOpacity(0),
+		trimLow(0), trimHigh(0), base(0), low(0), high(0)
+	{
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
 class AUMATH_DLL AuScTriList : public QList<AuScTri>
 {
 public:	// Constructors
@@ -1052,7 +1110,8 @@ public:	// Methods
 
 	// Retrieves triangles ready for rendering.
 	void RenderTriangles(AuScTriRenderList& opaqueTris, AuScTriRenderList& transparentTris, quint8 textureIndex,
-			const QColor& paint, float reflectivity, float shine, float selfIllum, float opacity, SURFACE_EFFECT effect) const;
+			const QColor& paint, float reflectivity, float shine, float selfIllum, float opacity, SURFACE_EFFECT effect,
+			const AuScTriLook& look = AuScTriLook()) const;
 
 	inline void ReverseFacing()
 	{
@@ -1100,6 +1159,7 @@ AUMATH_DLL QDebug operator<<(QDebug dbg, const AuScTriList& t);
 class AUMATH_DLL AuScTriRender : public AuScTri
 {
 	quint8								m_Effect;				// SURFACE_EFFECT.
+	AuScTriLook							m_Look;
 	float								m_Opacity;				// 0=invisible to 1=opaque.
 	QColor								m_Paint;				// Paint color including alpha blend. Alpha 0 = no paint.
 	float								m_Reflectivity;			// Should be in the range 0 to 1. a.k.a. specular intensity
@@ -1134,6 +1194,7 @@ public:	// Constructors
 	inline AuScTriRender(const AuScTriRender& c) : AuScTri(c)
 	{
 		m_Effect = c.m_Effect;
+		m_Look = c.m_Look;
 		m_Opacity = c.m_Opacity;
 		m_Paint = c.m_Paint;
 		m_Reflectivity = c.m_Reflectivity;
@@ -1147,6 +1208,7 @@ public:	// Operators
 	{
 		AuScTri::operator=(c);
 		m_Effect = c.m_Effect;
+		m_Look = c.m_Look;
 		m_Opacity = c.m_Opacity;
 		m_Paint = c.m_Paint;
 		m_Reflectivity = c.m_Reflectivity;
@@ -1208,6 +1270,11 @@ public:	// Methods
 		return 0;
 	}
 
+	inline const AuScTriLook& Look() const
+	{
+		return m_Look;
+	}
+
 	inline float Opacity() const
 	{
 		return m_Opacity;
@@ -1216,6 +1283,11 @@ public:	// Methods
 	inline const QColor& Paint() const
 	{
 		return m_Paint;
+	}
+
+	inline void SetLook(const AuScTriLook& look)
+	{
+		m_Look = look;
 	}
 
 	inline float Reflectivity() const
@@ -1268,6 +1340,21 @@ public:	// Operators
 		return !operator==(l);
 	}
 
+#if defined(Q_OS_WIN)
+	inline const AuScTriRender operator[](const SURFACE_EFFECT& e) const
+	{
+		const_iterator ti = find(e);
+		return ti != cend() ? *ti : AuScTriRender();
+	}
+
+	inline AuScTriRender& operator[](const SURFACE_EFFECT& e)
+	{
+		iterator ti = find(e);
+		Q_ASSERT(ti != end());
+		return *ti;
+	}
+#endif
+
 public:	// Methods
 	// Merges 'l' with this list.
 	void Insert(const AuScTriRenderList& l);
@@ -1285,26 +1372,12 @@ public:	// Methods
 	}
 };
 
-#if defined(Q_OS_WIN) && defined(_MSC_VER)	// shipgen: MSVC only (MinGW g++ rejects it; Linux never had it)
-inline const AuScTriRender QMultiMap<SURFACE_EFFECT, AuScTriRender>::operator[](const SURFACE_EFFECT& e) const
-{
-	const_iterator ti = find(e);
-	if(ti != cend())
-		return *ti;
-	else
-		return AuScTriRender();
-}
-
-inline AuScTriRender& QMultiMap<SURFACE_EFFECT, AuScTriRender>::operator[](const SURFACE_EFFECT& e)
-{
-	iterator ti = find(e);
-	Q_ASSERT(ti != end());
-	return *ti;
-}
-#endif
-
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // A surface with n vertices. e.g. Triangle, quad, polygon.
+
+class AuScFace;
+
+AUMATH_DLL bool AuScFaceSharedEquals(const AuScFace& real, const AuScFace& f);
 
 class AUMATH_DLL AuScFace
 {
@@ -1323,6 +1396,7 @@ public:
 private:
 	quint8								m_ColorTheme;			// COLOR_THEME with m_Paint's alpha. m_Paint used when THEME_Count.
 	quint8								m_Effect;				// SURFACE_EFFECT.
+	quint16								m_Look;
 	float								m_Opacity;				// 0=invisible to 1=opaque.
 	QColor								m_Paint;				// Paint color including alpha blend. Alpha 0 = no paint.
 	float								m_Reflectivity;
@@ -1335,6 +1409,7 @@ public:	// Constructors
 	{
 		m_ColorTheme = THEME_Count;
 		m_Effect = EFF_None;
+		m_Look = 0;
 		m_Opacity = 1;
 		m_Paint = QColor(0,0,0,0);
 		m_Reflectivity = 0;
@@ -1347,6 +1422,7 @@ public:	// Constructors
 	{
 		m_ColorTheme = c.m_ColorTheme;
 		m_Effect = c.m_Effect;
+		m_Look = c.m_Look;
 		m_Opacity = c.m_Opacity;
 		m_Paint = c.m_Paint;
 		m_Reflectivity = c.m_Reflectivity;
@@ -1364,6 +1440,7 @@ public:	// Operators
 	{
 		m_ColorTheme = c.m_ColorTheme;
 		m_Effect = c.m_Effect;
+		m_Look = c.m_Look;
 		m_Opacity = c.m_Opacity;
 		m_Paint = c.m_Paint;
 		m_Reflectivity = c.m_Reflectivity;
@@ -1382,6 +1459,8 @@ public:	// Operators
 		if(m_ColorTheme != f.m_ColorTheme)
 			return false;
 		if(m_Effect != f.m_Effect)
+			return false;
+		if(m_Look != f.m_Look)
 			return false;
 		if(m_TexIndex != f.m_TexIndex)
 			return false;
@@ -1621,6 +1700,26 @@ public:	// Methods;
 		m_Opacity = o;
 	}
 
+	inline quint16 Look() const
+	{
+		return m_Look;
+	}
+
+	inline void SetLook(quint16 look)
+	{
+		m_Look = look;
+	}
+
+	static quint16 InternLook(const AuScLook& look);
+
+	static bool LookAt(quint16 index, AuScLook& look);
+
+	static int LookRowCount();
+
+	static QByteArray LookRows(int first, int last);
+
+	AuScTriLook RenderLook(const QColor themeColors[THEME_Count]) const;
+
 	// Alpha of the paint color is the blend factor onto the underlying texture.
 	inline void SetPaint(const QColor& paint)
 	{
@@ -1803,8 +1902,13 @@ public:	// Operators
 		catch(const bad_cast&)
 		{
 			// dynamic_cast failed
-			return false;
+			return AuScFaceSharedEquals(*this, f);
 		}
+	}
+
+	inline const AuScTri& TriAt(int) const
+	{
+		return m_Tri;
 	}
 
 public:	// Methods
@@ -2067,8 +2171,13 @@ public:	// Operators
 		catch(const bad_cast&)
 		{
 			// dynamic_cast failed
-			return false;
+			return AuScFaceSharedEquals(*this, f);
 		}
+	}
+
+	inline const AuScTri& TriAt(int i) const
+	{
+		return i ? m_Tri2 : m_Tri1;
 	}
 
 public:	// Methods
@@ -2593,6 +2702,568 @@ public:	// Methods
 	virtual int VertexCount() const;
 
 	virtual void VertexLocations(AuPointArray& verts) const;
+};
+
+class AUMATH_DLL AuScFaceTriShared : public AuScFace
+{
+	const AuScTri*						m_Shared;
+	AuScTri*							m_Own;
+
+public:
+	AuScFaceTriShared(const AuScFace& c, const AuScTri* shared);
+
+	AuScFaceTriShared(const AuScFaceTriShared& c);
+
+	virtual ~AuScFaceTriShared();
+
+private:
+	inline const AuScTri& TriR(int i) const
+	{
+		return m_Own ? m_Own[i] : m_Shared[i];
+	}
+
+	AuScTri& TriW(int i);
+
+	AuScFaceTriShared& operator=(const AuScFaceTriShared& c);
+
+public:
+	virtual bool operator==(const AuScFace& f) const;
+
+	inline const AuScTri* SharedTris() const
+	{
+		return m_Own ? 0 : m_Shared;
+	}
+
+	inline const AuScTri& SharedTri(int i) const
+	{
+		return TriR(i);
+	}
+
+	virtual void operator>>(QDataStream& out) const;
+
+	virtual void operator<<(QDataStream& in);
+
+	virtual double Area() const;
+
+	virtual bool Collapsed() const;
+
+	virtual bool ContainsFuzzy(const AuPoint& v) const;
+
+	virtual bool Cross(AuPointArray& path, const AuSegment& entryEdge, AuSegment& exitEdge) const;
+
+	virtual double Distance(const AuPoint& v) const;
+
+	virtual void Divide(quint8 divisions, AuScFaceList& nufaces) const;
+
+	virtual void EdgeIntersections(const AuLine& line, AuPointArray& intersections) const;
+
+	virtual int Edges() const
+	{
+		return 3;
+	}
+
+	virtual void EdgeSegment(quint32 edgeIndex, AuSegment& edge) const
+	{
+		if(edgeIndex == 0)
+		{
+			edge = AuSegment(TriR(0).V0(), TriR(0).V1());
+		}
+		else if(edgeIndex == 1)
+		{
+			edge = AuSegment(TriR(0).V1(), TriR(0).V2());
+		}
+		else
+		{
+			edge = AuSegment(TriR(0).V2(), TriR(0).V0());
+		}
+	}
+
+	virtual void EdgeSegments(AuSegmentArray& edges) const
+	{
+		edges.append(AuSegment(TriR(0).V0(), TriR(0).V1()));
+		edges.append(AuSegment(TriR(0).V1(), TriR(0).V2()));
+		edges.append(AuSegment(TriR(0).V2(), TriR(0).V0()));
+	}
+
+	virtual void EffectCylindrical(SURFACE_EFFECT effect, quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectMove(const QPointF& vec);
+
+	virtual void EffectMove(int vertexIndex, const QPointF& vec);
+
+	virtual void EffectProject(SURFACE_EFFECT effect, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectRotate(int vertexIndex, const QPointF& pivot, double angle);
+
+	virtual void EffectSpherical(SURFACE_EFFECT effect, quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectStretch(int vertexIndex, const QPointF& base, double ScaleX, double scaleY);
+
+	virtual void Extents(AuPoint& min, AuPoint& max) const
+	{
+		TriR(0).Extents(min, max);
+	}
+
+	virtual AuPoint FaceLocation() const
+	{
+		return TriR(0).Center();
+	}
+
+	virtual AuPoint FaceNormal() const
+	{
+		return TriR(0).Normal();
+	}
+
+	virtual void FlattenVertexNormals();
+
+	virtual bool InSite(const AuPoint& loc) const;
+
+	virtual bool IntersectRay(const AuPoint& loc, const AuPoint& vec, AuPoint& intersect) const
+	{
+		return TriR(0).IntersectRay(loc, vec, intersect);
+	}
+
+	virtual bool IntersectZ(const AuPoint& loc, AuPoint& intersect) const
+	{
+		return TriR(0).IntersectZ(loc, intersect);
+	}
+
+	virtual bool IsPlane() const
+	{
+		return true;
+	}
+
+	virtual AuScFace* Join(const AuScFace& f) const;
+
+	virtual quint64 MemoryUsage() const;
+
+	virtual void MorphX(const AuMatrix4x4& fromM, const AuMatrix4x4& toM, double morphDistance);
+
+	virtual void RenderTriangles(AuScTriRenderList& opaqueTris, AuScTriRenderList& transparentTris,
+			const QColor themeColors[AuScFace::THEME_Count]) const;
+
+	virtual void ReverseTriangleFacing()
+	{
+		TriW(0).ReverseFacing();
+	}
+
+	virtual void ReverseVertexNormals()
+	{
+		TriW(0).ReverseNormals();
+	}
+
+	virtual void ScalePositiveY(double factor)
+	{
+		TriW(0).ScalePositiveY(factor);
+	}
+
+	virtual void SetVertexEffectIntensity(int index, float intensity)
+	{
+		TriW(0).SetVertexEffectIntensity(index, intensity);
+	}
+
+	virtual void SetVertexGlow(int index, const QColor& color)
+	{
+		TriW(0).SetVertexGlow(index, color);
+	}
+
+	virtual void SetVertexNormal(int index, const AuPoint& n)
+	{
+		TriW(0).SetVertexNormal(index, n);
+	}
+
+	virtual bool Sight(const AuPoint& eyeLoc, AuPoint& sightLoc) const;
+
+	virtual float SiteInfluence(const AuPoint& loc, AuPoint& siteLoc) const;
+
+	virtual void Slice(const AuLine& cutLine, AuScFaceList& nufaces) const;
+
+	virtual bool TestSlice(const AuPoint& seg1, const AuPoint& seg2) const;
+
+	virtual void TextureCylindrical(quint8 texIndex, quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureMove(const QPointF& vec);
+
+	virtual void TextureMove(int vertexIndex, const QPointF& vec);
+
+	virtual void TextureProject(quint8 texIndex, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureRotate(int vertexIndex, const QPointF& pivot, double angle);
+
+	virtual void TextureSpherical(quint8 texIndex, quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureStretch(int vertexIndex, const QPointF& base, double ScaleX, double scaleY);
+
+	virtual void Transform(const AuMatrix4x4& t)
+	{
+		TriW(0).Transform(t);
+	}
+
+	virtual void Transform(const AuMatrix4x4& t, quint32 firstVertex, const QSet<quint32>& vertexIndices,
+			quint32 firstEdge, const QSet<quint32>& edgeIndices, bool faceIsSelected);
+
+	virtual void Triangles(AuScTriList& tris) const
+	{
+		tris.append(TriR(0));
+	}
+
+	virtual quint8 Type() const
+	{
+		return TypeStatic();
+	}
+
+	static quint8 TypeStatic()
+	{
+		return 1;
+	}
+
+	virtual AuScPoint Vertex(int index) const
+	{
+		return TriR(0).Vertex(index);
+	}
+
+	virtual int VertexAt(const AuPoint& loc) const
+	{
+		if(TriR(0).Vertex(0).FuzzyEquals(loc))
+			return 0;
+		if(TriR(0).Vertex(1).FuzzyEquals(loc))
+			return 1;
+		if(TriR(0).Vertex(2).FuzzyEquals(loc))
+			return 2;
+		return -1;
+	}
+
+	virtual int VertexCount() const
+	{
+		return 3;
+	}
+
+	virtual void VertexLocations(AuPointArray& verts) const
+	{
+		verts.append(TriR(0).Vertex(0));
+		verts.append(TriR(0).Vertex(1));
+		verts.append(TriR(0).Vertex(2));
+	}
+
+	virtual AuScFace* Clone() const
+	{
+		return new AuScFaceTriShared(*this);
+	}
+};
+
+class AUMATH_DLL AuScFaceQuadShared : public AuScFace
+{
+	const AuScTri*						m_Shared;
+	AuScTri*							m_Own;
+
+public:
+	AuScFaceQuadShared(const AuScFace& c, const AuScTri* shared);
+
+	AuScFaceQuadShared(const AuScFaceQuadShared& c);
+
+	virtual ~AuScFaceQuadShared();
+
+private:
+	inline const AuScTri& TriR(int i) const
+	{
+		return m_Own ? m_Own[i] : m_Shared[i];
+	}
+
+	AuScTri& TriW(int i);
+
+	AuScFaceQuadShared& operator=(const AuScFaceQuadShared& c);
+
+public:
+	virtual bool operator==(const AuScFace& f) const;
+
+	inline const AuScTri* SharedTris() const
+	{
+		return m_Own ? 0 : m_Shared;
+	}
+
+	inline const AuScTri& SharedTri(int i) const
+	{
+		return TriR(i);
+	}
+
+	virtual void operator>>(QDataStream& out) const;
+
+	virtual void operator<<(QDataStream& in);
+
+	virtual double Area() const;
+
+	virtual bool Collapsed() const;
+
+	virtual bool ContainsFuzzy(const AuPoint& v) const;
+
+	virtual bool Cross(AuPointArray& path, const AuSegment& entryEdge, AuSegment& exitEdge) const;
+
+	virtual double Distance(const AuPoint& v) const;
+
+	virtual void Divide(quint8 divisions, AuScFaceList& nufaces) const;
+
+	virtual void EdgeIntersections(const AuLine& line, AuPointArray& intersections) const;
+
+	virtual int Edges() const
+	{
+		return 4;
+	}
+
+	virtual void EdgeSegment(quint32 edgeIndex, AuSegment& edge) const
+	{
+		if(edgeIndex == 0)
+		{
+			edge = AuSegment(TriR(0).V0(), TriR(0).V1());
+		}
+		else if(edgeIndex == 1)
+		{
+			edge = AuSegment(TriR(0).V1(), TriR(0).V2());
+		}
+		else if(edgeIndex == 2)
+		{
+			edge = AuSegment(TriR(1).V0(), TriR(1).V1());
+		}
+		else
+		{
+			edge = AuSegment(TriR(1).V1(), TriR(1).V2());
+		}
+	}
+
+	virtual void EdgeSegments(AuSegmentArray& edges) const
+	{
+		edges.append(AuSegment(TriR(0).V0(), TriR(0).V1()));
+		edges.append(AuSegment(TriR(0).V1(), TriR(0).V2()));
+		edges.append(AuSegment(TriR(1).V0(), TriR(1).V1()));
+		edges.append(AuSegment(TriR(1).V1(), TriR(1).V2()));
+	}
+
+	virtual void EffectCylindrical(SURFACE_EFFECT effect, quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectMove(const QPointF& vec);
+
+	virtual void EffectMove(int vertexIndex, const QPointF& vec);
+
+	virtual void EffectProject(SURFACE_EFFECT effect, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectRotate(int vertexIndex, const QPointF& pivot, double angle);
+
+	virtual void EffectSpherical(SURFACE_EFFECT effect, quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane);
+
+	virtual void EffectStretch(int vertexIndex, const QPointF& base, double ScaleX, double scaleY);
+
+	virtual void Extents(AuPoint& min, AuPoint& max) const
+	{
+		TriR(0).Extents(min, max);
+
+		AuPoint min2,max2;
+		TriR(1).Extents(min2, max2);
+		min = min.Min(min2);
+		max = max.Max(max2);
+	}
+
+	virtual AuPoint FaceLocation() const
+	{
+		return (TriR(0).V0() + TriR(0).V1() + TriR(1).V0() + TriR(1).V1())/4;
+	}
+
+	virtual AuPoint FaceNormal() const;
+
+	virtual AuMatrix4x4 FacePlane() const;
+
+	virtual void FlattenVertexNormals();
+
+	virtual bool InSite(const AuPoint& loc) const;
+
+	virtual bool IntersectRay(const AuPoint& loc, const AuPoint& vec, AuPoint& intersect) const
+	{
+		if(TriR(0).IntersectRay(loc, vec, intersect))
+			return true;
+		return TriR(1).IntersectRay(loc, vec, intersect);
+	}
+
+	virtual bool IntersectZ(const AuPoint& loc, AuPoint& intersect) const
+	{
+		if(TriR(0).IntersectZ(loc, intersect))
+			return true;
+		return TriR(1).IntersectZ(loc, intersect);
+	}
+
+	virtual bool IsPlane() const;
+
+	virtual quint64 MemoryUsage() const;
+
+	virtual void MorphX(const AuMatrix4x4& fromM, const AuMatrix4x4& toM, double morphDistance);
+
+	virtual AuScFace* Join(const AuScFace& f) const;
+
+	virtual void RenderTriangles(AuScTriRenderList& opaqueTris, AuScTriRenderList& transparentTris,
+			const QColor themeColors[AuScFace::THEME_Count]) const;
+
+	virtual void ReverseTriangleFacing()
+	{
+		TriW(0).ReverseFacing();
+		TriW(1).ReverseFacing();
+	}
+
+	virtual void ReverseVertexNormals()
+	{
+		TriW(0).ReverseNormals();
+		TriW(1).ReverseNormals();
+	}
+
+	virtual void ScalePositiveY(double factor)
+	{
+		TriW(0).ScalePositiveY(factor);
+		TriW(1).ScalePositiveY(factor);
+	}
+
+	virtual void SetVertexEffectIntensity(int index, float intensity)
+	{
+		if(index == 0)
+		{
+			TriW(0).SetVertexEffectIntensity(0, intensity);
+			TriW(1).SetVertexEffectIntensity(2, intensity);
+		}
+		else if(index == 1)
+		{
+			TriW(0).SetVertexEffectIntensity(1, intensity);
+		}
+		else if(index == 2)
+		{
+			TriW(0).SetVertexEffectIntensity(2, intensity);
+			TriW(1).SetVertexEffectIntensity(0, intensity);
+		}
+		else if(index == 3)
+		{
+			TriW(1).SetVertexEffectIntensity(1, intensity);
+		}
+	}
+
+	virtual void SetVertexGlow(int index, const QColor& color)
+	{
+		if(index == 0)
+		{
+			TriW(0).SetVertexGlow(0, color);
+			TriW(1).SetVertexGlow(2, color);
+		}
+		else if(index == 1)
+		{
+			TriW(0).SetVertexGlow(1, color);
+		}
+		else if(index == 2)
+		{
+			TriW(0).SetVertexGlow(2, color);
+			TriW(1).SetVertexGlow(0, color);
+		}
+		else if(index == 3)
+		{
+			TriW(1).SetVertexGlow(1, color);
+		}
+	}
+
+	virtual void SetVertexNormal(int index, const AuPoint& n)
+	{
+		if(index == 0)
+		{
+			TriW(0).SetVertexNormal(0, n);
+			TriW(1).SetVertexNormal(2, n);
+		}
+		else if(index == 1)
+		{
+			TriW(0).SetVertexNormal(1, n);
+		}
+		else if(index == 2)
+		{
+			TriW(0).SetVertexNormal(2, n);
+			TriW(1).SetVertexNormal(0, n);
+		}
+		else if(index == 3)
+		{
+			TriW(1).SetVertexNormal(1, n);
+		}
+	}
+
+	virtual bool Sight(const AuPoint& eyeLoc, AuPoint& sightLoc) const;
+
+	virtual float SiteInfluence(const AuPoint& loc, AuPoint& siteLoc) const;
+
+	virtual void Slice(const AuLine& cutLine, AuScFaceList& nufaces) const;
+
+	virtual bool TestSlice(const AuPoint& seg1, const AuPoint& seg2) const;
+
+	virtual void TextureCylindrical(quint8 texIndex, quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureMove(const QPointF& vec);
+
+	virtual void TextureMove(int vertexIndex, const QPointF& vec);
+
+	virtual void TextureProject(quint8 texIndex, double texSize, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureRotate(int vertexIndex, const QPointF& pivot, double angle);
+
+	virtual void TextureSpherical(quint8 texIndex, quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane);
+
+	virtual void TextureStretch(int vertexIndex, const QPointF& base, double ScaleX, double scaleY);
+
+	virtual void Transform(const AuMatrix4x4& t)
+	{
+		TriW(0).Transform(t);
+		TriW(1).Transform(t);
+	}
+
+	virtual void Transform(const AuMatrix4x4& t, quint32 firstVertex, const QSet<quint32>& vertexIndices,
+			quint32 firstEdge, const QSet<quint32>& edgeIndices, bool faceIsSelected);
+
+	virtual void Triangles(AuScTriList& tris) const;
+
+	virtual quint8 Type() const
+	{
+		return TypeStatic();
+	}
+
+	static quint8 TypeStatic()
+	{
+		return 2;
+	}
+
+	virtual AuScPoint Vertex(int index) const
+	{
+		if(index <= 2)
+			return TriR(0).Vertex(index);
+		else
+			return TriR(1).Vertex(1);
+	}
+
+	virtual int VertexAt(const AuPoint& loc) const
+	{
+		if(TriR(0).Vertex(0).FuzzyEquals(loc))
+			return 0;
+		if(TriR(0).Vertex(1).FuzzyEquals(loc))
+			return 1;
+		if(TriR(1).Vertex(0).FuzzyEquals(loc))
+			return 2;
+		if(TriR(1).Vertex(1).FuzzyEquals(loc))
+			return 3;
+		return -1;
+	}
+
+	virtual int VertexCount() const
+	{
+		return 4;
+	}
+
+	virtual void VertexLocations(AuPointArray& verts) const
+	{
+		verts.append(TriR(0).Vertex(0));
+		verts.append(TriR(0).Vertex(1));
+		verts.append(TriR(0).Vertex(2));
+		verts.append(TriR(1).Vertex(1));
+	}
+
+	virtual AuScFace* Clone() const
+	{
+		return new AuScFaceQuadShared(*this);
+	}
 };
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

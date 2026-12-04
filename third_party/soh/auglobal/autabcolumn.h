@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: autabcolumn.h,v 1.9 2022/02/19 18:31:24 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -58,6 +59,16 @@ public:
 		m_Label = label;
 		m_ShowControl = 0;
 		m_TextColor = QColor(255,255,255);
+	}
+
+	inline const AuTabItem& operator=(const AuTabItem& c)
+	{
+		m_Icon = c.m_Icon;
+		m_Label = c.m_Label;
+		m_ShowControl = c.m_ShowControl;
+		m_TextColor = c.m_TextColor;
+		m_ToolTip = c.m_ToolTip;
+		return *this;
 	}
 
 	inline const QString& Label() const

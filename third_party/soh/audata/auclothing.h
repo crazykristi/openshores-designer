@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auclothing.h,v 1.26 2022/05/09 16:13:54 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -454,6 +455,17 @@ public:	// Constructors
 	}
 
 public:	// Operators
+	inline const AuClothingTri& operator=(const AuClothingTri& c)
+	{
+		m_ClothingTexIndex = c.m_ClothingTexIndex;
+		m_N = c.m_N;
+		m_Part = c.m_Part;
+		m_V0 = c.m_V0;
+		m_V1 = c.m_V1;
+		m_V2 = c.m_V2;
+		return *this;
+	}
+
 	inline void operator<<(QDataStream& in)
 	{
 		in >> m_ClothingTexIndex;

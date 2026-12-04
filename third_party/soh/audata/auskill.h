@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auskill.h,v 1.11 2022/02/19 18:19:19 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -104,6 +105,19 @@ public:	// Methods
 	bool IsCrewStation() const;
 
 	bool IsTroopExperience() const;
+
+	static const quint8 MaxRank = 5;
+	quint8 Rank() const;
+	static quint32 RankXp(SKILL skill, quint8 rank);
+	static QString RankTitle(SKILL skill, quint8 rank);
+	inline QString RankTitle() const
+	{
+		return RankTitle(m_Skill, Rank());
+	}
+	inline quint32 NextRankXp() const
+	{
+		return RankXp(m_Skill, Rank() + 1);
+	}
 
 	inline QString Name() const
 	{

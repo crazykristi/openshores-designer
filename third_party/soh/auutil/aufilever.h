@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aufilever.h,v 1.9 2022/02/19 18:42:23 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -24,7 +25,8 @@
 #define SHIP_DESIGN_VER					0x11					// D12345 spacecraft design files in temporary cache
 
 #define FLORA_TEXTURE_CACHE				0x16					// F12345Z0 plant texture files in temporary cache
-#define FLORA_TEXTURE_VER				0x21					// F12345Z0 plant texture files in temporary cache
+#define FLORA_TEXTURE_VER				0x22					// F12345Z0 plant texture files in temporary cache
+#define FLORA_NEW_TEXTURE_VER			0x04
 
 #define NEARGLOBE_MODEL_CACHE			0x17					// WGN12345 globe model files in temporary cache
 //auglmodelmaker.cpp #define NEARGLOBE_MODEL_VER				0x11					// WGN12345 globe models in temporary cache
@@ -75,7 +77,7 @@
 //auscparts.cpp #define DESIGNER_MIME_PART_OBJECT_VER
 
 #define SYSTEM_SCAN_CACHE				0x27					// SS solar system scan file in temporary cache
-#define SYSTEM_SCAN_VER					0x01					// SS solar system scan file in temporary cache
+#define SYSTEM_SCAN_VER					0x02
 
 #define DNA_FILE_TYPE					0x28					// Animalia DNA file
 //audna.cpp #define DNA_FILE_VER

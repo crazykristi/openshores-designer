@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: demanufacturingprocess.h,v 1.134 2022/02/19 18:19:48 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -70,6 +71,8 @@ private:
 	AuTime		m_tmLastWork;				// For doling work to this process.
 	quint8		m_ucLastQuality;			// Quality of last commodity produced.
 	quint32		m_WorkersPresent;			// Number of workers present to operate this process at a building.
+	bool		m_Free;
+	AuTime		m_tmFinished;
 
 	// Transient data that is loaded from the database rather than serializing.
 	qint32		m_lCID;						// Commodity produced by process, -designId if a spacecraft.
@@ -96,6 +99,7 @@ public:
 		m_QualitySet = 1;
 		m_ucLastQuality = 0;
 		m_LastQuantity = 0;
+		m_Free = false;
 	}
 
 	inline DeManufacturingProcess()
@@ -117,6 +121,7 @@ public:
 		m_QualitySet = 1;
 		m_ucLastQuality = 0;
 		m_LastQuantity = 0;
+		m_Free = false;
 	}
 
 	inline DeManufacturingProcess(const DeManufacturingProcess &c) : m_aComponents(c.m_aComponents)
@@ -139,9 +144,11 @@ public:
 		m_QualityReq = c.m_QualityReq;
 		m_QualitySet = c.m_QualitySet;
 		m_tmComplete = c.m_tmComplete;
+		m_tmFinished = c.m_tmFinished;
 		m_tmLastWork = c.m_tmLastWork;
 		m_ucLastQuality = c.m_ucLastQuality;
 		m_LastQuantity = c.m_LastQuantity;
+		m_Free = c.m_Free;
 	}
 
 	inline DeManufacturingProcess& operator=(const DeManufacturingProcess &c)
@@ -165,9 +172,11 @@ public:
 		m_QualityReq = c.m_QualityReq;
 		m_QualitySet = c.m_QualitySet;
 		m_tmComplete = c.m_tmComplete;
+		m_tmFinished = c.m_tmFinished;
 		m_tmLastWork = c.m_tmLastWork;
 		m_ucLastQuality = c.m_ucLastQuality;
 		m_LastQuantity = c.m_LastQuantity;
+		m_Free = c.m_Free;
 		return *this;
 	}
 
@@ -240,6 +249,18 @@ public:
 	{
 		m_aComponents.ConsumeAppliedInventory();
 	}
+
+	inline bool IsFree() const
+	{
+		return m_Free;
+	}
+
+	inline void SetFree(bool isFree)
+	{
+		m_Free = isFree;
+	}
+
+	bool SupplyAllFree();
 
 	void DemandTally(const AuItem& item, quint32& needCount, quint32& produceCount) const;
 
@@ -534,6 +555,7 @@ public:
 			return false;		// Process is not complete yet.
 
 		// This process is complete.
+		m_tmFinished = m_tmComplete;
 		m_tmComplete.SetNull();
 
 		// Reset labor so panel shows base labor needed.
@@ -554,13 +576,11 @@ protected:
 		// Quantity produced by running this process.
 		if(m_lProductionBoost > 0)
 		{
-			// Production boost is treated as 1=10%, min +1.
-			int iqty = m_QtyToProduce;
-			int prodinc = m_QtyToProduce * m_lProductionBoost / 10;
-			if(prodinc < m_lProductionBoost)
-				iqty += m_lProductionBoost;
-			else
-				iqty += prodinc;
+			qint64 iqty = m_QtyToProduce;
+			qint64 prodinc = (qint64)m_QtyToProduce * m_lProductionBoost / 100;
+			if(prodinc < 1)
+				prodinc = 1;
+			iqty += prodinc;
 			if(iqty < 0)
 				return iqty;
 			return iqty;

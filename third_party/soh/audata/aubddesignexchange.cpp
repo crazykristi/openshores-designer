@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubddesignexchange.cpp,v 1.28 2022/02/19 18:19:57 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -327,6 +328,16 @@ const QString& AuBdDesignExchangeEntry::DesignName() const
 INDUSTRYID AuBdDesignExchangeEntry::IndustryId() const
 {
 	return m_Report->IndustryId();
+}
+
+const QSet<INDUSTRYID>& AuBdDesignExchangeEntry::IntendedIndustries() const
+{
+	return m_Report->IntendedIndustries();
+}
+
+bool AuBdDesignExchangeEntry::IsIntendedFor(INDUSTRYID iid) const
+{
+	return m_Report->IsIntendedFor(iid);
 }
 
 BUILDING_STRUCTURE AuBdDesignExchangeEntry::DesignStructure() const

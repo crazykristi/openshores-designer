@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aucityreport.cpp,v 1.164 2022/05/04 20:33:50 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -214,6 +215,7 @@ AuCityReport::AuCityReport()
 	m_PopTravellersDep = 0;
 	m_PopWanderersArr = 0;
 	m_PopWanderersDep = 0;
+	m_Couriers.clear();
 	m_Power = 0;
 	m_SatOrig = 0;
 	m_StoresGrocery = 0;
@@ -301,6 +303,7 @@ AuCityReport::AuCityReport(const AuCityReport& c) : m_Bank(c.m_Bank), m_Industri
 	m_PopTravellersDep = c.m_PopTravellersDep;
 	m_PopWanderersArr = c.m_PopWanderersArr;
 	m_PopWanderersDep = c.m_PopWanderersDep;
+	m_Couriers = c.m_Couriers;
 	m_Power = c.m_Power;
 	m_SatOrig = c.m_SatOrig;
 	m_SectorDesc = c.m_SectorDesc;
@@ -390,6 +393,7 @@ const AuCityReport& AuCityReport::operator=(const AuCityReport& c)
 	m_PopTravellersDep = c.m_PopTravellersDep;
 	m_PopWanderersArr = c.m_PopWanderersArr;
 	m_PopWanderersDep = c.m_PopWanderersDep;
+	m_Couriers = c.m_Couriers;
 	m_Power = c.m_Power;
 	m_SatOrig = c.m_SatOrig;
 	m_SectorDesc = c.m_SectorDesc;
@@ -446,7 +450,7 @@ void AuCityReport::operator>>(QDataStream& out) const
 		bits |= 0x4000;
 	out << bits;
 
-	const quint8 version = 15;
+	quint8 version = 16;
 	out << version;
 
 	out << m_AirConsumed;
@@ -538,6 +542,8 @@ void AuCityReport::operator>>(QDataStream& out) const
 	out << m_PopSeafarersDep;
 	out << m_PopWanderersArr;
 	out << m_PopWanderersDep;
+
+	out << m_Couriers;
 }
 
 void AuCityReport::operator<<(QDataStream& in)
@@ -920,6 +926,10 @@ void AuCityReport::operator<<(QDataStream& in)
 		in >> m_PopWanderersArr;
 		in >> m_PopWanderersDep;
 	}
+
+	m_Couriers.clear();
+	if(version >= 16)
+		in >> m_Couriers;
 }
 
 // static
@@ -2673,6 +2683,13 @@ QString AuCityReport::ReportCapitol(const AuCityReport& prevReport, bool mailFor
 		.arg(m_Jobs)
 		.arg(m_JobsPro)
 		.arg(m_JobsRepair);
+	if(!m_Couriers.isEmpty())
+	{
+		QStringList lines;
+		for(int ic=0; ic<m_Couriers.size(); ic++)
+			lines.append(m_Couriers[ic].toHtmlEscaped());
+		rpt += QString("<p style=\"margin-left: 10px;\">%1</p>").arg(lines.join("<br>"));
+	}
 
 	// Power status
 	if(m_iCapacitor)
@@ -3279,6 +3296,7 @@ QString AuCityReport::ReportCapitol(const AuCityReport& prevReport, bool mailFor
 			AuShipComponent(CID_RocketDriveModule, CID_FittingWrench, IID_AirportRepairShop),
 			AuShipComponent(CID_SensorModule, CID_FittingWrench, IID_AirportRepairShop),
 			AuShipComponent(CID_SiphonBayModule, CID_FittingWrench, IID_AirportRepairShop),
+			AuShipComponent(CID_SolarArrayModule, CID_FittingWrench, IID_AirportRepairShop),
 			AuShipComponent(CID_SurgeryMedicalModule, CID_FittingWrench, IID_AirportRepairShop),
 			AuShipComponent(CID_Textiles, CID_SewingNeedle, IID_TextileMill),
 			AuShipComponent(CID_TractorBeamBayModule, CID_FittingWrench, IID_AirportRepairShop),
@@ -4153,6 +4171,13 @@ QString AuCityReport::ReportHQ(const AuCityReport& prevReport, bool mailFormat) 
 		.arg(m_Jobs)
 		.arg(m_JobsPro)
 		.arg(m_JobsRepair);
+	if(!m_Couriers.isEmpty())
+	{
+		QStringList lines;
+		for(int ic=0; ic<m_Couriers.size(); ic++)
+			lines.append(m_Couriers[ic].toHtmlEscaped());
+		rpt += QString("<p style=\"margin-left: 10px;\">%1</p>").arg(lines.join("<br>"));
+	}
 
 	// Power status
 	if(m_iCapacitor)

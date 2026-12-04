@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: ausound.h,v 1.9 2022/02/19 18:31:33 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -11,9 +12,6 @@
 #if defined(__APPLE__)	//defined(Q_OS_APPLE) This fails.
 #include <OpenAL/al.h>
 #include <OpenAL/alc.h>
-#elif defined(Q_OS_WIN)
-#include <al.h>
-#include <alc.h>
 #else
 #include <AL/al.h>
 #include <AL/alc.h>
@@ -171,6 +169,30 @@ enum SOUND_EFFECT
 	SOUND_Helicopter,
 	MUSIC_ShroudOfGlory,
 	MUSIC_ColderThanIce,
+	SOUND_ThunderNear,
+	SOUND_ThunderFar,
+	SOUND_WindHowl,
+	SOUND_Hail,
+	SOUND_DustGrit,
+	SOUND_AshFall,
+	SOUND_VTChitter,
+	SOUND_FoliageBrush,
+	SOUND_TwigSnap1,
+	SOUND_TwigSnap2,
+	SOUND_ShipRoomTone,
+	SOUND_ShipConsole,
+	SOUND_ShipEngineRoom,
+	SOUND_HullCreak,
+	SOUND_HullGroan,
+	SOUND_Sparks,
+	SOUND_BreachHiss,
+	SOUND_PowerBuzz,
+	SOUND_SystemWarning,
+	SOUND_HullAlarm,
+	SOUND_HullHit1,
+	SOUND_HullHit2,
+	SOUND_HullHit3,
+	SOUND_SystemDestroyed,
 	SOUND_Count			//NOTE: Last item in enum
 };
 

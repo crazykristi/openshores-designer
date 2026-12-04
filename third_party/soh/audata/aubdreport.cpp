@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubdreport.cpp,v 1.169 2022/02/19 18:19:59 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -13,8 +14,10 @@
 #include "auscdesign.h"
 #include "auscparts.h"
 #include "dgdata.h"
+#include <algorithm>
 
 #define REPORT_SERIALIZE_VER			17
+#define REPORT_SERIALIZE_VER_INDUSTRIES	18
 #define d_CapitolRadius					(200*FeetPerMeter())	// Jurisdiction area radius of capitol.
 #define d_PoliceRadius					(500*FeetPerMeter())	// Jurisdiction area radius of min police station with 2 offices.
 
@@ -31,7 +34,6 @@ AuBdReport::AuBdReport()
 
 	// Structure
 	m_Structure = 0;
-	m_IndustryId = 0;
 
 	// Volumes, in cubic meters.
 	//m_Hull;
@@ -132,7 +134,7 @@ AuBdReport::AuBdReport(const AuBdReport& c) : m_PartArchitects(c.m_PartArchitect
 
 	// Structure
 	m_Structure = c.m_Structure;
-	m_IndustryId = c.m_IndustryId;
+	m_IntendedIndustries = c.m_IntendedIndustries;
 
 	// Volumes, in cubic meters.
 	m_Hull = c.m_Hull;
@@ -218,7 +220,7 @@ const AuBdReport& AuBdReport::operator=(const AuBdReport& c)
 
 	// Structure
 	m_Structure = c.m_Structure;
-	m_IndustryId = c.m_IndustryId;
+	m_IntendedIndustries = c.m_IntendedIndustries;
 
 	// Volumes, in cubic meters.
 	m_Hull = c.m_Hull;
@@ -1063,6 +1065,8 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 					}
 					else if((*pi)->IsHullDoor())
 						hasHullDoor = true;
+					else if((*pi)->IsDecorDoor())
+						;
 					else if((*pi)->IsDoor())
 						hasDoor = true;
 					else if((*pi)->IsPath())
@@ -1281,6 +1285,8 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 							continue;
 						if(!(*pi)->IsDoor())
 							continue;
+						if((*pi)->IsDecorDoor())
+							continue;
 
 						const AuScDoor* door = dynamic_cast<const AuScDoor*>(*pi);
 						if(!door)
@@ -1492,10 +1498,26 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 				msgs.append(error.arg(QObject::tr("Building has no useful purpose.")));
 				isOk = false;
 			}
-			else if(IndustryId() != IID_None && !industries.contains(IndustryId()))
+			else
 			{
-				msgs.append(error.arg(QObject::tr("Building cannot be used for its intended purpose.")));
-				isOk = false;
+				QMap<QString, QString> fails;
+				const DgData& gd = g_Au.LockDataForRead();
+				for(QSet<INDUSTRYID>::const_iterator ii = m_IntendedIndustries.cbegin(); ii != m_IntendedIndustries.cend(); ii++)
+				{
+					if(industries.contains(*ii))
+						continue;
+					int result = IndustryCanUse(gd.Industry(*ii));
+					if(result)
+						fails.insert(gd.IndustryName(*ii), IndustryCanUseMessage(result));
+				}
+				g_Au.UnlockData();
+				for(QMap<QString, QString>::const_iterator fi = fails.cbegin(); fi != fails.cend(); fi++)
+				{
+					msgs.append(error.arg(QObject::tr("Blueprint cannot be used for intended industry %1. %2.")
+								.arg(fi.key())
+								.arg(*fi)));
+					isOk = false;
+				}
 			}
 
 			if(isOk && design)
@@ -1716,7 +1738,7 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 			}
 		}
 
-		if(IndustryId() != IID_Fence)
+		if(!IsIntendedFor(IID_Fence))
 		{
 			msgs.append(error.arg(QObject::tr("Fence/Wall must be configured as the intended industry. ")));
 			isOk = false;
@@ -1727,6 +1749,15 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 		break;
 	}
 	return isOk;
+}
+
+static QString IndustryUseName(const QString& name, INDUSTRYID iid, quint32 shopCapacity)
+{
+	if(iid != IID_Bank)
+		return name;
+	if(shopCapacity)
+		return QObject::tr("%1 with Mint").arg(name);
+	return QObject::tr("%1 without Mint").arg(name);
 }
 
 QString AuBdReport::ReportAnalysis(quint8 designState) const
@@ -1888,7 +1919,7 @@ QString AuBdReport::ReportAnalysis(quint8 designState) const
 					stat += QObject::tr("%L1m%2 Shield Equipment<br>")
 						.arg(m_Shield.Volume())
 						.arg(cubedSym);
-				if(IndustryId() == IID_Bank)
+				if(IsIntendedFor(IID_Bank))
 				{
 					if(m_ShopVolume)
 						stat += QObject::tr("%L1m%2 Workshop Space, %L3 Workshops to Mint Money<br>")
@@ -1910,7 +1941,7 @@ QString AuBdReport::ReportAnalysis(quint8 designState) const
 					stat += QObject::tr("%L1 Space Vehicle Launchers<br>")
 						.arg(m_VehicleLaunchers.size());
 				if(!m_VehicleLandingSystems.empty())
-					stat += QObject::tr("%L1 Space Vehicle Recovery Systems<br>")
+					stat += QObject::tr("%L1 Runways<br>")
 						.arg(m_VehicleLandingSystems.size());
 				if(m_StoreVolume)
 					stat += QObject::tr("%L1m%2 Store Space, %L3 Stores<br>")
@@ -2017,39 +2048,46 @@ QString AuBdReport::ReportAnalysis(quint8 designState) const
 				stat += "</div>";
 			}
 
-			if(!industries.empty())
+			if(!industries.empty() || !m_IntendedIndustries.empty())
 			{
-				// Alphabetize.
-				QMap<QString, INDUSTRYID> ind;
+				QMap<QString, INDUSTRYID> intended;
+				QMap<QString, INDUSTRYID> other;
 				const DgData& gd = g_Au.LockDataForRead();
+				for(QSet<INDUSTRYID>::const_iterator ii = m_IntendedIndustries.cbegin(); ii != m_IntendedIndustries.cend(); ii++)
+					intended.insert(gd.IndustryName(*ii), *ii);
 				for(QSet<INDUSTRYID>::const_iterator ii = industries.cbegin(); ii != industries.cend(); ii++)
-					ind.insert(gd.IndustryName(*ii), *ii);
+					if(!IsIntendedFor(*ii))
+						other.insert(gd.IndustryName(*ii), *ii);
 				g_Au.UnlockData();
 
 				stat += "<div style=\"margin-left: 10px;\">";
-				if(IndustryId() != IID_None)
+				if(!intended.empty())
 				{
-					const DgData& gd = g_Au.LockDataForRead();
-					stat += QObject::tr("Intended Use <b>%1</b><br>").arg(gd.IndustryName(IndustryId()));
-					g_Au.UnlockData();
-				}
-				stat += QObject::tr("Uses");
-				stat += "<div style=\"margin-left: 10px;\">";
-				for(QMap<QString, INDUSTRYID>::const_iterator si = ind.cbegin(); si != ind.cend(); si++)
-				{
-					if(si != ind.cbegin())
-						stat += "<br>";
-					if(*si == IID_Bank)
+					stat += QObject::tr("Intended Uses");
+					stat += "<div style=\"margin-left: 10px;\">";
+					for(QMap<QString, INDUSTRYID>::const_iterator si = intended.cbegin(); si != intended.cend(); si++)
 					{
-						if(m_ShopCapacity)
-							stat += QObject::tr("%1 with Mint").arg(si.key());
+						if(si != intended.cbegin())
+							stat += "<br>";
+						if(industries.contains(*si))
+							stat += IndustryUseName(si.key(), *si, m_ShopCapacity);
 						else
-							stat += QObject::tr("%1 without Mint").arg(si.key());
+							stat += QString(" <span style=\"color: rgb(255, 32, 32);\">%1</span>").arg(IndustryUseName(si.key(), *si, m_ShopCapacity));
 					}
-					else
-						stat += si.key();
+					stat += "</div>";
 				}
-				stat += "</div>";
+				if(!other.empty())
+				{
+					stat += intended.empty() ? QObject::tr("Uses") : QObject::tr("Other Uses");
+					stat += "<div style=\"margin-left: 10px;\">";
+					for(QMap<QString, INDUSTRYID>::const_iterator si = other.cbegin(); si != other.cend(); si++)
+					{
+						if(si != other.cbegin())
+							stat += "<br>";
+						stat += IndustryUseName(si.key(), *si, m_ShopCapacity);
+					}
+					stat += "</div>";
+				}
 				stat += "</div>";
 			}
 
@@ -2755,7 +2793,7 @@ QString AuBdReport::ReportAnalysis(quint8 designState) const
 					.arg(m_VehicleLaunchers.size());
 
 			if(!m_VehicleLandingSystems.empty())
-				stat += QObject::tr("<img height=\"32\" src=\"qrc%1\">%L2 Space Vehicle Recovery Systems<br>")
+				stat += QObject::tr("<img height=\"32\" src=\"qrc%1\">%L2 Runways<br>")
 					.arg(":data/ScLandingSystem.png")
 					.arg(m_VehicleLandingSystems.size());
 
@@ -2838,7 +2876,7 @@ QString AuBdReport::ReportAnalysis(quint8 designState) const
 				if(VehicleLauncherHits())
 					stat += QObject::tr("%L1 Space Vehicle Launch<br>").arg(VehicleLauncherHits());
 				if(VehicleLandingHits())
-					stat += QObject::tr("%L1 Space Vehicle Recovery<br>").arg(VehicleLandingHits());
+					stat += QObject::tr("%L1 Runway<br>").arg(VehicleLandingHits());
 				if(TransporterHits())
 					stat += QObject::tr("%L1 Transporter<br>").arg(TransporterHits());
 				if(Turrets().size())
@@ -3025,7 +3063,8 @@ QString AuBdReport::ReportToolTip() const
 
 void AuBdReport::operator>>(QDataStream& out) const
 {
-	out << (quint8)REPORT_SERIALIZE_VER;
+	quint8 ver = m_IntendedIndustries.size() > 1 ? REPORT_SERIALIZE_VER_INDUSTRIES : REPORT_SERIALIZE_VER;
+	out << ver;
 
 	// Design
 	out << m_ArchitectId;
@@ -3037,7 +3076,10 @@ void AuBdReport::operator>>(QDataStream& out) const
 
 	// Structure
 	out << m_Structure;
-	out << m_IndustryId;
+	if(ver >= REPORT_SERIALIZE_VER_INDUSTRIES)
+		WriteIndustries(out, m_IntendedIndustries);
+	else
+		out << (quint8)IndustryId();
 
 	// Volumes, in cubic meters.
 	out << m_Hull;
@@ -3146,8 +3188,19 @@ void AuBdReport::operator<<(QDataStream& in)
 
 	// Structure
 	in >> m_Structure;
-	if(ver >= 14)
-		in >> m_IndustryId;
+	if(ver >= REPORT_SERIALIZE_VER_INDUSTRIES)
+		ReadIndustries(in, m_IntendedIndustries);
+	else
+	{
+		m_IntendedIndustries.clear();
+		if(ver >= 14)
+		{
+			quint8 industry;
+			in >> industry;
+			if(industry != IID_None && industry < IID_Count)
+				m_IntendedIndustries.insert((INDUSTRYID)industry);
+		}
+	}
 
 	// Volumes, in cubic meters.
 	in >> m_Hull;
@@ -3295,7 +3348,7 @@ bool AuBdReport::operator==(const AuBdReport& c) const
 	// Structure
 	if(m_Structure != c.m_Structure)
 		return false;
-	if(m_IndustryId != c.m_IndustryId)
+	if(m_IntendedIndustries != c.m_IntendedIndustries)
 		return false;
 
 	// Volumes, in cubic meters.
@@ -3528,13 +3581,14 @@ quint32 AuBdReport::HoldHits() const
 
 quint32 AuBdReport::SkeletonHits() const
 {
-	return HullVolumeHits(m_SkeletonVolume) * 4;
+	return SatU32((quint64)HullVolumeHits(m_SkeletonVolume) * 4);
 }
 
 float AuBdReport::HullHitPointsPerUnit() const
 {
 	const float tlBoost = QualityBoostF(m_Hull.Quality());
-	switch(m_Hull.Module())
+	const COMMODITYID hullMaterial = HullModuleMaterial(m_Hull.Module());
+	switch(hullMaterial != CID_Invalid ? hullMaterial : m_Hull.Module())
 	{
 	case CID_Adamantine:
 		return AuBdDesign::HullDensityFactor(ArmorLevel()) * tlBoost * 1.6f;
@@ -3559,7 +3613,7 @@ quint32 AuBdReport::HullVolumeHits(quint32 volumeCuM) const
 	if(volumeCuM == 0)
 		return 0;
 	double volCuFt = volumeCuM * CubicFeetPerCubicMeter();
-	quint32 hits = (quint32)(volCuFt * HullHitPointsPerUnit() / 256);
+	quint32 hits = SatU32(volCuFt * HullHitPointsPerUnit() / 256);
 	if(!hits)
 		return 1;
 	return hits;
@@ -3577,7 +3631,7 @@ quint32 AuBdReport::EquipmentVolumeHits(quint32 volumeCuM)
 	if(volumeCuM == 0)
 		return 0;
 	double volCuFt = volumeCuM * CubicFeetPerCubicMeter();
-	quint32 hits = (quint32)(volCuFt * EquipmentHitPointsPerUnit() / 256);
+	quint32 hits = SatU32(volCuFt * EquipmentHitPointsPerUnit() / 256);
 	if(!hits)
 		return 1;
 	return hits;
@@ -3586,7 +3640,7 @@ quint32 AuBdReport::EquipmentVolumeHits(quint32 volumeCuM)
 quint32 AuBdReport::HullHits() const
 {
 	if(SkeletonVolume())
-		return HullVolumeHits(HullVolume() - SkeletonVolume()) + SkeletonHits();
+		return SatAddU32(HullVolumeHits(SatSubU32(HullVolume(), SkeletonVolume())), SkeletonHits());
 	else
 		return HullVolumeHits(HullVolume());
 }
@@ -4434,10 +4488,10 @@ quint32 AuBdReport::CalcHoldCapacity() const
 		return 0;						// No hold space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 holdVol = (quint32)(HoldVolume() * CubicFeetPerCubicMeter());
+	double holdVol = floor(HoldVolume() * CubicFeetPerCubicMeter());
 	if(holdVol < 3)
 		return 1;
-	quint32 hold = holdVol / 3;
+	quint32 hold = SatU32(holdVol / 3.);
 	return hold;
 }
 
@@ -4736,6 +4790,40 @@ void AuBdReport::Industries(QSet<INDUSTRYID>& industries) const
 	g_Au.UnlockData();
 }
 
+INDUSTRYID AuBdReport::PrimaryIndustry(const QSet<INDUSTRYID>& industries)
+{
+	INDUSTRYID primary = IID_None;
+	for(QSet<INDUSTRYID>::const_iterator ii = industries.cbegin(); ii != industries.cend(); ii++)
+		if(primary == IID_None || *ii < primary)
+			primary = *ii;
+	return primary;
+}
+
+void AuBdReport::ReadIndustries(QDataStream& in, QSet<INDUSTRYID>& industries)
+{
+	industries.clear();
+	quint8 c;
+	in >> c;
+	while(c--)
+	{
+		quint8 iid;
+		in >> iid;
+		if(iid != IID_None && iid < IID_Count)
+			industries.insert((INDUSTRYID)iid);
+	}
+}
+
+void AuBdReport::WriteIndustries(QDataStream& out, const QSet<INDUSTRYID>& industries)
+{
+	QList<INDUSTRYID> sorted = industries.values();
+	std::sort(sorted.begin(), sorted.end());
+	if(sorted.size() > 0xff)
+		sorted = sorted.mid(0, 0xff);
+	out << (quint8)sorted.size();
+	for(QList<INDUSTRYID>::const_iterator ii = sorted.cbegin(); ii != sorted.cend(); ii++)
+		out << (quint8)*ii;
+}
+
 // Returns:
 // 0 = Ok
 // 1 = Structure Incorrect
@@ -4787,8 +4875,6 @@ void AuBdReport::Industries(QSet<INDUSTRYID>& industries) const
 // 47 = Turret not allowed
 // 48 = Vehicle launcher needed
 // 49 = Vehicle launcher not allowed
-// 50 = Vehicle landing system needed
-// 51 = Vehicle landing system not allowed
 // 52 = Weapon bay needed
 // 53 = Weapon bay not allowed
 // 54 = Sensor needed for transporter.
@@ -5227,8 +5313,8 @@ QString AuBdReport::IndustryCanUseMessage(int resultCode)
 		QObject::tr("Turret not allowed"),
 		QObject::tr("Vehicle launcher needed"),
 		QObject::tr("Vehicle launcher not allowed"),
-		QObject::tr("Vehicle landing system needed"),
-		QObject::tr("Vehicle landing system not allowed"),
+		QObject::tr("Runway needed"),
+		QObject::tr("Runway not allowed"),
 		QObject::tr("Weapon bay needed"),
 		QObject::tr("Weapon bay not allowed"),
 		QObject::tr("Sensor needed for transporter"),
@@ -5564,7 +5650,7 @@ quint64 AuBdReport::MemoryUsage() const
 	mem += m_PartArchitects.MemoryUsage();
 
 	mem += sizeof(m_Structure);
-	mem += sizeof(m_IndustryId);
+	mem += sizeof(m_IntendedIndustries) + sizeof(INDUSTRYID) * m_IntendedIndustries.capacity();
 
 	mem += sizeof(m_Hull);
 	mem += sizeof(m_HullMax);
@@ -5834,7 +5920,7 @@ quint32 AuBdReport::HullSystemHits() const
 {
 	// Subtract hits from other hull-based systems.
 	// Flight deck hits are not calculated from hull volume so they are not subtracted here.
-	return HullHits() - (HoldHits() + SkeletonHits());
+	return SatSubMin1(HullHits(), SatAddU32(HoldHits(), SkeletonHits()));
 }
 
 void AuBdReport::SystemIds(QSet<AuSysId>& sysIds, bool structural) const

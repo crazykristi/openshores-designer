@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubdpref.h,v 1.10 2022/02/19 18:18:54 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -51,6 +52,13 @@ public:	// Operators
 	inline bool operator!=(const AuBlueprintPref& c) const
 	{
 		return !operator==(c);
+	}
+
+	inline const AuBlueprintPref& operator=(const AuBlueprintPref& c)
+	{
+		m_BlueprintId = c.m_BlueprintId;
+		m_BuildEnvBits = c.m_BuildEnvBits;
+		return *this;
 	}
 
 public:	// Methods

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auboundary.h,v 1.3 2022/04/08 00:17:20 build Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -130,12 +131,7 @@ public:	// Methods
 
 	inline void SetRotation(double rotZ)
 	{
-		m_RotZ = rotZ;
-		// Normalize rotation to the range of -PI to PI.
-		while(m_RotZ > PI)
-			m_RotZ -= PI*2;
-		while(m_RotZ < -PI)
-			m_RotZ += PI*2;
+		m_RotZ = UnwindAngle(rotZ);	// Normalize rotation to the range of -PI to PI.
 	}
 };
 

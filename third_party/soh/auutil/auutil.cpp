@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auutil.cpp,v 1.7 2022/02/19 18:42:39 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -40,7 +41,7 @@ const char* AuUtil::Version()
 //static
 QString AuUtil::VersionFull()
 {
-	return QString("Version %1%2%3, %4").arg(Version()).arg(LoginVersion()).arg(SceneVersion()).arg(__DATE__);
+	return QString("Version %1%2%3%4, %5").arg(Version()).arg(LoginVersion()).arg(SceneVersion()).arg(g_DisplaySuffix).arg(__DATE__);
 }
 
 //static
@@ -179,6 +180,20 @@ int AuUtil::ReadPacketSize(QDataStream& in, quint32& pktSize, int& pktSizeBytesL
 }
 
 //static
+bool AuUtil::KeepReading(QTcpSocket& socket, qint64& leftOver)
+{
+	if(socket.state() == QAbstractSocket::ConnectedState)
+	{
+		leftOver = -1;
+		return true;
+	}
+	qint64 left = socket.bytesAvailable();
+	if(!left || left == leftOver)
+		return false;
+	leftOver = left;
+	return true;
+}
+
 int AuUtil::ReadPacketSize(QTcpSocket& socket, quint32& pktSize, int& pktSizeBytesLeft)
 {
 	//qDebug() << "AuUtil::ReadPacketSize" << pktSize << pktSizeBytesLeft << "avail" << socket.bytesAvailable();

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dbcommodity.cpp,v 1.150 2022/05/09 15:49:40 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -1455,6 +1456,7 @@ bool DbCommodity::IsPatent(COMMODITYID cid)
 	case CID_PatentMakingSmallRocketBlPartypopper:
 	case CID_PatentMakingSmallRocketMotor:
 	case CID_PatentMakingSmallRocketSlPiMeathook:
+	case CID_PatentMakingSolarArrayModule:
 	case CID_PatentMakingSolderingIron:
 	case CID_PatentMakingStasisBeamLens:
 	case CID_PatentMakingStorageCrystal:
@@ -1546,6 +1548,7 @@ bool DbCommodity::IsScPatent(COMMODITYID cid)
 	case CID_PatentMakingParticleCollectorBayModule:
 	case CID_PatentMakingPersonnelTransporterModule:
 	case CID_PatentMakingHydrogenPowerPlantModule:
+	case CID_PatentMakingSolarArrayModule:
 	case CID_PatentMakingProspectorBayModule:
 	case CID_PatentMakingRocketDriveModule:
 	case CID_PatentMakingSensorModule:
@@ -1587,7 +1590,6 @@ bool DbCommodity::IsObsolete(COMMODITYID cid)
 		cid == CID_MagmiumHullModule ||					// Hull modules are conceptual. They do not actually exist.
 		cid == CID_VulciumHullModule ||					// Hull modules are conceptual. They do not actually exist.
 		cid == CID_AdamantineHullModule ||				// Hull modules are conceptual. They do not actually exist.
-		cid == CID_CommercialShip ||	// Never implemented
 		cid == CID_MineMachinery ||		// Never implemented
 		cid == CID_NavalShip ||			// Never implemented
 		cid == CID_Tank;				// Never implemented
@@ -1626,6 +1628,8 @@ bool DbCommodity::IsStorageLiquid(COMMODITYID cid)
 	case CID_BorexinoPrecipitate:
 	case CID_Viathol:
 	case CID_Flomentum:
+	case CID_ThermoclineBrine:
+	case CID_MetallicHydrogen:
 		return true;
 	}
 }
@@ -1669,6 +1673,7 @@ bool DbCommodity::CanCombine(COMMODITYID cid)
 	case CID_APC:
 	case CID_SailBoat:
 	case CID_DirtBike:
+	case CID_Bicycle:
 	case CID_SupercooledLiquid:
 	case CID_InfernoAtmosphere:
 	case CID_FrigidAtmosphere:
@@ -1996,6 +2001,7 @@ bool DbCommodity::IsHospitalItem() const
 	case CID_Antidote:			// poison
 	case CID_Antitoxin:			// disease
 	case CID_MedicalKit:		// heal
+	case CID_Bandage:
 	case CID_Water:				// decontaminate or extinguish
 		return true;
 	// Pharmacy?
@@ -2063,6 +2069,10 @@ AuPoint DbCommodity::WeaponMuzzleLoc(COMMODITYID cid)
 		return AuPoint(.464,0,.251);
 	case CID_LaserRifle:
 		return AuPoint(1.8388,0,.128);
+	case CID_FlintlockPistol:
+		return AuPoint(.926,0,.113);
+	case CID_Musket:
+		return AuPoint(2.506,0,.14);
 	}
 	return AuPoint(0,0);
 }
@@ -2087,6 +2097,7 @@ bool DbCommodity::IsSparePart(COMMODITYID cid)
 	case CID_GeneticsMedicalModule:
 	case CID_GravityDriveModule:
 	case CID_HydrogenPowerPlantModule:
+	case CID_SolarArrayModule:
 	//case CID_IoTube:
 	case CID_KineticShieldModule:
 	case CID_LifeSupportGravityModule:
@@ -2145,6 +2156,7 @@ bool DbCommodity::IsModule(COMMODITYID cid)
 	case CID_GeneticsMedicalModule:
 	case CID_GravityDriveModule:
 	case CID_HydrogenPowerPlantModule:
+	case CID_SolarArrayModule:
 	case CID_KineticShieldModule:
 	case CID_LifeSupportGravityModule:
 	case CID_LifeSupportModule:

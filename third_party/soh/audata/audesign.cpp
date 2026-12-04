@@ -1,11 +1,13 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: audesign.cpp,v 1.67 2022/02/19 18:20:03 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "audesign.h"
 //
+#include "auoldplanmodel.h"
 #include "aubddesign.h"
 #include "aucrypt.h"
 #include "augleffects.h"
@@ -14,6 +16,8 @@
 #include "auscdesign.h"
 #include "auscparts.h"
 #include "auscreport.h"
+#include "auscfacestore.h"
+#include <QAtomicInt>
 #include "autexturelib.h"
 #include "dpbody.h"
 #include "hashpack.h"
@@ -51,6 +55,26 @@ bool AuDesignTex::IsValid() const
 int AuDesignTex::MaxImageDimension()
 {
 	return 256;
+}
+
+int AuDesignTex::RepairPalette(AuDesignTex palette[SCTEXI_Count])
+{
+	quint16 defaults[SCTEXI_Count];
+	AuTextureLibItem::InitDefaultScPalette(defaults);
+	int repaired = 0;
+	for(int ti=0; ti<SCTEXI_Count; ti++)
+	{
+		AuDesignTex& tex = palette[ti];
+		if(tex.IsValid())
+			continue;
+		if(!tex.m_Image.isNull())
+			tex.m_Image = tex.m_Image.scaled(MaxImageDimension(), MaxImageDimension(), Qt::KeepAspectRatio,
+					Qt::SmoothTransformation);
+		else
+			tex.m_TexLib = defaults[ti];
+		repaired++;
+	}
+	return repaired;
 }
 
 quint64 AuDesignTex::MemoryUsage() const
@@ -232,6 +256,22 @@ void AuDesign::operator>>(QDataStream& out) const
 	}
 }
 
+void AuDesign::SkipStarshipChecklist(QDataStream& in)
+{
+	quint8 b;
+	in >> b;
+	quint32 n;
+	in >> n;
+	for(quint32 i = 0; i < n && in.status() == QDataStream::Ok; i++)
+	{
+		quint8 b1, b2;
+		QString s1, s2;
+		in >> b1 >> b2 >> s1 >> s2;
+	}
+	QString s;
+	in >> s;
+}
+
 void AuDesign::operator<<(QDataStream& in)
 {
 	in >> m_Id;
@@ -243,6 +283,12 @@ void AuDesign::operator<<(QDataStream& in)
 	in >> verState;
 	m_State = (STATE)(verState & 0x0f);
 	quint8 ver = verState >> 4;
+
+	if(ver >= 0x05)
+	{
+		qint64 steamId;
+		in >> steamId;
+	}
 
 	if(ver >= 0x02)
 		ReadTextures(in);
@@ -1060,6 +1106,15 @@ void AuDesign::RenderEdgesDragging(const AuMatrix4x4& projection, const AuMatrix
 	}
 }
 
+quint16 AuDesign::FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& sel, bool objectMode,
+		bool objectIsolate, AuPoint* snapLoc) const
+{
+	if(objectMode && objectIsolate)
+		return Parts().FindCenterAtPixel(mvp, pixel, sel, snapLoc);
+	else
+		return Parts().FindCenterAtPixel(mvp, pixel, snapLoc);
+}
+
 quint16 AuDesign::FindEdgeAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& sel, bool objectMode,
 		bool objectIsolate, AuPoint* snapLoc) const
 {
@@ -1741,8 +1796,8 @@ bool AuDesign::PartsSetRoomProperties(const AuScSelection& sel, bool isSunlit, I
 	return Parts().SetRoomProperties(sel, isSunlit, initLighting, partsChanged);
 }
 
-bool AuDesign::PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState initLocked,
-		Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged)
+bool AuDesign::PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState isDecor,
+		Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged)
 {
 	const AuScParts& parts = Parts();
 	bool anyChanged = false;
@@ -1758,8 +1813,10 @@ bool AuDesign::PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState i
 		if(!(*pi)->IsDoor())
 			continue;
 
-		bool hullDoor = LooksLikeHullDoor(pi.key());
+		bool staysDecor = isDecor == Qt::Checked || (isDecor == Qt::PartiallyChecked && (*pi)->IsDecorDoor());
+		bool hullDoor = staysDecor ? (*pi)->IsHullDoor() : LooksLikeHullDoor(pi.key());
 		if(hullDoor == (*pi)->IsHullDoor() &&
+				(isDecor == Qt::PartiallyChecked || (isDecor == Qt::Checked) == (*pi)->IsDecorDoor()) &&
 				(isAutomatic == Qt::PartiallyChecked || (isAutomatic == Qt::Checked) == (*pi)->IsAutomaticDoor()) &&
 				(initLocked == Qt::PartiallyChecked || (initLocked == Qt::Checked) == (*pi)->IsInitiallyLocked()) &&
 				(remoteSpacecraft == Qt::PartiallyChecked || (remoteSpacecraft == Qt::Checked) ==(*pi)->IsRemoteSpacecraftDoor()) &&
@@ -1770,7 +1827,7 @@ bool AuDesign::PartsSetDoorProperties(const AuScSelection& sel, Qt::CheckState i
 		partsChanged.insert(pi.key(), (*pi)->Clone());
 
 		(*pi)->SetHullDoor(hullDoor);							// Does nothing if this is not a change.
-		(*pi)->SetDoorProperties(isAutomatic, initLocked, remoteSpacecraft, remoteVehicle);
+		(*pi)->SetDoorProperties(isAutomatic, isDecor, initLocked, remoteSpacecraft, remoteVehicle);
 		anyChanged = true;
 	}
 	return anyChanged;
@@ -2521,6 +2578,13 @@ void AuDesign::RoomVoidNames(QStringList& rooms) const
 QString AuDesign::RoomVoidName(quint16 roomId) const
 {
 	const AuScParts& parts = Parts();
+	if(roomId >= AuOldPlanModel::RoomIdBase && !parts.contains(roomId))
+	{
+		const AuScOldPlan* plan = parts.OldPlan();
+		int i = plan && plan->Model() ? plan->Model()->RoomIndexOfId(roomId) : -1;
+		if(i >= 0)
+			return plan->RoomName(i);
+	}
 	AuScParts::const_iterator pi = parts.find(roomId);
 	if(pi == parts.cend())
 		return "";
@@ -2660,8 +2724,8 @@ void AuDesign::VisibleFaces(AuScFaceList& faces, const QString& groupName) const
 	Parts().VisibleFaces(faces, groupName);
 }
 
-void AuDesign::PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& isAutomatic, Qt::CheckState& initLocked,
-		Qt::CheckState& remoteSpacecraft, Qt::CheckState& remoteVehicle)
+void AuDesign::PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& isAutomatic, Qt::CheckState& isDecor,
+		Qt::CheckState& initLocked, Qt::CheckState& remoteSpacecraft, Qt::CheckState& remoteVehicle)
 {
 	bool first = true;
 	const AuScParts& parts = Parts();
@@ -2676,6 +2740,7 @@ void AuDesign::PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& 
 		if(first)
 		{
 			isAutomatic = (*pi)->IsAutomaticDoor() ? Qt::Checked : Qt::Unchecked;
+			isDecor = (*pi)->IsDecorDoor() ? Qt::Checked : Qt::Unchecked;
 			initLocked = (*pi)->IsInitiallyLocked() ? Qt::Checked : Qt::Unchecked;
 			remoteSpacecraft = (*pi)->IsRemoteSpacecraftDoor() ? Qt::Checked : Qt::Unchecked;
 			remoteVehicle = (*pi)->IsRemoteVehicleDoor() ? Qt::Checked : Qt::Unchecked;
@@ -2684,12 +2749,15 @@ void AuDesign::PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& 
 		else
 		{
 			Qt::CheckState nisAutomatic = (*pi)->IsAutomaticDoor() ? Qt::Checked : Qt::Unchecked;
+			Qt::CheckState nisDecor = (*pi)->IsDecorDoor() ? Qt::Checked : Qt::Unchecked;
 			Qt::CheckState ninitLocked = (*pi)->IsInitiallyLocked() ? Qt::Checked : Qt::Unchecked;
 			Qt::CheckState nremoteSpacecraft = (*pi)->IsRemoteSpacecraftDoor() ? Qt::Checked : Qt::Unchecked;
 			Qt::CheckState nremoteVehicle = (*pi)->IsRemoteVehicleDoor() ? Qt::Checked : Qt::Unchecked;
 
 			if(isAutomatic != Qt::PartiallyChecked && isAutomatic != nisAutomatic)
 				isAutomatic = Qt::PartiallyChecked;
+			if(isDecor != Qt::PartiallyChecked && isDecor != nisDecor)
+				isDecor = Qt::PartiallyChecked;
 			if(initLocked != Qt::PartiallyChecked && initLocked != ninitLocked)
 				initLocked = Qt::PartiallyChecked;
 			if(remoteSpacecraft != Qt::PartiallyChecked && remoteSpacecraft != nremoteSpacecraft)
@@ -2703,6 +2771,7 @@ void AuDesign::PartDoorProperties(const AuScSelection& partIds, Qt::CheckState& 
 	{
 		// No door was selected.
 		isAutomatic = Qt::PartiallyChecked;
+		isDecor = Qt::PartiallyChecked;
 		initLocked = Qt::PartiallyChecked;
 		remoteSpacecraft = Qt::PartiallyChecked;
 		remoteVehicle = Qt::PartiallyChecked;
@@ -3145,4 +3214,102 @@ bool AuDesign::PartsMakeWindow(const AuScSelection& sel, float opacity, AuScPart
 void AuDesign::FixPartAssociations(const QHash<quint16, quint16>& nuPartIds)
 {
 	Parts().FixPartAssociations(nuPartIds);
+}
+
+static QByteArray StreamImages(const AuDesign& design)
+{
+	QByteArray ba;
+	QDataStream out(&ba, QIODevice::WriteOnly);
+	out.setVersion(QDataStream::Qt_5_0);
+	design.WriteTextures(out);
+	out << design.Thumbnail();
+	return ba;
+}
+
+struct AuDesignImageMap
+{
+	char*								m_Data;
+	qint64								m_Size;
+	QAtomicInt							m_Users;
+};
+
+static void ReleaseImageMap(void* info)
+{
+	AuDesignImageMap* map = (AuDesignImageMap*)info;
+	if(!map->m_Users.deref())
+	{
+		AuScFaceStore::UnmapPrivateCopy(map->m_Data, map->m_Size);
+		delete map;
+	}
+}
+
+static QImage SharedImage(const QImage& image, char* bits, AuDesignImageMap* map)
+{
+	map->m_Users.ref();
+	QImage shared((uchar*)bits, image.width(), image.height(), image.bytesPerLine(), image.format(), ReleaseImageMap, map);
+	shared.setColorTable(image.colorTable());
+	shared.setDotsPerMeterX(image.dotsPerMeterX());
+	shared.setDotsPerMeterY(image.dotsPerMeterY());
+	shared.setOffset(image.offset());
+	shared.setDevicePixelRatio(image.devicePixelRatio());
+	shared.setColorSpace(image.colorSpace());
+	QStringList keys = image.textKeys();
+	for(int i = 0; i < keys.size(); i++)
+		shared.setText(keys[i], image.text(keys[i]));
+	return shared;
+}
+
+bool AuDesign::ShareImages(const QString& key, QString& error)
+{
+	QImage local[SCTEXI_Count + 1];
+	int count = 0;
+	for(int i = 0; i < SCTEXI_Count; i++)
+		local[i] = m_TexturePalette[i].Image();
+	local[SCTEXI_Count] = m_Thumbnail;
+	QByteArray buffer;
+	qint64 offsets[SCTEXI_Count + 1];
+	for(int i = 0; i <= SCTEXI_Count; i++)
+	{
+		offsets[i] = -1;
+		if(local[i].isNull() || local[i].sizeInBytes() <= 0)
+			continue;
+		while(buffer.size() % 16)
+			buffer.append('\0');
+		offsets[i] = buffer.size();
+		buffer.append((const char*)local[i].constBits(), (int)local[i].sizeInBytes());
+		count++;
+	}
+	if(!count)
+		return true;
+
+	QByteArray before = StreamImages(*this);
+	char* shared = AuScFaceStore::MapPrivateCopy(buffer, key + ".img", error);
+	if(!shared)
+		return false;
+	AuDesignImageMap* map = new AuDesignImageMap;
+	map->m_Data = shared;
+	map->m_Size = buffer.size();
+	map->m_Users.storeRelaxed(1);
+	QImage old[SCTEXI_Count + 1];
+	for(int i = 0; i <= SCTEXI_Count; i++)
+	{
+		old[i] = local[i];
+		if(offsets[i] < 0)
+			continue;
+		QImage s = SharedImage(local[i], shared + offsets[i], map);
+		if(i < SCTEXI_Count)
+			m_TexturePalette[i].SetImage(s);
+		else
+			m_Thumbnail = s;
+	}
+	bool same = StreamImages(*this) == before;
+	if(!same)
+	{
+		for(int i = 0; i < SCTEXI_Count; i++)
+			m_TexturePalette[i].SetImage(old[i]);
+		m_Thumbnail = old[SCTEXI_Count];
+		error = QString("%1 images stream differently after sharing").arg(key);
+	}
+	ReleaseImageMap(map);
+	return same;
 }

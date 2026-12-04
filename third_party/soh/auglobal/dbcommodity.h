@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dbcommodity.h,v 1.210 2022/05/09 16:18:41 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -119,6 +120,8 @@ enum AMMOTYPE
 	AMMO_Tube = 7,
 	AMMO_Energy1 = 8,	// Used for weapon 2 when it uses energy ammo from weapon 1, basically sharing. e.g. Modes of a laser rifle
 	AMMO_Explosive = 9,	// Not specifically ammunition but explodes like ammo when damaged. e.g. propane tank, gigacell
+	AMMO_Arrow = 10,
+	AMMO_Cartridge = 11,
 };
 
 enum COMMODITYBITS
@@ -817,6 +820,23 @@ enum COMMODITYID
 	CID_LumberHullModule = 636,
 	CID_StoneHullModule = 637,
 	CID_AdamantineHullModule = 638,
+	CID_Bicycle = 639,
+	CID_Bow = 640,
+	CID_Arrows = 641,
+	CID_Spear = 642,
+	CID_Javelin = 643,
+	CID_SolarArrayModule = 644,
+	CID_PatentMakingSolarArrayModule = 645,
+	CID_StoneKnife = 646,
+	CID_BoneKnife = 647,
+	CID_WoodenClub = 648,
+	CID_StoneAxe = 649,
+	CID_Sword = 654,
+	CID_Mace = 658,
+	CID_BattleAxe = 659,
+	CID_FlintlockPistol = 660,
+	CID_Musket = 661,
+	CID_PaperCartridges = 662,
 
 	CID_BdDesignDrawing					= 650,
 	CID_BdDesignDisk					= 651,
@@ -828,6 +848,17 @@ enum COMMODITYID
 	CID_PatentMakingPlutonium			= 657,
 
 	CID_SpacecraftTitle					= 663,
+
+	CID_Xenocarbide						= 664,
+	CID_Zerotrium						= 665,
+	CID_Kryomethane						= 666,
+	CID_ThermoclineBrine				= 667,
+	CID_Nebulex							= 668,
+	CID_MetallicHydrogen				= 669,
+	CID_Neutronium						= 670,
+	CID_TachyonPrecipitate				= 671,
+	CID_Compass							= 672,
+	CID_Bandage							= 673,
 	CID_Count													// LAST ITEM
 };
 
@@ -907,6 +938,12 @@ inline COMMODITYID HarvestProspectorCommodity(int index)
 		CID_Stone,
 		CID_Vulcanite,
 		CID_Adamantite,
+		CID_Xenocarbide,
+		CID_Zerotrium,
+		CID_Kryomethane,
+		CID_Nebulex,
+		CID_Neutronium,
+		CID_TachyonPrecipitate,
 	};
 	int resCount = sizeof(res)/sizeof(COMMODITYID);
 	if(index < 0)
@@ -980,6 +1017,8 @@ inline COMMODITYID HarvestSiphonCommodity(int index)
 		CID_Myrathane,
 		CID_Water,
 		CID_Flomentum,
+		CID_ThermoclineBrine,
+		CID_MetallicHydrogen,
 	};
 	int resCount = sizeof(res)/sizeof(COMMODITYID);
 	if(index < 0)
@@ -1087,7 +1126,7 @@ inline QString BdSystemName(SYSTEM system)
 			QObject::tr("Weapon"),
 			QObject::tr(""),	// FTL n/a in building
 			QObject::tr("Battery"),
-			QObject::tr("Aircraft Recovery System"),
+			QObject::tr("Runway"),
 		};
 		return systems[system];
 	}
@@ -1118,7 +1157,7 @@ inline QString ScSystemName(SYSTEM system)
 			QObject::tr("Weapon"),
 			QObject::tr("FTL Drive"),
 			QObject::tr("Capacitor"),
-			QObject::tr("Space Vehicle Recovery System"),
+			QObject::tr("Runway"),
 		};
 		return systems[system];
 	}
@@ -1407,6 +1446,7 @@ inline SYSTEM ScModuleSystem(COMMODITYID module)
 	case CID_LifeSupportGravityModule:
 		return SYS_LifeSupport;
 	case CID_HydrogenPowerPlantModule:
+	case CID_SolarArrayModule:
 		return SYS_PowerPlant;
 	case CID_EnergyShieldModule:
 	case CID_KineticShieldModule:
@@ -1935,6 +1975,7 @@ public:	// Methods
 		switch(cid)
 		{
 		case CID_APC:
+		case CID_Bicycle:
 		case CID_DirtBike:
 		case CID_FarmMachinery:
 		case CID_SUV:
@@ -2049,6 +2090,7 @@ public:	// Methods
 		switch(cid)
 		{
 		case CID_SailBoat:
+		case CID_CommercialShip:
 		case CID_Submarine:
 			return true;
 		case CID_APC:
@@ -2517,6 +2559,7 @@ public:	// Methods
 		case CID_Antitoxin:			// Cures disease.
 		//case CID_Defibrilator:
 		case CID_MedicalKit:		// Heals hit points.
+		case CID_Bandage:
 		case CID_Water:				// Decontaminates acid.
 		case CID_DNASampleKit:		// Captures DNA samples
 			return true;
@@ -2598,6 +2641,14 @@ public:	// Methods
 		case CID_Polytaride:
 		case CID_Radioactives:
 		//case CID_Seed:
+		case CID_Xenocarbide:
+		case CID_Zerotrium:
+		case CID_Kryomethane:
+		case CID_ThermoclineBrine:
+		case CID_Nebulex:
+		case CID_MetallicHydrogen:
+		case CID_Neutronium:
+		case CID_TachyonPrecipitate:
 		case CID_Spices:
 		case CID_Stone:
 		case CID_TypeAPreons:
@@ -2878,6 +2929,22 @@ public:	// Methods
 		return IsTool(m_id);
 	}
 
+	static inline bool IgnoresWeakStrength(COMMODITYID cid)
+	{
+		switch(cid)
+		{
+		case CID_Spear:
+		case CID_WoodenClub:
+		case CID_StoneAxe:
+		case CID_Sword:
+		case CID_Mace:
+		case CID_BattleAxe:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	static inline bool IsTool(COMMODITYID cid)
 	{
 		switch(cid)
@@ -2899,6 +2966,8 @@ public:	// Methods
 		case CID_Tongs:
 		case CID_TorqueWrench:
 		case CID_VulciumKnife:
+		case CID_StoneKnife:
+		case CID_BoneKnife:
 		case CID_Wrench:
 			return true;
 		default:
@@ -2980,12 +3049,18 @@ public:	// Methods
 		return DbCommodity::IsVehicle((COMMODITYID)m_id);
 	}
 
+	static inline bool IsHandCraftOnly(COMMODITYID cid)
+	{
+		return cid == CID_Bicycle;
+	}
+
 	static inline bool IsVehicle(COMMODITYID cid)
 	{
 		switch(cid)
 		{
 		case CID_AdvSpaceFighter:
 		case CID_APC:
+		case CID_Bicycle:
 		case CID_CommercialShip:
 		case CID_DirtBike:
 		case CID_FarmMachinery:

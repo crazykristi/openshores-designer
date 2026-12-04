@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auplane.h,v 1.6 2022/02/19 18:38:03 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -131,6 +132,17 @@ public:
 		return(true);
 	}
 
+	inline bool LineIntersection(const AuPoint &u, const AuPoint &v, AuPoint &fIntersect) const
+	{
+		double rDot = v.Dot(N);
+		if(rDot == 0)
+			return(false);
+
+		double t = (d - u.Dot(N))/rDot;
+		fIntersect = u + v*t;
+		return(true);
+	}
+
 	// Returns true if this plane intersects plane 'p'.
 	// The intersection is returned in 'l'.
 	bool PlaneIntersection(const AuPlane& p, AuLine& l) const;
@@ -153,9 +165,10 @@ public:
 	{
 		bool bFound = false;
 		
-		AuLine InfiniteLine(PtSegmentEnd1, PtSegmentEnd2);
+		AuPoint lineV(PtSegmentEnd2 - PtSegmentEnd1);
+		lineV.Unit();
 		AuPoint PtOfIntersection_;
-		if (LineIntersection(InfiniteLine, PtOfIntersection_) && PtOfIntersection_.Between(PtSegmentEnd1, PtSegmentEnd2))
+		if (LineIntersection(PtSegmentEnd1, lineV, PtOfIntersection_) && PtOfIntersection_.Between(PtSegmentEnd1, PtSegmentEnd2))
 		{
 			PtOfIntersection = PtOfIntersection_;
 			bFound = true;

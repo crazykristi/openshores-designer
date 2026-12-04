@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dgdata.cpp,v 1.600 2022/05/05 16:24:51 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -28,7 +29,7 @@
 #include <QPixmap>
 #include <QStringList>
 
-#define GAME_DATA_VER					0x08					// GD file version.
+#define GAME_DATA_VER					0x10
 #define SOLO_INIT_VER					0x01					// GS file version.
 
 DgData::DgData()
@@ -743,6 +744,22 @@ void DgData::SetEmpireRole(quint32 empireId, EMPIRE_ROLE gameRole)
 
 // Hue value range is the full range of an unsigned byte.
 // Saturation value is limited to the range 64-191.
+bool DgData::SetEmpireNameList(quint32 empireId, AuNameListChoices::LEVEL level, quint64 placeId, const AuNameListRef& ref)
+{
+	DgEmpireHash::iterator it = m_gEmpires.find(empireId);
+	if(it == m_gEmpires.end())
+		return false;
+	return (*it).second.SetNameList(level, placeId, ref);
+}
+
+AuNameListChoices DgData::EmpireNameLists(quint32 empireId) const
+{
+	DgEmpireHash::const_iterator it = m_gEmpires.find(empireId);
+	if(it == m_gEmpires.end())
+		return AuNameListChoices();
+	return (*it).second.NameLists();
+}
+
 void DgData::SetEmpireContrailColor(quint32 empireId, quint8 hue, quint8 sat)
 {
 	if(sat < 64)
@@ -1034,6 +1051,24 @@ void DgData::FindEmpireForPlayerId(const AuId& idPlayer, DgEmpire &empire) const
 			}
 		}
 	}
+}
+
+quint32 DgData::AnyEmpireWithCapital(quint32 exceptEmpireId) const
+{
+	QList<quint32> ids;
+	for(DgEmpireHash::const_iterator it = m_gEmpires.begin(); it != m_gEmpires.end(); it++)
+	{
+		if((*it).second.m_id == exceptEmpireId || !(*it).second.IsPlayerEmpire())
+			continue;
+		if((*it).second.m_capitol.IsNull() || !(*it).second.HasCity())
+			continue;
+		ids.append((*it).second.m_id);
+	}
+	if(ids.empty())
+		return 0;
+	if(ids.size() == 1)
+		return ids.first();
+	return ids[g_Au.Dice().Roll(1, ids.size(), -1)];
 }
 
 // Return random empire with open immig pol
@@ -3295,6 +3330,17 @@ COMMODITYID DgData::ManufacturingProcessMakes(int mpid) const
 		if((*it).m_id == mpid)
 			return (*it).CommodityId();
 	return CID_Invalid;
+}
+
+bool DgData::ManufacturingProcessIsHandCraftOnly(int mpid) const
+{
+	if(mpid < 0)
+		return false;
+	for(DbManufacturingProcessArray::const_iterator it = m_bManufacturingProcessArray.cbegin();
+			it != m_bManufacturingProcessArray.cend(); ++it)
+		if((*it).m_id == mpid)
+			return (*it).IsHandCraftOnly();
+	return false;
 }
 
 bool DgData::EmpireHasCitizen(quint32 empireId, const AuId& avatarId) const

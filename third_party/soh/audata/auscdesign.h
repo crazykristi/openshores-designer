@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscdesign.h,v 1.162 2022/05/04 23:30:05 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -139,8 +140,9 @@ public:	// Methods
 	}
 
 	// Projectors determines the number of energy weapons that can be fired simultaneously from an energy weapon bay.
-	static inline quint32 BayWeaponProjectors(quint32 weaponCuFt)
+	static inline quint32 BayWeaponProjectors(double weaponCuFt)
 	{
+		weaponCuFt = floor(weaponCuFt);
 		if(!weaponCuFt)
 			return 0;
 		double weaponUnits = weaponCuFt / 256.;
@@ -148,8 +150,9 @@ public:	// Methods
 	}
 
 	// Launchers determines the number of missiles or rockets that can be launched simultaneously from a weapon launcher bay.
-	static inline quint32 BayWeaponLaunchers(quint32 weaponCuFt)
+	static inline quint32 BayWeaponLaunchers(double weaponCuFt)
 	{
+		weaponCuFt = floor(weaponCuFt);
 		if(!weaponCuFt)
 			return 0;
 		double weaponUnits = weaponCuFt / 256.;
@@ -385,6 +388,11 @@ public:	// Methods
 	inline quint32 HullVolume() const
 	{
 		return m_HullVolume;
+	}
+
+	inline void SetHullVolume(quint32 volume)
+	{
+		m_HullVolume = volume;
 	}
 
 	inline double HullVolumeCuFt() const

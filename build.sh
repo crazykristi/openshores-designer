@@ -382,7 +382,9 @@ INC_UTIL="$SOH_SRC/auutil $SOH_SRC/auloginserver $SOH_SRC/aumailserver"
 INC_MATH="$SOH_SRC/aumath"
 INC_GL="$SOH_SRC/auutil $SOH_SRC/aumath"
 INC_GLOBAL="$SOH_SRC/auutil $SOH_SRC/auloginserver $SOH_SRC/aumailserver $SOH_SRC/aumath $SOH_SRC/augl"
-INC_DATA="$SOH_SRC/auutil $SOH_SRC/auglobal $SOH_SRC/aumath $SOH_SRC/augl $SOH_SRC/audata"
+# The OpenShores compact-plan generator (Part_OldPlan), plain C++ (OpenShores source, 4 Dec 2026).
+INC_OLD="$SOH_SRC/oldshipgen/gen $SOH_SRC/oldshipgen/path"
+INC_DATA="$SOH_SRC/auutil $SOH_SRC/auglobal $SOH_SRC/aumath $SOH_SRC/augl $SOH_SRC/audata $INC_OLD"
 
 echo "==> Building engine libraries"
 
@@ -407,6 +409,10 @@ archive_tree auglobal AuGlobal AUGLOBAL
 compile_tree shipgen "$HERE/src" SHIPGEN -- $INC_DATA $INC_GLOBAL $INC_GL $INC_MATH $INC_UTIL
 archive_tree shipgen ShipgenCore SHIPGEN
 
+compile_tree oldshipgen "$SOH_SRC/oldshipgen/gen" -- $INC_OLD
+compile_tree oldshipgen "$SOH_SRC/oldshipgen/path" -- $INC_OLD
+archive_tree oldshipgen AuOldShipGen
+
 compile_tree audata "$SOH_SRC/audata" AUDATA -- $INC_DATA
 compile_moc  audata audata $INC_DATA
 archive_tree audata AuData AUDATA
@@ -429,7 +435,7 @@ wait
 
 # shellcheck disable=SC2086
 $CXX $CXXFLAGS_TOOL -o "$BIN/shipgen$EXE" "$OBJ/tool"/*.o \
-	-L"$LIBDIR" -lShipgenCore -lAuData -lAuGlobal -lAuGL -lAuMath -lAuUtil \
+	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QLIBS $PTHREAD
 
 echo "==> Building the graphical tool"
@@ -462,7 +468,7 @@ wait
 
 # shellcheck disable=SC2086
 $CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-gui$EXE" "$OBJ/gui"/*.o \
-	-L"$LIBDIR" -lShipgenCore -lAuData -lAuGlobal -lAuGL -lAuMath -lAuUtil \
+	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QTMAIN $QLIBS $PTHREAD
 
 echo "==> Building the mesh tool"
@@ -495,7 +501,7 @@ wait
 # The mesh tool uses the same 3D view as the graphical tool.
 # shellcheck disable=SC2086
 $CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-mesh$EXE" "$OBJ/meshapp"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/moc_preview.o" \
-	-L"$LIBDIR" -lShipgenCore -lAuData -lAuGlobal -lAuGL -lAuMath -lAuUtil \
+	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QTMAIN $QLIBS $PTHREAD
 
 echo "==> Building the designer"
@@ -528,7 +534,7 @@ wait
 # The designer uses the same 3D view as the graphical tool.
 # shellcheck disable=SC2086
 $CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-designer$EXE" "$OBJ/designer"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/moc_preview.o" \
-	-L"$LIBDIR" -lShipgenCore -lAuData -lAuGlobal -lAuGL -lAuMath -lAuUtil \
+	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QTMAIN $QLIBS $PTHREAD
 
 echo

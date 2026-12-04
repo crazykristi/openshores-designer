@@ -16,7 +16,6 @@ QString AuPlayerOnlineStatus::OsVersionName(quint8 osType, quint16 osVer)
 	if(osType == 0)
 	{
 		// Linux
-		// SEiLINUXPLATFORM version numbers come from the linuxPlatform.h file.
 		//  0 = Unknown
 		//  1 = Debian 9
 		//  2 = Manjaro 18
@@ -145,7 +144,6 @@ QString AuPlayerOnlineStatus::OsVersionIcon(quint8 osType, quint16 osVer, quint8
 	if(osType == 0)
 	{
 		// Linux
-		// SEiLINUXPLATFORM version numbers come from the linuxPlatform.h file.
 		//  0 = Unknown
 		//  1 = Debian 9
 		//  2 = Manjaro 18

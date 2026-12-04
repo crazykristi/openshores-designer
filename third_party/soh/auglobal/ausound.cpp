@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: ausound.cpp,v 1.23 2022/02/19 18:33:31 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -19,8 +20,8 @@ AuGLSoundInfo s_Sounds[SOUND_Count] =
 	AuGLSoundInfo(SOUND_Dig, QObject::tr("Creature Digging"), "Dig.wav"),
 	AuGLSoundInfo(SOUND_DirtBikeIdle, QObject::tr("Vehicle, Motor Bike Idle"), "DirtBikeIdle.wav", 1.5*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_DirtBike2000, QObject::tr("Vehicle, Motor Bike"), "DirtBikeRPM2000.wav", 1.5*FeetPerMeter()),
-	AuGLSoundInfo(SOUND_DoorCargoClose, QObject::tr("Door, Cargo Close"), "DoorCargoOpen.wav"),
-	AuGLSoundInfo(SOUND_DoorCargoOpen, QObject::tr("Door, Cargo Open"), "DoorCargoClose.wav"),
+	AuGLSoundInfo(SOUND_DoorCargoClose, QObject::tr("Door, Cargo Close"), "DoorCargoClose.wav"),
+	AuGLSoundInfo(SOUND_DoorCargoOpen, QObject::tr("Door, Cargo Open"), "DoorCargoOpen.wav"),
 	AuGLSoundInfo(SOUND_DoorExtClose, QObject::tr("Door, Exterior Close"), "DoorExtClose.wav"),
 	AuGLSoundInfo(SOUND_DoorExtOpen, QObject::tr("Door, Exterior Open"), "DoorExtOpen.wav"),
 	AuGLSoundInfo(SOUND_DoorHatchClose, QObject::tr("Door, Lift/Hatch Close"), "DoorHatchClose.wav"),
@@ -43,8 +44,8 @@ AuGLSoundInfo s_Sounds[SOUND_Count] =
 	AuGLSoundInfo(SOUND_ExplodeVehicle, QObject::tr("Vehicle Destruction"), "ExplodeVehicle.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_FireAK47, QObject::tr("Fire Кала́шников"), "FireAK47.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_FireCannon, QObject::tr("Fire Cannon"), "FireCannon.wav", 3*FeetPerMeter()),
-	AuGLSoundInfo(SOUND_FireLaserBeam, QObject::tr("Fire Energy Weapon Bay|Turret"), "LaserCannon.wav", 3*FeetPerMeter()),
-	AuGLSoundInfo(SOUND_FireLaserCannon, QObject::tr("Fire Laser Pistol|Rifle Mode 1"), "LaserBeam.wav", 3*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_FireLaserBeam, QObject::tr("Fire Energy Weapon Bay|Turret"), "LaserBeam.wav", 3*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_FireLaserCannon, QObject::tr("Fire Laser Pistol|Rifle Mode 1"), "LaserCannon.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_FireLaserPulse, QObject::tr("Fire Laser Pistol|Rifle Mode 2"), "LaserPulse.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_FirePistol, QObject::tr("Fire Pistol"), "FireHandgun.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(SOUND_FireRifle, QObject::tr("Fire Rifle"), "FireRifle.wav", 3*FeetPerMeter()),
@@ -154,6 +155,30 @@ AuGLSoundInfo s_Sounds[SOUND_Count] =
 	AuGLSoundInfo(SOUND_Helicopter, QObject::tr("Helicopter"), "HelicopterEngine.wav", 3*FeetPerMeter()),
 	AuGLSoundInfo(MUSIC_ShroudOfGlory, QObject::tr("Music, Shroud of Glory"), "ShroudOfGlory.wav"),
 	AuGLSoundInfo(MUSIC_ColderThanIce, QObject::tr("Music, Colder Than Ice"), "ColderThanIce.wav"),
+	AuGLSoundInfo(SOUND_ThunderNear, QObject::tr("Environment, Thunder"), "ThunderNear.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_ThunderFar, QObject::tr("Environment, Distant Thunder"), "ThunderFar.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_WindHowl, QObject::tr("Environment, Howling Wind"), "WindHowl.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_Hail, QObject::tr("Environment, Hail"), "Hail.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_DustGrit, QObject::tr("Environment, Dust Storm"), "DustGrit.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_AshFall, QObject::tr("Environment, Ash Fall"), "AshFall.wav", .15*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_VTChitter, QObject::tr("Creature, Vek'Tar Chitter"), "VTChitter.wav", 1.5*FeetPerMeter()),
+	AuGLSoundInfo(SOUND_FoliageBrush, QObject::tr("Foliage Brush"), "FoliageBrush.wav"),
+	AuGLSoundInfo(SOUND_TwigSnap1, QObject::tr("Twig Snap 1"), "TwigSnap1.wav"),
+	AuGLSoundInfo(SOUND_TwigSnap2, QObject::tr("Twig Snap 2"), "TwigSnap2.wav"),
+	AuGLSoundInfo(SOUND_ShipRoomTone, QObject::tr("Ship Room Tone"), "ShipRoomTone.wav"),
+	AuGLSoundInfo(SOUND_ShipConsole, QObject::tr("Ship Consoles"), "ShipConsole.wav"),
+	AuGLSoundInfo(SOUND_ShipEngineRoom, QObject::tr("Ship Engine Room"), "ShipEngineRoom.wav"),
+	AuGLSoundInfo(SOUND_HullCreak, QObject::tr("Hull Creak"), "HullCreak.wav"),
+	AuGLSoundInfo(SOUND_HullGroan, QObject::tr("Hull Groan"), "HullGroan.wav"),
+	AuGLSoundInfo(SOUND_Sparks, QObject::tr("Sparks"), "Sparks.wav"),
+	AuGLSoundInfo(SOUND_BreachHiss, QObject::tr("Hull Breach Hiss"), "BreachHiss.wav"),
+	AuGLSoundInfo(SOUND_PowerBuzz, QObject::tr("Low Power Buzz"), "PowerBuzz.wav"),
+	AuGLSoundInfo(SOUND_SystemWarning, QObject::tr("System Damaged"), "SystemWarning.wav"),
+	AuGLSoundInfo(SOUND_HullAlarm, QObject::tr("Hull Critical Alarm"), "HullAlarm.wav"),
+	AuGLSoundInfo(SOUND_HullHit1, QObject::tr("Hull Hit 1"), "HullHit1.wav"),
+	AuGLSoundInfo(SOUND_HullHit2, QObject::tr("Hull Hit 2"), "HullHit2.wav"),
+	AuGLSoundInfo(SOUND_HullHit3, QObject::tr("Hull Hit 3"), "HullHit3.wav"),
+	AuGLSoundInfo(SOUND_SystemDestroyed, QObject::tr("System Destroyed"), "SystemDestroyed.wav"),
 };
 #if !defined(QT_NO_DEBUG)
 const int s_SoundCount = sizeof(s_Sounds) / sizeof(AuGLSoundInfo);
@@ -502,7 +527,7 @@ void AuSound::Play(unsigned int& audioSource, SOUND_EFFECT& curSound, SOUND_EFFE
 {
 	if(!m_ALContext)
 		return;
-	float gainSnd = gain * s_Sounds[sound].Gain() * g_Au.SoundGain(sound);	// Adjust gain with user's gain adjustment.
+	float gainSnd = gain * s_Sounds[sound].Gain();	// Adjust gain with user's gain adjustment.
 	const float minSoundGain = .001f;
 	if(sound != SOUND_None && gainSnd > minSoundGain)
 	{

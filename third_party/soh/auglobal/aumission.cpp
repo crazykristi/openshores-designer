@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aumission.cpp,v 1.190 2022/05/04 19:38:09 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -4029,7 +4030,13 @@ bool AuMissionOrderHarvestMinerals::IsValid() const
 			m_CommodityId != CID_Radioactives &&
 			m_CommodityId != CID_Stone &&
 			m_CommodityId != CID_Adamantite &&
-			m_CommodityId != CID_Vulcanite)
+			m_CommodityId != CID_Vulcanite &&
+			m_CommodityId != CID_Xenocarbide &&
+			m_CommodityId != CID_Zerotrium &&
+			m_CommodityId != CID_Kryomethane &&
+			m_CommodityId != CID_Nebulex &&
+			m_CommodityId != CID_Neutronium &&
+			m_CommodityId != CID_TachyonPrecipitate)
 		return false;
 	return AuMissionOrder::IsValid();
 }

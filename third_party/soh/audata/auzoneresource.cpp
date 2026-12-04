@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auzoneresource.cpp,v 1.55 2022/02/19 18:20:22 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -92,6 +93,22 @@ AuZoneResource::AuZoneResource()
 	m_WaterInEnvironmentQ =0;
 	m_Wood =0;
 	m_WoodQ =0;
+	m_Xenocarbide =0;
+	m_XenocarbideQ =0;
+	m_Zerotrium =0;
+	m_ZerotriumQ =0;
+	m_Kryomethane =0;
+	m_KryomethaneQ =0;
+	m_ThermoclineBrine =0;
+	m_ThermoclineBrineQ =0;
+	m_Nebulex =0;
+	m_NebulexQ =0;
+	m_MetallicHydrogen =0;
+	m_MetallicHydrogenQ =0;
+	m_Neutronium =0;
+	m_NeutroniumQ =0;
+	m_TachyonPrecipitate =0;
+	m_TachyonPrecipitateQ =0;
 
 	// Commodities that are not fetchable from the natural environment, hence no
 	// quantity factor. The quality of these commodities is affected by the
@@ -264,6 +281,22 @@ quint8 AuZoneResource::Quality(COMMODITYID lCID) const
 		return m_WaterInEnvironmentQ;
 	case CID_Wood:
 		return m_WoodQ;
+	case CID_Xenocarbide:
+		return m_XenocarbideQ;
+	case CID_Zerotrium:
+		return m_ZerotriumQ;
+	case CID_Kryomethane:
+		return m_KryomethaneQ;
+	case CID_ThermoclineBrine:
+		return m_ThermoclineBrineQ;
+	case CID_Nebulex:
+		return m_NebulexQ;
+	case CID_MetallicHydrogen:
+		return m_MetallicHydrogenQ;
+	case CID_Neutronium:
+		return m_NeutroniumQ;
+	case CID_TachyonPrecipitate:
+		return m_TachyonPrecipitateQ;
 
 	default:
 		break;
@@ -300,6 +333,12 @@ COMMODITYID AuZoneResource::GenerateRockResource(const AuDice& Cdice, int iceFac
 	rockcount += m_Adamantite;
 	rockcount += m_Viathol;
 	rockcount += m_GoldOre;
+	rockcount += m_Xenocarbide;
+	rockcount += m_Zerotrium;
+	rockcount += m_Kryomethane;
+	rockcount += m_Nebulex;
+	rockcount += m_Neutronium;
+	rockcount += m_TachyonPrecipitate;
 	if(rockcount != 0)
 	{
 		int rock = dice.Roll(1,rockcount,-1);	// Linear: 0 <= rock < rockcount
@@ -408,6 +447,36 @@ COMMODITYID AuZoneResource::GenerateRockResource(const AuDice& Cdice, int iceFac
 			//qDebug("Gold Ore");
 			return CID_GoldOre;
 		}
+		rockcount -= m_Xenocarbide;
+		if(rock >= rockcount)
+		{
+			return CID_Xenocarbide;
+		}
+		rockcount -= m_Zerotrium;
+		if(rock >= rockcount)
+		{
+			return CID_Zerotrium;
+		}
+		rockcount -= m_Kryomethane;
+		if(rock >= rockcount)
+		{
+			return CID_Kryomethane;
+		}
+		rockcount -= m_Nebulex;
+		if(rock >= rockcount)
+		{
+			return CID_Nebulex;
+		}
+		rockcount -= m_Neutronium;
+		if(rock >= rockcount)
+		{
+			return CID_Neutronium;
+		}
+		rockcount -= m_TachyonPrecipitate;
+		if(rock >= rockcount)
+		{
+			return CID_TachyonPrecipitate;
+		}
 	}
 	return CID_Stone;
 }
@@ -439,6 +508,12 @@ COMMODITYID AuZoneResource::GenerateRockResource(float noise, int iceFactor) con
 	rockcount += m_Adamantite;
 	rockcount += m_Viathol;
 	rockcount += m_GoldOre;
+	rockcount += m_Xenocarbide;
+	rockcount += m_Zerotrium;
+	rockcount += m_Kryomethane;
+	rockcount += m_Nebulex;
+	rockcount += m_Neutronium;
+	rockcount += m_TachyonPrecipitate;
 	if(rockcount != 0)
 	{
 		int rock = (int)((noise + 1.f) * rockcount) % rockcount;
@@ -546,6 +621,36 @@ COMMODITYID AuZoneResource::GenerateRockResource(float noise, int iceFactor) con
 		{
 			//qDebug("Gold Ore");
 			return CID_GoldOre;
+		}
+		rockcount -= m_Xenocarbide;
+		if(rock >= rockcount)
+		{
+			return CID_Xenocarbide;
+		}
+		rockcount -= m_Zerotrium;
+		if(rock >= rockcount)
+		{
+			return CID_Zerotrium;
+		}
+		rockcount -= m_Kryomethane;
+		if(rock >= rockcount)
+		{
+			return CID_Kryomethane;
+		}
+		rockcount -= m_Nebulex;
+		if(rock >= rockcount)
+		{
+			return CID_Nebulex;
+		}
+		rockcount -= m_Neutronium;
+		if(rock >= rockcount)
+		{
+			return CID_Neutronium;
+		}
+		rockcount -= m_TachyonPrecipitate;
+		if(rock >= rockcount)
+		{
+			return CID_TachyonPrecipitate;
 		}
 	}
 	return CID_Stone;
@@ -785,6 +890,12 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 	rockcount += m_Adamantite;
 	rockcount += m_Viathol;
 	rockcount += m_GoldOre;
+	rockcount += m_Xenocarbide;
+	rockcount += m_Zerotrium;
+	rockcount += m_Kryomethane;
+	rockcount += m_Nebulex;
+	rockcount += m_Neutronium;
+	rockcount += m_TachyonPrecipitate;
 	switch(lCID)
 	{
 	case CID_Adamantite:
@@ -950,6 +1061,66 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 			return 1;			// We know it's here. Show a minimal probability.
 		}
 		break;
+	case CID_Xenocarbide:
+		if(m_Xenocarbide)
+		{
+			int prob = m_Xenocarbide * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+	case CID_Zerotrium:
+		if(m_Zerotrium)
+		{
+			int prob = m_Zerotrium * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+	case CID_Kryomethane:
+		if(m_Kryomethane)
+		{
+			int prob = m_Kryomethane * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+	case CID_Nebulex:
+		if(m_Nebulex)
+		{
+			int prob = m_Nebulex * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+	case CID_Neutronium:
+		if(m_Neutronium)
+		{
+			int prob = m_Neutronium * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+	case CID_TachyonPrecipitate:
+		if(m_TachyonPrecipitate)
+		{
+			int prob = m_TachyonPrecipitate * 100 / rockcount;
+			if(prob)
+				return prob;
+			return 1;			// We know it's here. Show a minimal probability.
+		}
+		break;
+
+	case CID_ThermoclineBrine:
+		return m_ThermoclineBrine;
+
+	case CID_MetallicHydrogen:
+		return m_MetallicHydrogen;
 
 	case CID_Magma:
 	case CID_Magmex:
@@ -967,7 +1138,7 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 		break;
 
 	case CID_AntifluxParticles:
-		if(m_Radius100km < 10)
+		if(m_Radius100km < 10 && m_Zone <= OZONE_Frigid)
 			return ((OZONE_Frigid - m_Zone) + 1) * 2;
 		break;
 	case CID_BorexinoPrecipitate:
@@ -980,7 +1151,7 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 
 	case CID_Hydrographics:
 	case CID_Water:
-		if(m_Zone != OZONE_Frigid && m_Zone != OZONE_Inferno && !IsGasGiant())
+		if(m_Zone != OZONE_Frigid && m_Zone != OZONE_Inferno && m_Zone != OZONE_Penumbral && !IsGasGiant())
 			return m_WaterInEnvironment;
 		break;
 
@@ -1019,6 +1190,12 @@ bool AuZoneResource::IsMineral(COMMODITYID cid)
 	case CID_Stone:
 	case CID_Viathol:
 	case CID_Vulcanite:
+	case CID_Xenocarbide:
+	case CID_Zerotrium:
+	case CID_Kryomethane:
+	case CID_Nebulex:
+	case CID_Neutronium:
+	case CID_TachyonPrecipitate:
 		return true;
 	default:
 		break;
@@ -1062,6 +1239,18 @@ COMMODITYID AuZoneResource::GuaranteedRockAt(const AuGlobeLLF& rockLL) const
 		return CID_Viathol;
 	if(m_Vulcanite && rockLL.FuzzyCompareIgnoreSign(m_VulcaniteLL))
 		return CID_Vulcanite;
+	if(m_Xenocarbide && rockLL.FuzzyCompareIgnoreSign(m_XenocarbideLL))
+		return CID_Xenocarbide;
+	if(m_Zerotrium && rockLL.FuzzyCompareIgnoreSign(m_ZerotriumLL))
+		return CID_Zerotrium;
+	if(m_Kryomethane && rockLL.FuzzyCompareIgnoreSign(m_KryomethaneLL))
+		return CID_Kryomethane;
+	if(m_Nebulex && rockLL.FuzzyCompareIgnoreSign(m_NebulexLL))
+		return CID_Nebulex;
+	if(m_Neutronium && rockLL.FuzzyCompareIgnoreSign(m_NeutroniumLL))
+		return CID_Neutronium;
+	if(m_TachyonPrecipitate && rockLL.FuzzyCompareIgnoreSign(m_TachyonPrecipitateLL))
+		return CID_TachyonPrecipitate;
 	return CID_Invalid;
 }
 

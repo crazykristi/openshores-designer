@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aufogofwar.cpp,v 1.9 2022/05/17 18:23:08 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -336,10 +337,10 @@ bool AuFogOfWar::HasChanged(const AuId& avatarId, const quint32 empireId, const 
 
 void AuFogOfWar::Tx(QDataStream& toClient, const AuId& avatarId, quint32 empireId)
 {
-	QHash<quint32, AuFogOfWarData>::const_iterator dei = m_DataByEmpire.find(empireId);
+	QHash<quint32, AuFogOfWarData>::const_iterator dei = m_DataByEmpire.constFind(empireId);
 	QHash<AuId, AuFogOfWarData>::const_iterator dai;
 	if(dei == m_DataByEmpire.cend())
-		dai = m_DataByAvatar.find(avatarId);	// Only if empire does not exist.
+		dai = m_DataByAvatar.constFind(avatarId);	// Only if empire does not exist.
 
 	quint8 hasWhat = 0;
 	if(dei != m_DataByEmpire.cend())

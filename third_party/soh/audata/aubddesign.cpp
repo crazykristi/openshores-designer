@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubddesign.cpp,v 1.110 2022/04/12 17:09:20 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -16,6 +17,7 @@
 #include <QSqlQuery>
 
 #define BDDESIGN_SERIALIZE_VER			4
+#define BDDESIGN_SERIALIZE_VER_INDUSTRIES	5
 
 static int s_AuBdDesignMetaType = qRegisterMetaType<AuBdDesign>();
 
@@ -94,7 +96,7 @@ void AuBdDesignHash::LoadArchitect(const AuId& idArchitect)
 		}
 
 		ob.m_Structure = qry.value(qv++).toUInt();
-		ob.m_IndustryId = qry.value(qv++).toUInt();
+		ob.SetIndustryId((INDUSTRYID)qry.value(qv++).toUInt());
 
 		// Allocated from m_HullVolume. These must all add up to equal m_HullVolume.
 		ob.m_Arena = qry.value(qv++).toUInt();
@@ -119,6 +121,9 @@ void AuBdDesignHash::LoadArchitect(const AuId& idArchitect)
 
 				ob.m_Bays.insert(partid, hullvol);
 			}
+
+			if(!in.atEnd())
+				AuBdReport::ReadIndustries(in, ob.m_IntendedIndustries);
 		}
 		ob.m_Capacitor = qry.value(qv++).toUInt();
 		ob.m_Hold = qry.value(qv++).toUInt();
@@ -223,7 +228,7 @@ void AuBdDesignHash::LoadSoloInit()
 		}
 
 		ob.m_Structure = qry.value(qv++).toUInt();
-		ob.m_IndustryId = qry.value(qv++).toUInt();
+		ob.SetIndustryId((INDUSTRYID)qry.value(qv++).toUInt());
 
 		// Allocated from m_HullVolume. These must all add up to equal m_HullVolume.
 		ob.m_Arena = qry.value(qv++).toUInt();
@@ -248,6 +253,9 @@ void AuBdDesignHash::LoadSoloInit()
 
 				ob.m_Bays.insert(partid, hullvol);
 			}
+
+			if(!in.atEnd())
+				AuBdReport::ReadIndustries(in, ob.m_IntendedIndustries);
 		}
 		ob.m_Capacitor = qry.value(qv++).toUInt();
 		ob.m_Hold = qry.value(qv++).toUInt();
@@ -374,7 +382,6 @@ AuBdDesign::AuBdDesign(unsigned int idDesign, const AuId& idArchitect, const QSt
 	m_HullVolume = 0;
 	m_Parts = new AuScParts;
 	m_Structure = BD_Building;
-	m_IndustryId = IID_None;
 
 	m_Arena = 0;
 	m_Armor = 0;
@@ -408,7 +415,6 @@ AuBdDesign::AuBdDesign()
 	m_HullVolume = 0;
 	m_Parts = new AuScParts;
 	m_Structure = BD_Building;
-	m_IndustryId = IID_None;
 
 	m_Arena = 0;
 	m_Armor = 0;
@@ -447,7 +453,7 @@ AuBdDesign::AuBdDesign(const AuBdDesign& c) : AuDesign(c), m_Modules(c.m_Modules
 	m_HullVolume = c.m_HullVolume;
 	m_Parts = new AuScParts(*c.m_Parts);
 	m_Structure = c.m_Structure;
-	m_IndustryId = c.m_IndustryId;
+	m_IntendedIndustries = c.m_IntendedIndustries;
 
 	m_Arena = c.m_Arena;
 	m_Armor = c.m_Armor;
@@ -476,7 +482,7 @@ AuBdDesign& AuBdDesign::operator=(const AuBdDesign& c)
 	m_Modules = c.m_Modules;
 	*m_Parts = *c.m_Parts;
 	m_Structure = c.m_Structure;
-	m_IndustryId = c.m_IndustryId;
+	m_IntendedIndustries = c.m_IntendedIndustries;
 
 	m_Arena = c.m_Arena;
 	m_Armor = c.m_Armor;
@@ -575,7 +581,7 @@ void AuBdDesign::Load(quint32 idDesign)
 		}
 
 		m_Structure = qry.value(qv++).toUInt();
-		m_IndustryId = qry.value(qv++).toUInt();
+		SetIndustryId((INDUSTRYID)qry.value(qv++).toUInt());
 
 		// Allocated from m_HullVolume. These must all add up to equal m_HullVolume.
 		m_Arena = qry.value(qv++).toUInt();
@@ -600,6 +606,9 @@ void AuBdDesign::Load(quint32 idDesign)
 
 				m_Bays.insert(partid, hullvol);
 			}
+
+			if(!in.atEnd())
+				AuBdReport::ReadIndustries(in, m_IntendedIndustries);
 		}
 		m_Capacitor = qry.value(qv++).toUInt();
 		m_Hold = qry.value(qv++).toUInt();
@@ -652,7 +661,7 @@ void AuBdDesign::DesignLoaded(const AuDesign& design)
 		m_Modules = c.m_Modules;
 		*m_Parts = *c.m_Parts;
 		m_Structure = c.m_Structure;
-		m_IndustryId = c.m_IndustryId;
+		m_IntendedIndustries = c.m_IntendedIndustries;
 
 		m_Arena = c.m_Arena;
 		m_Armor = c.m_Armor;
@@ -683,13 +692,16 @@ void AuBdDesign::operator>>(QDataStream& out) const
 {
 	AuDesign::operator>>(out);
 
-	quint8 ver = BDDESIGN_SERIALIZE_VER;
+	quint8 ver = m_IntendedIndustries.size() > 1 ? BDDESIGN_SERIALIZE_VER_INDUSTRIES : BDDESIGN_SERIALIZE_VER;
 	out << ver;
 	out << m_HullVolume;
 	out << m_Modules;
 	out << *m_Parts;
 	out << m_Structure;
-	out << m_IndustryId;
+	if(ver >= BDDESIGN_SERIALIZE_VER_INDUSTRIES)
+		AuBdReport::WriteIndustries(out, m_IntendedIndustries);
+	else
+		out << (quint8)IndustryId();
 	out << m_Arena;
 	out << m_Armor;
 	out << m_Auditorium;
@@ -721,12 +733,26 @@ void AuBdDesign::operator<<(QDataStream& in)
 
 	quint8 ver;
 	in >> ver;
+
+	if(ver >= 6)
+		SkipStarshipChecklist(in);
+
 	in >> m_HullVolume;
 	in >> m_Modules;
 	in >> *m_Parts;
 	in >> m_Structure;
-	if(ver >= 3)
-		in >> m_IndustryId;
+	if(ver >= BDDESIGN_SERIALIZE_VER_INDUSTRIES)
+	{
+		AuBdReport::ReadIndustries(in, m_IntendedIndustries);
+	}
+	else if(ver >= 3)
+	{
+		quint8 industry;
+		in >> industry;
+		SetIndustryId((INDUSTRYID)industry);
+	}
+	else
+		m_IntendedIndustries.clear();
 	in >> m_Arena;
 	in >> m_Armor;
 	in >> m_Auditorium;
@@ -825,7 +851,7 @@ void AuBdDesign::Insert(QSqlDatabase& db) const
 	}
 
 	qa.addBindValue(m_Structure);
-	qa.addBindValue(m_IndustryId);
+	qa.addBindValue((quint8)IndustryId());
 
 	// Allocated from m_HullVolume. These must all add up to equal m_HullVolume.
 	qa.addBindValue((qint32)m_Arena);
@@ -841,6 +867,8 @@ void AuBdDesign::Insert(QSqlDatabase& db) const
 			out << bi.key();
 			out << bi.value();
 		}
+		if(m_IntendedIndustries.size() > 1)
+			AuBdReport::WriteIndustries(out, m_IntendedIndustries);
 		qa.addBindValue(ba);
 	}
 	qa.addBindValue((qint32)m_Capacitor);
@@ -915,7 +943,7 @@ void AuBdDesign::Update(QSqlDatabase& db) const
 	}
 
 	qa.addBindValue(m_Structure);
-	qa.addBindValue(m_IndustryId);
+	qa.addBindValue((quint8)IndustryId());
 
 	// Allocated from m_HullVolume. These must all add up to equal m_HullVolume.
 	qa.addBindValue((qint32)m_Arena);
@@ -931,6 +959,8 @@ void AuBdDesign::Update(QSqlDatabase& db) const
 			out << bi.key();
 			out << bi.value();
 		}
+		if(m_IntendedIndustries.size() > 1)
+			AuBdReport::WriteIndustries(out, m_IntendedIndustries);
 		qa.addBindValue(ba);
 	}
 	qa.addBindValue((qint32)m_Capacitor);
@@ -961,7 +991,7 @@ void AuBdDesign::Tx(QDataStream& out) const
 {
 	AuDesign::Tx(out);
 
-	quint8 ver = BDDESIGN_SERIALIZE_VER;
+	quint8 ver = m_IntendedIndustries.size() > 1 ? BDDESIGN_SERIALIZE_VER_INDUSTRIES : BDDESIGN_SERIALIZE_VER;
 	out << ver;
 	out << m_HullVolume;
 	out << m_Modules;
@@ -975,7 +1005,10 @@ void AuBdDesign::Tx(QDataStream& out) const
 		out << bac;
 	}
 	out << m_Structure;
-	out << m_IndustryId;
+	if(ver >= BDDESIGN_SERIALIZE_VER_INDUSTRIES)
+		AuBdReport::WriteIndustries(out, m_IntendedIndustries);
+	else
+		out << (quint8)IndustryId();
 	out << m_Arena;
 	out << m_Armor;
 	out << m_Auditorium;
@@ -1025,8 +1058,16 @@ void AuBdDesign::Rx(QDataStream& in)
 	else
 		in >> *m_Parts;
 	in >> m_Structure;
-	if(ver >= 3)
-		in >> m_IndustryId;
+	if(ver >= BDDESIGN_SERIALIZE_VER_INDUSTRIES)
+		AuBdReport::ReadIndustries(in, m_IntendedIndustries);
+	else if(ver >= 3)
+	{
+		quint8 industry;
+		in >> industry;
+		SetIndustryId((INDUSTRYID)industry);
+	}
+	else
+		m_IntendedIndustries.clear();
 	in >> m_Arena;
 	in >> m_Armor;
 	in >> m_Auditorium;
@@ -1101,9 +1142,24 @@ void AuBdDesign::SetStructure(BUILDING_STRUCTURE structure)
 	m_Structure = structure;
 }
 
+INDUSTRYID AuBdDesign::IndustryId() const
+{
+	return AuBdReport::PrimaryIndustry(m_IntendedIndustries);
+}
+
 void AuBdDesign::SetIndustryId(INDUSTRYID iid)
 {
-	m_IndustryId = iid;
+	m_IntendedIndustries.clear();
+	if(iid != IID_None && iid < IID_Count)
+		m_IntendedIndustries.insert(iid);
+}
+
+void AuBdDesign::SetIntendedIndustries(const QSet<INDUSTRYID>& industries)
+{
+	m_IntendedIndustries.clear();
+	for(QSet<INDUSTRYID>::const_iterator ii = industries.cbegin(); ii != industries.cend(); ii++)
+		if(*ii != IID_None && *ii < IID_Count)
+			m_IntendedIndustries.insert(*ii);
 }
 
 bool AuBdDesign::Validate()
@@ -1569,7 +1625,7 @@ void AuBdDesign::SetProperties(const AuDesign& design)
 		m_Modules = c.m_Modules;
 		//m_Parts = c.m_Parts;
 		m_Structure = c.m_Structure;
-		m_IndustryId = c.m_IndustryId;
+		m_IntendedIndustries = c.m_IntendedIndustries;
 		m_Arena = c.m_Arena;
 		m_Armor = c.m_Armor;
 		m_Auditorium = c.m_Auditorium;
@@ -1722,7 +1778,7 @@ void AuBdDesign::ReportDesign(AuBdReport& report) const
 	// Structure
 	{
 		report.m_Structure = m_Structure;
-		report.m_IndustryId = m_IndustryId;
+		report.m_IntendedIndustries = m_IntendedIndustries;
 	}
 
 	// Volumes, in cubic meters.
@@ -1932,7 +1988,7 @@ double AuBdDesign::EquipmentMass() const
 		mass += mu * CapacitorVolumeCuFt();
 	}
 
-	quint32 bay = BayVolumeCuFt();
+	double bay = floor(BayVolumeCuFt());
 	if(bay)
 	{
 		double mu = (1800 * PoundsPerKilogram()) / 256.;
@@ -1961,10 +2017,10 @@ quint32 AuBdDesign::HoldCapacity() const
 		return 0;						// No hold space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 holdVol = (quint32)HoldVolumeCuFt();
+	double holdVol = floor(HoldVolumeCuFt());
 	if(holdVol < 3)
 		return 1;
-	quint32 hold = holdVol / 3;
+	quint32 hold = SatU32(holdVol / 3.);
 	return hold;
 }
 
@@ -2833,7 +2889,7 @@ quint64 AuBdDesign::MemoryUsage() const
 	mem += sizeof(m_Modules);
 	mem += m_Parts->MemoryUsage();
 	mem += sizeof(m_Structure);
-	mem += sizeof(m_IndustryId);
+	mem += sizeof(m_IntendedIndustries) + sizeof(INDUSTRYID) * m_IntendedIndustries.capacity();
 
 	mem += sizeof(m_Arena);
 	mem += sizeof(m_Armor);

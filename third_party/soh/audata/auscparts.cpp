@@ -1,11 +1,17 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscparts.cpp,v 1.399 2022/02/19 18:20:17 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "auscparts.h"
+#include "auscfacestore.h"
+#include <algorithm>
 //
+#include "auoldplanmodel.h"
+#include "oldship.h"
+#include "model.h"
 #include "au3dsglsl.h"
 #include "aubox.h"
 #include "aufilever.h"
@@ -213,6 +219,10 @@ AuScPart* AuScPart::Create(PART_TYPE type)
 		return new AuScTroopPost;
 	case Part_GroundVehicleParkingSpot:
 		return new AuScGroundVehicleParkingSpot;
+	case Part_ItemSpot:
+		return new AuScItemSpot;
+	case Part_VehicleSpot:
+		return new AuScVehicleSpot;
 	case Part_SpacecraftParkingSpot:
 		return new AuScSpacecraftParkingSpot;
 	case Part_SpaceVehicleLauncher:
@@ -305,6 +315,8 @@ AuScPart* AuScPart::Create(PART_TYPE type)
 		return new AuScCamera;
 	case Part_BuildZone:
 		return new AuScBuildZone;
+	case Part_OldPlan:
+		return new AuScOldPlan;
 	}
 	qWarning() << "error: AuScPart::Create type" << type << "invalid";
 	return 0;
@@ -348,6 +360,7 @@ SYSTEM AuScPart::ModuleSystem(AuScPart::PART_TYPE partType)
 	case Part_BerthTroop:
 	case Part_BuildZone:
 	case Part_Camera:
+	case Part_OldPlan:
 	case Part_CaptName:
 	case Part_CitizenPost:
 	case Part_ConsoleCommand:
@@ -415,6 +428,8 @@ SYSTEM AuScPart::ModuleSystem(AuScPart::PART_TYPE partType)
 	case Part_WaterVehicleParkingSpot:
 	case Part_Window:
 	case Part_WindowJig:
+	case Part_ItemSpot:
+	case Part_VehicleSpot:
 		break;
 	};
 	return SYS_Count;
@@ -474,7 +489,14 @@ void AuScPart::operator<<(QDataStream& in)
 	}
 	m_Bits &= 0x0f;		// Turn off the top nibble.
 
-	if(ReadVersion() >= 0x03)
+	if(ReadVersion() >= 0x12)
+	{
+		qint64 steamId;
+		in >> steamId;
+		m_ArchId = AuId();
+		in >> m_ArchName;
+	}
+	else if(ReadVersion() >= 0x03)
 	{
 		in >> m_ArchId;
 		in >> m_ArchName;
@@ -567,6 +589,26 @@ void AuScPart::RenderTrianglesState(AuScTriRenderList& opaqueTris, AuScTriRender
 	Q_UNUSED(transparentTris);
 	Q_UNUSED(themeColors);
 	Q_UNUSED(state);
+}
+
+double AuScPart::CenterDistance(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc) const
+{
+	// Don't find parts that are hidden.
+	if(IsHidden())
+		return d_SearchTolerance;
+
+	AuPoint cen = Center();
+	AuPoint cloc = mvp.Project(cen);
+	if(cloc.z <= 0)
+		return d_SearchTolerance;		// Behind eye plane.
+
+	double dist2 = cloc.Distance2_2D(AuPoint(pixel));
+	if(dist2 >= d_SearchTolerance*d_SearchTolerance)
+		return d_SearchTolerance;
+
+	if(snapLoc)
+		*snapLoc = cen;
+	return sqrt(dist2);
 }
 
 bool AuScPart::CompareAssociatedDoorState(quint8 doorState) const
@@ -674,6 +716,8 @@ AuScParts::AuScParts()
 AuScParts::AuScParts(const AuScParts& c) : QHash<quint16, AuScPart*>(c)
 {
 	m_PartId = c.m_PartId;
+	m_Generated = c.m_Generated;
+	m_Refilled = c.m_Refilled;
 	for(const_iterator si = c.cbegin(); si != c.cend(); si++)
 		insert(si.key(), (*si)->Clone());
 }
@@ -684,21 +728,61 @@ const AuScParts& AuScParts::operator=(const AuScParts& c)
 	Clear();
 	for(const_iterator si = c.cbegin(); si != c.cend(); si++)
 		insert(si.key(), (*si)->Clone());
+	m_Generated = c.m_Generated;
+	m_Refilled = c.m_Refilled;
 	return *this;
+}
+
+static thread_local bool t_PlanPutOff = false;
+
+static bool PlanPutOff()
+{
+	return t_PlanPutOff;
+}
+
+void AuScParts::SetPlanPutOff(bool putOff)
+{
+	t_PlanPutOff = putOff;
 }
 
 void AuScParts::operator>>(QDataStream& out) const
 {
 	quint16 c = size();
+	for(QSet<quint16>::const_iterator gi = m_Generated.cbegin(); gi != m_Generated.cend(); gi++)
+		if(contains(*gi))
+			c--;
 
 	out << c;
 
 	for(const_iterator si = cbegin(); si != cend(); si++)
 	{
+		if(m_Generated.contains(si.key()))
+			continue;
 		out << si.key();
 		out << (quint8)(*si)->Type();
+		const AuScStatePart* refilled = m_Refilled.contains(si.key()) ? dynamic_cast<const AuScStatePart*>(*si) : 0;
+		if(refilled && refilled->HasStateFaces())
+		{
+			AuScPart* bare = (*si)->Clone();
+			((AuScStatePart*)bare)->StripStateMeshes();
+			out << *bare;
+			delete bare;
+			continue;
+		}
 		out << *(*si);
 	}
+}
+
+static quint8 StarshipPartType(QDataStream& in, quint8 type)
+{
+	if(type != 90 && type != 91)
+		return type;
+	if(!in.device())
+		return type;
+	QByteArray head = in.device()->peek(2);
+	if(head.size() != 2 || ((quint8)head[0] >> 4) != 0x0f || (quint8)head[1] < 0x12)
+		return type;
+	return type == 90 ? AuScPart::Part_ItemSpot : AuScPart::Part_VehicleSpot;
 }
 
 void AuScParts::operator<<(QDataStream& in)
@@ -717,6 +801,7 @@ void AuScParts::operator<<(QDataStream& in)
 	{
 		in >> id;
 		in >> type;
+		type = StarshipPartType(in, type);
 		s = AuScPart::Create((AuScPart::PART_TYPE)type);
 		if(s)
 		{
@@ -737,6 +822,8 @@ void AuScParts::operator<<(QDataStream& in)
 	// group name. 'partId' is the room they were associated with, for lighting. That is what a group does now.
 	for(iterator pi = begin(); pi != end(); pi++)
 		(*pi)->PostReadCleanup(*this);
+	if(!PlanPutOff())
+		ExpandPlan();
 }
 
 void AuScParts::Clear()
@@ -744,6 +831,8 @@ void AuScParts::Clear()
 	for(iterator pi = begin(); pi != end(); pi++)
 		delete *pi;
 	clear();
+	m_Generated.clear();
+	m_Refilled.clear();
 }
 
 void AuScParts::Transform(const AuMatrix4x4& t)
@@ -974,6 +1063,55 @@ void AuScParts::FindPartsInArea(const AuMatrix4x4& mvp, const QRectF& pixelRect,
 	for(const_iterator ei = cbegin(); ei != cend(); ei++)
 		if((*ei)->InViewRectangle(mvp, pixelRect, findVertices, findEdges, findFaces))
 			partIds.insert(ei.key(), AuScSelectInfo());
+}
+
+quint16 AuScParts::FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc) const
+{
+	if(empty())
+		return 0;
+
+	quint16 closestId = 0;
+	double closestDist = d_SearchTolerance;	// We won't find any part that is not closer than this initial distance.
+	AuPoint cloc;
+	for(const_iterator ei = cbegin(); ei != cend(); ei++)
+	{
+		double dist = (*ei)->CenterDistance(mvp, pixel, &cloc);
+		if(dist >= 0 && dist < closestDist)
+		{
+			closestId = ei.key();
+			closestDist = dist;
+			if(snapLoc)
+				*snapLoc = cloc;
+		}
+	}
+
+	return closestId;
+}
+
+quint16 AuScParts::FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& partIds,
+		AuPoint* snapLoc) const
+{
+	if(empty())
+		return 0;
+
+	quint16 closestId = 0;
+	double closestDist = d_SearchTolerance;	// We won't find any part that is not closer than this initial distance.
+	AuPoint cloc;
+	for(const_iterator ei = cbegin(); ei != cend(); ei++)
+	{
+		if(!partIds.contains(ei.key()))
+			continue;
+		double dist = (*ei)->CenterDistance(mvp, pixel, &cloc);
+		if(dist >= 0 && dist < closestDist)
+		{
+			closestId = ei.key();
+			closestDist = dist;
+			if(snapLoc)
+				*snapLoc = cloc;
+		}
+	}
+
+	return closestId;
 }
 
 quint16 AuScParts::FindEdgeAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc) const
@@ -3998,8 +4136,8 @@ bool AuScParts::SetRoomProperties(const AuScSelection& sel, bool isSunlit, INTER
 	return true;
 }
 
-bool AuScParts::SetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState initLocked,
-		Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged)
+bool AuScParts::SetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState isDecor,
+		Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged)
 {
 	if(sel.empty())
 		return false;
@@ -4016,7 +4154,7 @@ bool AuScParts::SetDoorProperties(const AuScSelection& sel, Qt::CheckState isAut
 
 		partsChanged.insert(pi.key(), (*pi)->Clone());
 
-		(*pi)->SetDoorProperties(isAutomatic, initLocked, remoteSpacecraft, remoteVehicle);
+		(*pi)->SetDoorProperties(isAutomatic, isDecor, initLocked, remoteSpacecraft, remoteVehicle);
 	}
 	return true;
 }
@@ -5113,11 +5251,14 @@ double AuScParts::FenceVolume() const
 
 quint32 AuScParts::HullVolume() const
 {
+	const AuScOldPlan* compactPlan = OldPlan();
+	if(compactPlan && compactPlan->IsCompact())
+		return compactPlan->HullVolume();
 	// Collect voxels from all of my hull parts.
 	QMap<AuPoint, bool> voxels;
 	//double voxelSize = 1;	// cubic feet
 	double voxelSize = FeetPerMeter();	// cubic meters
-	quint32 sumHullVol = 0;
+	quint64 sumHullVol = 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5145,11 +5286,14 @@ quint32 AuScParts::HullVolume() const
 
 quint32 AuScParts::HullVolume(QProgressDialog& progress) const
 {
+	const AuScOldPlan* compactPlan = OldPlan();
+	if(compactPlan && compactPlan->IsCompact())
+		return compactPlan->HullVolume();
 	// Collect voxels from all of my hull parts.
 	QMap<AuPoint, bool> voxels;
 	//double voxelSize = 1;	// cubic feet
 	double voxelSize = FeetPerMeter();	// cubic meters
-	quint32 sumHullVol = 0;
+	quint64 sumHullVol = 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if(!(*pi)->IsOmitted())
@@ -5610,6 +5754,17 @@ void AuScParts::GameTables(AuScReportGameTableHash& tables) const
 			continue;
 
 		quint16 roomId = RoomVoidContainingLoc((*pi)->Center(), .5);
+		if(!roomId && OldPlan())
+		{
+			QHash<quint16, int> votes;
+			for(int k = 0; k < 8; k++)
+			{
+				double a = k * PI / 4;
+				quint16 id = RoomVoidContainingLoc((*pi)->Center() + AuPoint(3.5 * cos(a), 3.5 * sin(a), 0), .5);
+				if(id && ++votes[id] > votes.value(roomId))
+					roomId = id;
+			}
+		}
 		if(!roomId)
 			continue;
 
@@ -5811,8 +5966,36 @@ quint16 AuScParts::EnvironmentVoidContainingLoc(const AuPoint& loc, const AuDoor
 	return 0;
 }
 
+static bool LadderEndNear(const AuScPathSeg& seg, const AuPoint& loc)
+{
+	for(int e = 0; e < 2; e++)
+	{
+		const AuPoint& p = e ? seg.Loc2() : seg.Loc1();
+		if(sqrt((p.x - loc.x) * (p.x - loc.x) + (p.y - loc.y) * (p.y - loc.y)) <= 3.0 && fabs(p.z - loc.z) <= 4.5)
+			return true;
+	}
+	return false;
+}
+
+static int FindOldRoom(const AuScParts& parts, quint16 roomId, const AuScOldPlan*& plan)
+{
+	plan = 0;
+	if(roomId < AuOldPlanModel::RoomIdBase || parts.contains(roomId))
+		return -1;
+	plan = parts.OldPlan();
+	return plan && plan->Model() ? plan->Model()->RoomIndexOfId(roomId) : -1;
+}
+
+static const AuOldPlanModel* FindPlanModel(const AuScParts& parts)
+{
+	const AuScOldPlan* plan = parts.OldPlan();
+	return plan ? plan->Model() : 0;
+}
+
 quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc) const
 {
+	if(const AuOldPlanModel* model = FindPlanModel(*this))
+		return model->RoomIdAt(loc);
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5826,6 +6009,8 @@ quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc) const
 quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc, const AuDoorStateHash& doorStates,
 		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const
 {
+	if(const AuOldPlanModel* model = FindPlanModel(*this))
+		return model->RoomIdAt(loc);
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5838,6 +6023,9 @@ quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc, const AuDoorStateHa
 
 AuPoint AuScParts::RoomVoidGravityUp(quint16 roomId, const AuLiftHash& liftStops) const
 {
+	const AuScOldPlan* plan;
+	if(FindOldRoom(*this, roomId, plan) >= 0)
+		return AuPoint(0,0,1);
 	const_iterator pi = find(roomId);
 	if(pi == cend())
 		return AuPoint(0,0,1);
@@ -5848,6 +6036,10 @@ AuPoint AuScParts::RoomVoidGravityUp(quint16 roomId, const AuLiftHash& liftStops
 
 bool AuScParts::RoomVoidIsSunlit(quint16 roomId) const
 {
+	const AuScOldPlan* plan;
+	int old = FindOldRoom(*this, roomId, plan);
+	if(old >= 0)
+		return RoomIsSunlit(plan->RoomName(old));
 	const_iterator pi = find(roomId);
 	if(pi == cend())
 		return false;
@@ -5856,6 +6048,9 @@ bool AuScParts::RoomVoidIsSunlit(quint16 roomId) const
 
 bool AuScParts::RoomIsSunlit(const QString& roomName) const
 {
+	const AuScOldPlan* compactPlan = OldPlan();
+	if(compactPlan && compactPlan->IsCompact() && !compactPlan->IsExpanded())
+		return compactPlan->RoomIsSunlit(compactPlan->RoomIndexOfName(roomName));
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5871,6 +6066,9 @@ bool AuScParts::RoomIsSunlit(const QString& roomName) const
 
 INTERIOR_LIGHT AuScParts::RoomLight(const QString& roomName) const
 {
+	const AuScOldPlan* compactPlan = OldPlan();
+	if(compactPlan && compactPlan->IsCompact() && !compactPlan->IsExpanded())
+		return (INTERIOR_LIGHT)compactPlan->RoomLight(compactPlan->RoomIndexOfName(roomName));
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5910,6 +6108,10 @@ quint16 AuScParts::RoomId(const QString& roomName) const
 
 HOLD_ACCESS AuScParts::RoomVoidHoldAccess(quint16 roomId) const
 {
+	const AuScOldPlan* plan;
+	int old = FindOldRoom(*this, roomId, plan);
+	if(old >= 0)
+		return plan->RoomAccess(old);
 	const_iterator pi = find(roomId);
 	if(pi == cend())
 		return HOLD_Inaccessible;
@@ -5920,6 +6122,14 @@ HOLD_ACCESS AuScParts::RoomVoidHoldAccess(quint16 roomId) const
 double AuScParts::RoomVoidHeightAboveFloor(quint16 roomId, const AuPoint& loc, bool getRoomUp, AuPoint& gravityN,
 		const AuLiftHash& liftStops) const
 {
+	const AuScOldPlan* plan;
+	int old = FindOldRoom(*this, roomId, plan);
+	if(old >= 0)
+	{
+		if(getRoomUp)
+			gravityN = AuPoint(0,0,1);
+		return loc.z + plan->Model()->frame.cg.z - plan->Model()->RoomDeck(old) * OldPath::DeckHeight;
+	}
 	const_iterator pi = find(roomId);
 	if(pi == cend())
 		return 0;
@@ -5954,6 +6164,8 @@ bool AuScParts::BlockSegment(const AuPoint& loc, AuPoint& floorLoc, AuPoint& flo
 
 quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc, double elevate) const
 {
+	if(const AuOldPlanModel* model = FindPlanModel(*this))
+		return model->RoomIdAt(loc + AuPoint(0, 0, elevate));
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5967,6 +6179,8 @@ quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc, double elevate) con
 quint16 AuScParts::RoomVoidContainingLoc(const AuPoint& loc, double elevate, const AuDoorStateHash& doorStates,
 		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const
 {
+	if(const AuOldPlanModel* model = FindPlanModel(*this))
+		return model->RoomIdAt(loc + AuPoint(0, 0, elevate));
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -5995,6 +6209,13 @@ AuPoint AuScParts::WeaponEmitLoc(quint16 partId) const
 
 void AuScParts::ListRoomNames(QStringList& roomNames) const
 {
+	if(const AuScOldPlan* plan = OldPlan())
+	{
+		int count = plan->Model() ? (int)plan->Model()->frame.rooms.size() : 0;
+		for(int i=0; i<count; i++)
+			if(!plan->RoomName(i).isEmpty() && !roomNames.contains(plan->RoomName(i)))
+				roomNames.append(plan->RoomName(i));
+	}
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -6027,6 +6248,24 @@ void AuScParts::ListEnvironmentVoids(AuScParts& envVoids) const
 bool AuScParts::RandomRoomLocation(const QString& roomName, AuPoint& voidLoc, const AuDoorStateHash& doorStates,
 		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const
 {
+	if(const AuScOldPlan* plan = OldPlan())
+	{
+		int count = plan->Model() ? (int)plan->Model()->frame.rooms.size() : 0;
+		int exact = -1, close = -1;
+		for(int i=0; i<count && exact < 0; i++)
+		{
+			const QString rnid(plan->RoomName(i));
+			if(rnid.isEmpty())
+				continue;
+			if(rnid == roomName)
+				exact = i;
+			else if(close < 0 && (rnid.compare(roomName, Qt::CaseInsensitive) == 0 || rnid.startsWith(roomName, Qt::CaseInsensitive)
+						|| roomName.startsWith(rnid, Qt::CaseInsensitive)))
+				close = i;
+		}
+		int i = exact >= 0 ? exact : close;
+		return i >= 0 && plan->Model()->RandomFloorLocation(i, voidLoc);
+	}
 	quint16 exactRoomId = 0;
 	quint16 closeRoomId = 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
@@ -6058,6 +6297,10 @@ bool AuScParts::RandomRoomLocation(const QString& roomName, AuPoint& voidLoc, co
 bool AuScParts::RandomRoomLocation(quint16 roomId, AuPoint& voidLoc, const AuDoorStateHash& doorStates,
 		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const
 {
+	const AuScOldPlan* plan;
+	int old = FindOldRoom(*this, roomId, plan);
+	if(old >= 0)
+		return plan->Model()->RandomFloorLocation(old, voidLoc);
 	const_iterator pi = find(roomId);
 	if(pi == cend())
 		return false;
@@ -6076,6 +6319,17 @@ bool AuScParts::RandomSiteLocation(quint16 siteId, AuPoint& siteLoc, const AuDoo
 quint16 AuScParts::RandomRoomVoidLocation(AuPoint& voidLoc, quint8 personnelAccess, const AuDoorStateHash& doorStates,
 		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const
 {
+	if(const AuOldPlanModel* model = FindPlanModel(*this))
+	{
+		QList<int> rooms;
+		for(int i=0; i<(int)model->roomCells.size(); i++)
+			if(!model->roomCells[i].empty())
+				rooms.append(i);
+		if(rooms.isEmpty())
+			return 0;
+		int i = rooms[g_Au.Dice().Roll(1, rooms.size(), -1)];
+		return model->RandomFloorLocation(i, voidLoc) ? AuOldPlanModel::RoomIdBase + i : 0;
+	}
 	QList<quint16> roomVoids;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
@@ -6285,6 +6539,55 @@ void AuScParts::LivestockPostLocs(QHash<quint16, AuPoint>& locs) const
 			continue;
 		if((*pi)->IsLivestockPost())
 			locs.insert(pi.key(), (*pi)->GuardLoc());
+	}
+}
+
+void AuScParts::ItemSpots(QList<AuScSpot>& spots) const
+{
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		if((*pi)->IsOmitted())
+			continue;
+		const AuScItemSpot* spot = dynamic_cast<const AuScItemSpot*>(*pi);
+		if(!spot || spot->Commodity() == CID_Invalid)
+			continue;
+		AuScSpot s;
+		s.m_PartId = pi.key();
+		s.m_Commodity = spot->Commodity();
+		s.m_Switch = spot->Switch();
+		s.m_Group = spot->GroupName();
+		s.m_Position = spot->PositionMatrix();
+		spots.append(s);
+	}
+}
+
+void AuScParts::VehicleSpots(QList<AuScSpot>& spots) const
+{
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		if((*pi)->IsOmitted())
+			continue;
+		const AuScVehicleSpot* spot = dynamic_cast<const AuScVehicleSpot*>(*pi);
+		if(!spot || spot->Commodity() == CID_Invalid)
+			continue;
+		AuScSpot s;
+		s.m_PartId = pi.key();
+		s.m_Commodity = spot->Commodity();
+		s.m_Switch = AuScItemSpot::Switch_None;
+		s.m_Group = spot->GroupName();
+		s.m_Position = spot->PositionMatrix();
+		spots.append(s);
+	}
+}
+
+void AuScParts::VehicleSpots(COMMODITYID cid, QList<AuMatrix4x4>& spots) const
+{
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		if((*pi)->IsOmitted())
+			continue;
+		if((*pi)->IsVehicleSpot() && (*pi)->SpotCommodity() == cid)
+			spots.append((*pi)->PositionMatrix());
 	}
 }
 
@@ -6677,16 +6980,18 @@ void AuScParts::DoorStates(AuDoorStateHash& doors) const
 		AuPoint opLoc1, opLoc2;
 		door->DoorOpLocs(opLoc1, opLoc2);
 
+		bool isDecor = door->IsDecorDoor();
+
 		// Locate the lift for this door, if any.
 		quint16 liftId;
-		if(door->IsTurboLiftDoor())
+		if(!isDecor && door->IsTurboLiftDoor())
 			liftId = TurboLiftForDoor(pi.key(), *door);	// This door has a name so it is a lift door.
 		else
 			liftId = 0;
 
 		// If it's not a lift door, it could be a launch tube hull door.
 		quint16 launcherId;
-		if(!liftId)
+		if(!isDecor && !liftId)
 			launcherId = LauncherForDoor(pi.key(), *door);
 		else
 			launcherId = 0;
@@ -6695,7 +7000,12 @@ void AuScParts::DoorStates(AuDoorStateHash& doors) const
 		AuScDoorState::DOORTYPE doorType;
 		quint16 partId = 0;
 		bool isManual = false;
-		if(liftId)
+		if(isDecor)
+		{
+			doorType = AuScDoorState::DOOR_Decor;
+			isManual = !door->IsAutomaticDoor();
+		}
+		else if(liftId)
 		{
 			if(door->IsHullDoor())
 				doorType = AuScDoorState::DOOR_HullLift;		// Hull turbo lift door.
@@ -6716,8 +7026,8 @@ void AuScParts::DoorStates(AuDoorStateHash& doors) const
 			isManual = !door->IsAutomaticDoor();				// Only plain interior doors can be manual vs automatic.
 		}
 
-		AuScDoorState doorState(doorType, opLoc1, opLoc2, partId, door->State(), isManual, door->IsRemoteSpacecraftDoor(),
-				door->IsRemoteVehicleDoor());
+		AuScDoorState doorState(doorType, opLoc1, opLoc2, partId, door->State(), isManual,
+				!isDecor && door->IsRemoteSpacecraftDoor(), !isDecor && door->IsRemoteVehicleDoor());
 		doorState.SetLock(door->IsInitiallyLocked());
 		doors.insert(pi.key(), doorState);
 	}
@@ -6737,6 +7047,13 @@ void AuScParts::LandingGear(AuScPartSet& landingGear) const
 
 void AuScParts::RoomVoidNames(QStringList& rooms) const
 {
+	if(const AuScOldPlan* plan = OldPlan())
+	{
+		int count = plan->Model() ? (int)plan->Model()->frame.rooms.size() : 0;
+		for(int i=0; i<count; i++)
+			if(!plan->RoomName(i).isEmpty() && !rooms.contains(plan->RoomName(i)))
+				rooms.append(plan->RoomName(i));
+	}
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if((*pi)->IsOmitted())
@@ -6918,12 +7235,13 @@ bool AuScParts::IsOnLadderTo(const AuPoint& fromLoc, const AuPoint& ladderPathLo
 	bool foundLadder = false;
 	double dist = 1;					// Closest ladder we will find.
 	AuMatrix4x4 m;						// Matrix returned by FindLadder.
+	bool planned = OldPlan() != 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if(!(*pi)->IsLadderPath())
 			continue;
 		const AuScPathSeg& seg = (*pi)->PathSegment(0);
-		if(!seg.IsAt(ladderPathLoc))
+		if(!seg.IsAt(ladderPathLoc) && !(planned && LadderEndNear(seg, ladderPathLoc)))
 			continue;	// The ladder path does not terminate at the 'ladderPathLoc'.
 
 		// The path could be associated with a landing gear or a door that is not opened.
@@ -6969,6 +7287,7 @@ bool AuScParts::FindLadderToGrab(const AuPoint& fromLoc, AuMatrix4x4& mLadder, c
 	bool foundLadder = false;
 	double dist = FeetPerMeter();		// Closest ladder we will find.
 	AuMatrix4x4 m;						// Matrix returned by FindLadder.
+	bool simple = OldPlan() != 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		// The path could be associated with a landing gear or a door that is not opened.
@@ -7004,7 +7323,7 @@ bool AuScParts::FindLadderToGrab(const AuPoint& fromLoc, AuMatrix4x4& mLadder, c
 			// Check to see if the path is blocked to the ladder location.
 			AuPoint toLoc = m.Translation();
 			AuPoint hitLoc, hitNormal;
-			if(!IsPathBlocked(fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates, liftStops))
+			if(simple || !IsPathBlocked(fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates, liftStops))
 			{
 				// Path to the ladder is not blocked.
 				foundLadder = true;
@@ -7022,12 +7341,13 @@ bool AuScParts::FindLadderToGrabAt(const AuPoint& fromLoc, const AuPoint& ladder
 	bool foundLadder = false;
 	double dist = FeetPerMeter();		// Closest ladder we will find.
 	AuMatrix4x4 m;						// Matrix returned by FindLadder.
+	bool planned = OldPlan() != 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
 		if(!(*pi)->IsLadderPath())
 			continue;
 		const AuScPathSeg& seg = (*pi)->PathSegment(0);
-		if(!seg.IsAt(ladderPathLoc))
+		if(!seg.IsAt(ladderPathLoc) && !(planned && LadderEndNear(seg, ladderPathLoc)))
 			continue;	// The ladder path does not terminate at the 'ladderPathLoc'.
 
 		// The path could be associated with a landing gear or a door that is not opened.
@@ -7063,7 +7383,7 @@ bool AuScParts::FindLadderToGrabAt(const AuPoint& fromLoc, const AuPoint& ladder
 			// Check to see if the path is blocked to the ladder location.
 			AuPoint toLoc = m.Translation();
 			AuPoint hitLoc, hitNormal;
-			if(!IsPathBlocked(fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates, liftStops))
+			if(planned || !IsPathBlocked(fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates, liftStops))
 			{
 				// Path to the ladder is not blocked.
 				foundLadder = true;
@@ -7359,9 +7679,8 @@ bool AuScParts::RouteToNode(AuScRoute& route, const AuPoint& toNode, bool canUnl
 			}
 			else if(!canUnlockDoors)
 			{
-				// Check door state.
 				AuDoorStateHash::const_iterator di = doorStates.find(assid);
-				if(di != doorStates.cend() && (*di).IsLocked())
+				if(di != doorStates.cend() && !(*di).IsDecorDoor() && (*di).IsLocked())
 				{
 					// Skip path if associated door is not in the desired state.
 					if(!(*pi)->CompareAssociatedDoorState((*di).State()))
@@ -7464,7 +7783,7 @@ bool AuScParts::RouteToNode(AuScRoute& route, const AuPoint& toNode, bool canUnl
 	if(liftId)
 		(*(route.end()-1)).SetLift(liftId, liftStop);	// Set stop info on prev step because it began the lift segment.
 	quint16 assid = firstSeg.key()->AssociatedPartId();
-	if(assid && doorStates.contains(assid))
+	if(assid && doorStates.contains(assid) && !doorStates.IsDecorDoor(assid))
 		(*(route.end()-1)).SetDoorId(assid);	// Set door id on previous route step because it began the door.
 	route.append(AuScRouteLoc(stepLoc));
 	for(int curCost = (*firstSeg).m_Cost - 1; curCost; curCost--)
@@ -7486,7 +7805,7 @@ bool AuScParts::RouteToNode(AuScRoute& route, const AuPoint& toNode, bool canUnl
 			if(liftId)
 				(*(route.end()-1)).SetLift(liftId, liftStop);	// Set stop info on prev step because it began the lift segment.
 			assid = si.key()->AssociatedPartId();
-			if(assid && doorStates.contains(assid))
+			if(assid && doorStates.contains(assid) && !doorStates.IsDecorDoor(assid))
 				(*(route.end()-1)).SetDoorId(assid);	// Set door id on previous route step because it began the door.
 			route.append(AuScRouteLoc(stepLoc));
 			break;
@@ -7900,7 +8219,8 @@ bool AuScParts::Sight(const AuPoint& eyeLoc, AuPoint& sightLoc, quint16& sightPa
 {
 	bool hitMe = false;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
-		if((*pi)->Sight(pi.key(), eyeLoc, sightLoc, doorStates, landingGearStates, liftStops, sightSurfaceNormal))
+		if(!(*pi)->IsOmitted() && (*pi)->Sight(pi.key(), eyeLoc, sightLoc, doorStates, landingGearStates, liftStops,
+				sightSurfaceNormal))
 		{
 			// As we hit each face, sightLoc is shortened. By the end, sightPart will contain the closest part that was hit.
 			sightPart = pi.key();
@@ -9663,7 +9983,7 @@ void AuScHull::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline
 	surface *= AuScDesign::HullDensityFactor(armor, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int metal = (int)surface / d_HullPlatesPerUnit;
+	int metal = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(metal < 1)
 		metal = 1;	// Minimum 1 metal per room.
 	pc.AddRequirement(hullMaterial, CE_Required, metal);
@@ -9839,7 +10159,7 @@ void AuScRoom::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline
 	surface *= AuScDesign::HullDensityFactor(0, SLINE_None);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int metal = (int)surface / d_HullPlatesPerUnit;
+	int metal = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(metal < 1)
 		metal = 1;	// Minimum 1 metal per room.
 	pc.AddRequirement(hullMaterial, CE_Required, metal);
@@ -9926,6 +10246,20 @@ AuScStatePart::AuScStatePart(const AuScStatePart& c, const AuScSelectInfo& selIn
 		AuScFaceList faces(*smi, selInfo);
 		m_StateMeshes.insert(smi.key(), faces);
 	}
+}
+
+bool AuScStatePart::HasStateFaces() const
+{
+	for(QHash<quint8, AuScFaceList>::const_iterator smi = m_StateMeshes.cbegin(); smi != m_StateMeshes.cend(); smi++)
+		if(!(*smi).isEmpty())
+			return true;
+	return false;
+}
+
+void AuScStatePart::StripStateMeshes()
+{
+	for(QHash<quint8, AuScFaceList>::iterator smi = m_StateMeshes.begin(); smi != m_StateMeshes.end(); smi++)
+		(*smi).Clear();
 }
 
 void AuScStatePart::operator>>(QDataStream& out) const
@@ -10951,6 +11285,15 @@ void AuScDoor::operator<<(QDataStream& in)
 
 		if(hasWhat & 0x10)
 			in >> m_Access;
+
+		if(ReadVersion() >= 0x12 && (hasWhat & 0x20))
+		{
+			quint16 partId;
+			in >> partId;
+		}
+
+		if(m_Access >= DOOR_ACCESS_Count)
+			m_Access = DOOR_Standard;
 	}
 	else if(ReadVersion() >= 0x06)
 	{
@@ -10991,6 +11334,8 @@ void AuScDoor::operator<<(QDataStream& in)
 		// Later versions (>=0x0c) store the access byte.
 		if(hasWhat & 0x10)
 			in >> m_Access;
+		if(m_Access >= DOOR_ACCESS_Count)
+			m_Access = DOOR_Standard;
 
 		if(hasWhat & 0x20)
 			m_DoorBits |= DOORBIT_InitLocked;
@@ -11073,9 +11418,11 @@ QString AuScDoor::TypeIcon() const
 		QObject::tr(":data/ScDoorStd.png"),
 		QObject::tr(":data/ScDoorLift.png"),
 		QObject::tr(":data/ScDoorHullLift.png"),
-		QObject::tr(":data/ScDoorHull.png")
+		QObject::tr(":data/ScDoorHull.png"),
+		QObject::tr(":data/ScDoorDecor.png"),
+		QObject::tr(":data/ScDoorDecorAuto.png")
 	};
-	return typeIcons[m_Access];
+	return typeIcons[m_Access < DOOR_ACCESS_Count ? m_Access : DOOR_Standard];
 }
 
 QString AuScDoor::TypeName() const
@@ -11087,8 +11434,10 @@ QString AuScDoor::TypeName() const
 		QObject::tr("Turbo Lift Door"),
 		QObject::tr("Hull Turbo Lift Door"),
 		QObject::tr("Hull Door"),
+		QObject::tr("Decor Door"),
+		QObject::tr("Decor Automatic Door"),
 	};
-	return typeName[m_Access];
+	return typeName[m_Access < DOOR_ACCESS_Count ? m_Access : DOOR_Standard];
 }
 
 /*
@@ -11303,7 +11652,7 @@ void AuScDoor::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline
 	surface *= AuScDesign::HullDensityFactor(0, SLINE_None);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int metal = (int)surface / d_HullPlatesPerUnit;
+	int metal = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(metal < 1)
 		metal = 1;	// Minimum 1 metal per room.
 	pc.AddRequirement(hullMaterial, CE_Required, metal);
@@ -11322,9 +11671,32 @@ void AuScDoor::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline
 	}
 }
 
-void AuScDoor::SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft,
-		Qt::CheckState remoteVehicle)
+void AuScDoor::SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState isDecor, Qt::CheckState initLocked,
+		Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle)
 {
+	if(initLocked == Qt::Checked)
+		m_DoorBits |= DOORBIT_InitLocked;
+	else if(initLocked == Qt::Unchecked)
+		m_DoorBits &= ~DOORBIT_InitLocked;
+
+	if(isDecor == Qt::Checked)
+	{
+		m_StopName.clear();
+		if(isAutomatic == Qt::Checked)
+			m_Access = DOOR_DecorAutomatic;
+		else if(isAutomatic == Qt::Unchecked)
+			m_Access = DOOR_Decor;
+		else if(!IsDecorDoor())
+			m_Access = IsAutomaticDoor() ? DOOR_DecorAutomatic : DOOR_Decor;
+
+		return;
+	}
+
+	if(isDecor == Qt::Unchecked && IsDecorDoor())
+	{
+		m_Access = m_Access == DOOR_DecorAutomatic ? DOOR_Automatic : DOOR_Standard;
+	}
+
 	if(isAutomatic != Qt::PartiallyChecked)
 	{
 		switch(m_Access)
@@ -11337,18 +11709,22 @@ void AuScDoor::SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState init
 			if(isAutomatic == Qt::Checked)
 				m_Access = DOOR_Automatic;
 			break;
+		case DOOR_Decor:
+			if(isAutomatic == Qt::Checked)
+				m_Access = DOOR_DecorAutomatic;
+			break;
+		case DOOR_DecorAutomatic:
+			if(isAutomatic == Qt::Unchecked)
+				m_Access = DOOR_Decor;
+			break;
 		case DOOR_Lift:
 		case DOOR_HullLift:
 		case DOOR_Hull:
+		default:
 			// These doors are not automatic.
 			break;
 		}
 	}
-
-	if(initLocked == Qt::Checked)
-		m_DoorBits |= DOORBIT_InitLocked;
-	else if(initLocked == Qt::Unchecked)
-		m_DoorBits &= ~DOORBIT_InitLocked;
 
 	if(remoteSpacecraft == Qt::Checked)
 		m_DoorBits |= DOORBIT_RemoteSpacecraft;
@@ -11370,6 +11746,8 @@ void AuScDoor::SetHullDoor(bool hullDoor)
 		{
 		case DOOR_Automatic:
 		case DOOR_Standard:
+		case DOOR_Decor:
+		case DOOR_DecorAutomatic:
 			m_Access = DOOR_Hull;
 			break;
 		case DOOR_Lift:
@@ -11377,6 +11755,7 @@ void AuScDoor::SetHullDoor(bool hullDoor)
 			break;
 		case DOOR_HullLift:
 		case DOOR_Hull:
+		default:
 			break;
 		}
 	}
@@ -11388,6 +11767,9 @@ void AuScDoor::SetHullDoor(bool hullDoor)
 		case DOOR_Automatic:
 		case DOOR_Standard:
 		case DOOR_Lift:
+		case DOOR_Decor:
+		case DOOR_DecorAutomatic:
+		default:
 			break;
 		case DOOR_HullLift:
 			m_Access = DOOR_Lift;
@@ -11570,11 +11952,13 @@ void AuScDoor::EdgeSegments(AuPointArray& edges) const
 
 bool AuScDoor::CanChangeStopName() const
 {
-	return true;
+	return !IsDecorDoor();
 }
 
 void AuScDoor::SetStopName(const QString& name)
 {
+	if(IsDecorDoor())
+		return;
 	if(m_StopName == name)
 		return;
 	m_StopName = name;
@@ -11763,7 +12147,7 @@ void AuScWindow::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamli
 	if(hullMaterial != CID_Lumber)
 	{
 		// Add plastic for seals and trim.
-		int plastic = (int)surface / d_HullPlatesPerUnit;
+		int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 		if(plastic < 1)
 			plastic = 1;	// Minimum 1 metal per room.
 
@@ -12084,7 +12468,7 @@ void AuScLandingGear::ListComponents(DeProcessComponentArray& pc, STREAMLINE str
 	surface *= AuScDesign::HullDensityFactor(armor, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int metal = (int)surface / d_HullPlatesPerUnit;
+	int metal = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(metal < 1)
 		metal = 1;	// Minimum 1 metal per room.
 	pc.AddRequirement(hullMaterial, CE_Required, metal);
@@ -12208,6 +12592,11 @@ void AuScLift::operator<<(QDataStream& in)
 {
 	AuScStatePart::operator<<(in);
 	in >> m_Stop;
+	if(ReadVersion() >= 0x13)
+	{
+		quint8 settings;
+		in >> settings;
+	}
 
 	m_Stops.clear();
 	quint8 hasWhat;
@@ -13033,7 +13422,7 @@ void AuScLift::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline
 	surface *= AuScDesign::HullDensityFactor(0, SLINE_None);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int metal = (int)surface / d_HullPlatesPerUnit;
+	int metal = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(metal < 1)
 		metal = 1;	// Minimum 1 metal per room.
 	pc.AddRequirement(hullMaterial, CE_Required, metal);
@@ -14221,7 +14610,7 @@ void AuScScreen::ListComponents(DeProcessComponentArray& pc, STREAMLINE streamli
 	surface *= AuScDesign::HullDensityFactor(0, SLINE_None);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	pc.AddRequirement(CID_Plastic, CE_Required, plastic);
@@ -18218,6 +18607,342 @@ bool AuScGroundVehicleParkingSpot::Sight(quint16 partId, const AuPoint& eyeLoc, 
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+AuScItemSpot::AuScItemSpot()
+{
+	m_Commodity = CID_Invalid;
+	m_Rotation = 0;
+	m_Switch = Switch_None;
+}
+
+AuScItemSpot::AuScItemSpot(const AuScItemSpot& c) : AuScIcon(c)
+{
+	m_Commodity = c.m_Commodity;
+	m_Rotation = c.m_Rotation;
+	m_Switch = c.m_Switch;
+}
+
+AuScItemSpot::AuScItemSpot(const AuScItemSpot& c, const AuScSelectInfo& selInfo) :
+	AuScIcon(c, selInfo)
+{
+	m_Commodity = c.m_Commodity;
+	m_Rotation = c.m_Rotation;
+	m_Switch = c.m_Switch;
+}
+
+void AuScItemSpot::operator>>(QDataStream& out) const
+{
+	AuScIcon::operator>>(out);
+	out << (qint16)m_Commodity;
+	out << m_Rotation;
+	out << (qint8)m_Switch;
+}
+
+void AuScItemSpot::operator<<(QDataStream& in)
+{
+	AuScIcon::operator<<(in);
+	qint16 commodity;
+	in >> commodity;
+	m_Commodity = commodity > CID_Invalid && commodity < CID_Count ? (quint16)commodity : (quint16)CID_Invalid;
+	in >> m_Rotation;
+	qint8 sw;
+	in >> sw;
+	m_Switch = (quint8)sw;
+}
+
+bool AuScItemSpot::operator==(const AuScPart& p) const
+{
+	try
+	{
+		const AuScItemSpot& c = dynamic_cast<const AuScItemSpot&>(p);
+		if(!AuScIcon::operator==(c))
+			return false;
+		if(m_Commodity != c.m_Commodity)
+			return false;
+		if(m_Rotation != c.m_Rotation)
+			return false;
+		if(m_Switch != c.m_Switch)
+			return false;
+
+		return true;
+	}
+	catch(const bad_cast&)
+	{
+		// dynamic_cast failed
+		return false;
+	}
+}
+
+AuScPart* AuScItemSpot::Clone() const
+{
+	return new AuScItemSpot(*this);
+}
+
+AuScPart* AuScItemSpot::CloneParts(const AuScSelectInfo& selInfo) const
+{
+	return new AuScItemSpot(*this, selInfo);
+}
+
+QString AuScItemSpot::TypeIcon() const
+{
+	if(Commodity() != CID_Invalid)
+		return g_Au.CommodityBitmapName(Commodity());
+	return QString(":data/it_HandCraft.png");
+}
+
+QString AuScItemSpot::TypeName() const
+{
+	if(Commodity() == CID_Invalid)
+		return QObject::tr("Item Spot, %1").arg(QObject::tr("None"));
+	return QObject::tr("Item Spot, %1").arg(g_Au.CommodityName(Commodity()));
+}
+
+double AuScItemSpot::IconBack() const
+{
+	return FeetPerMeter()*0.33;
+}
+
+double AuScItemSpot::IconFore() const
+{
+	return FeetPerMeter()*0.33;
+}
+
+double AuScItemSpot::IconLeft() const
+{
+	return FeetPerMeter()*0.33;
+}
+
+double AuScItemSpot::IconRight() const
+{
+	return FeetPerMeter()*0.33;
+}
+
+bool AuScItemSpot::IsValid() const
+{
+	if(Commodity() == CID_Invalid)
+		return false;
+	return AuScIcon::IsValid();
+}
+
+quint64 AuScItemSpot::MemoryUsage() const
+{
+	quint64 mem = AuScIcon::MemoryUsage();
+	mem += sizeof(AuScItemSpot) - sizeof(AuScIcon);
+	return mem;
+}
+
+AuMatrix4x4 AuScItemSpot::PositionMatrix() const
+{
+	AuPoint o(m_Face.FaceLocation());
+	AuPoint n(m_Face.FaceNormal());
+	AuPoint x(m_Face.Vertex(3) - m_Face.Vertex(0));
+	x.Unit();
+	AuPoint y(n.Cross(x));
+	y.Unit();
+	return AuMatrix4x4(o, x, y);
+}
+
+QString AuScItemSpot::SelectedDesc(const AuScParts& parts) const
+{
+	return QObject::tr("%1, Commodity=%2, Switch=%3")
+			.arg(FullName(parts))
+			.arg(Commodity() == CID_Invalid ? QObject::tr("None") : g_Au.CommodityName(Commodity()))
+			.arg(SwitchName(Switch()));
+}
+
+bool AuScItemSpot::Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc,
+		const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops,
+		AuPoint& sightSurfaceNormal) const
+{
+	Q_UNUSED(partId);
+	Q_UNUSED(eyeLoc);
+	Q_UNUSED(sightLoc);
+	Q_UNUSED(doorStates);
+	Q_UNUSED(landingGearStates);
+	Q_UNUSED(liftStops);
+	Q_UNUSED(sightSurfaceNormal);
+	return false;
+}
+
+//static
+QString AuScItemSpot::SwitchName(SWITCH sw)
+{
+	switch(sw)
+	{
+	case Switch_Off:
+		return QObject::tr("Off");
+	case Switch_On:
+		return QObject::tr("On");
+	case Switch_None:
+		break;
+	}
+	return QObject::tr("None");
+}
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+AuScVehicleSpot::AuScVehicleSpot()
+{
+	m_Commodity = CID_Invalid;
+	m_Rotation = 0;
+}
+
+AuScVehicleSpot::AuScVehicleSpot(const AuScVehicleSpot& c) : AuScIcon(c)
+{
+	m_Commodity = c.m_Commodity;
+	m_Rotation = c.m_Rotation;
+}
+
+AuScVehicleSpot::AuScVehicleSpot(const AuScVehicleSpot& c, const AuScSelectInfo& selInfo) :
+	AuScIcon(c, selInfo)
+{
+	m_Commodity = c.m_Commodity;
+	m_Rotation = c.m_Rotation;
+}
+
+void AuScVehicleSpot::operator>>(QDataStream& out) const
+{
+	AuScIcon::operator>>(out);
+	out << (qint16)m_Commodity;
+	out << m_Rotation;
+}
+
+void AuScVehicleSpot::operator<<(QDataStream& in)
+{
+	AuScIcon::operator<<(in);
+	qint16 commodity;
+	in >> commodity;
+	m_Commodity = commodity > CID_Invalid && commodity < CID_Count ? (quint16)commodity : (quint16)CID_Invalid;
+	in >> m_Rotation;
+}
+
+bool AuScVehicleSpot::operator==(const AuScPart& p) const
+{
+	try
+	{
+		const AuScVehicleSpot& c = dynamic_cast<const AuScVehicleSpot&>(p);
+		if(!AuScIcon::operator==(c))
+			return false;
+		if(m_Commodity != c.m_Commodity)
+			return false;
+		if(m_Rotation != c.m_Rotation)
+			return false;
+
+		return true;
+	}
+	catch(const bad_cast&)
+	{
+		// dynamic_cast failed
+		return false;
+	}
+}
+
+AuScPart* AuScVehicleSpot::Clone() const
+{
+	return new AuScVehicleSpot(*this);
+}
+
+AuScPart* AuScVehicleSpot::CloneParts(const AuScSelectInfo& selInfo) const
+{
+	return new AuScVehicleSpot(*this, selInfo);
+}
+
+QString AuScVehicleSpot::TypeIcon() const
+{
+	if(Commodity() != CID_Invalid)
+		return g_Au.CommodityBitmapName(Commodity());
+	return QString(":data/ScParkGroundVehicle.png");
+}
+
+QString AuScVehicleSpot::TypeName() const
+{
+	if(Commodity() == CID_Invalid)
+		return QObject::tr("Vehicle Spot, %1").arg(QObject::tr("None"));
+	return QObject::tr("Vehicle Spot, %1").arg(g_Au.CommodityName(Commodity()));
+}
+
+double AuScVehicleSpot::IconBack() const
+{
+	return FeetPerMeter()*0.82;
+}
+
+double AuScVehicleSpot::IconFore() const
+{
+	return FeetPerMeter()*0.82;
+}
+
+double AuScVehicleSpot::IconLeft() const
+{
+	return FeetPerMeter()*0.82;
+}
+
+double AuScVehicleSpot::IconRight() const
+{
+	return FeetPerMeter()*0.82;
+}
+
+bool AuScVehicleSpot::IsValid() const
+{
+	if(Commodity() == CID_Invalid)
+		return false;
+	return AuScIcon::IsValid();
+}
+
+quint64 AuScVehicleSpot::MemoryUsage() const
+{
+	quint64 mem = AuScIcon::MemoryUsage();
+	mem += sizeof(AuScVehicleSpot) - sizeof(AuScIcon);
+	return mem;
+}
+
+AuMatrix4x4 AuScVehicleSpot::PositionMatrix() const
+{
+	AuPoint o(m_Face.FaceLocation());
+	AuPoint n(m_Face.FaceNormal());
+	AuPoint x(m_Face.Vertex(3) - m_Face.Vertex(0));
+	x.Unit();
+	AuPoint y(n.Cross(x));
+	y.Unit();
+	return AuMatrix4x4(o, x, y);
+}
+
+QString AuScVehicleSpot::SelectedDesc(const AuScParts& parts) const
+{
+	return QObject::tr("%1, Commodity=%2")
+			.arg(FullName(parts))
+			.arg(Commodity() == CID_Invalid ? QObject::tr("None") : g_Au.CommodityName(Commodity()));
+}
+
+bool AuScVehicleSpot::Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc,
+		const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops,
+		AuPoint& sightSurfaceNormal) const
+{
+	Q_UNUSED(partId);
+	Q_UNUSED(eyeLoc);
+	Q_UNUSED(sightLoc);
+	Q_UNUSED(doorStates);
+	Q_UNUSED(landingGearStates);
+	Q_UNUSED(liftStops);
+	Q_UNUSED(sightSurfaceNormal);
+	return false;
+}
+
+void AuScVehicleSpot::BuildingCursorSegments(AuPointArray& edges) const
+{
+	edges.append(m_Face.Vertex(0));
+	edges.append(m_Face.Vertex(1));
+
+	edges.append(m_Face.Vertex(1));
+	edges.append(m_Face.Vertex(2));
+
+	edges.append(m_Face.Vertex(2));
+	edges.append(m_Face.Vertex(3));
+
+	edges.append(m_Face.Vertex(3));
+	edges.append(m_Face.Vertex(0));
+}
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
 AuScSpaceVehicleParkingSpot::AuScSpaceVehicleParkingSpot()
 {
 }
@@ -19245,7 +19970,7 @@ void AuScHeadlightLens::ListComponents(DeProcessComponentArray& pc, STREAMLINE s
 	surface *= AuScDesign::HullDensityFactor(0, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	if(hullMaterial != CID_Lumber)
@@ -19361,7 +20086,7 @@ void AuScLightLens::ListComponents(DeProcessComponentArray& pc, STREAMLINE strea
 	surface *= AuScDesign::HullDensityFactor(0, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	if(hullMaterial != CID_Lumber)
@@ -19472,7 +20197,7 @@ void AuScNavLightLens::ListComponents(DeProcessComponentArray& pc, STREAMLINE st
 	surface *= AuScDesign::HullDensityFactor(0, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	if(hullMaterial != CID_Lumber)
@@ -19601,7 +20326,7 @@ void AuScRotatingBeaconLens::ListComponents(DeProcessComponentArray& pc, STREAML
 	surface *= AuScDesign::HullDensityFactor(0, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	if(hullMaterial != CID_Lumber)
@@ -19710,7 +20435,7 @@ void AuScStrobeLens::ListComponents(DeProcessComponentArray& pc, STREAMLINE stre
 	surface *= AuScDesign::HullDensityFactor(0, streamline);
 
 	// Calculate metal requirement from surface value, adjusted for armor and streamlining.
-	int plastic = (int)surface / d_HullPlatesPerUnit;
+	int plastic = SatInt(trunc(surface) / d_HullPlatesPerUnit);
 	if(plastic < 1)
 		plastic = 1;	// Minimum 1 metal per screen.
 	if(hullMaterial != CID_Lumber)
@@ -20911,7 +21636,7 @@ QString AuScSpaceVehicleLandingSystem::TypeIcon() const
 
 QString AuScSpaceVehicleLandingSystem::TypeName() const
 {
-	return QObject::tr("Space Vehicle Recovery System");
+	return QObject::tr("Runway");
 }
 
 // Sizes match AuScSpaceVehicleParkingSpot.
@@ -27174,6 +27899,458 @@ quint64 AuScCamera::MemoryUsage() const
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+#define OLDPLAN_SERIALIZE_VER 0x03
+
+static AuScParts::PlanExpander g_PlanExpander = 0;
+
+void AuScParts::SetPlanExpander(PlanExpander expander)
+{
+	g_PlanExpander = expander;
+}
+
+void AuScParts::SetGenerated(quint16 partId)
+{
+	m_Generated.insert(partId);
+}
+
+void AuScParts::SetRefilled(quint16 partId)
+{
+	m_Refilled.insert(partId);
+}
+
+bool AuScParts::PlanWaits() const
+{
+	if(!m_Generated.isEmpty() || !g_PlanExpander)
+		return false;
+	const AuScOldPlan* plan = OldPlan();
+	if(plan)
+		return plan->IsCompact() && plan->Design();
+	const AuScOldPlan* looks = LooksPlan();
+	return looks && !looks->IsExpanded() && looks->Design();
+}
+
+void AuScParts::ExpandPlan()
+{
+	if(!m_Generated.isEmpty())
+		return;
+	AuScOldPlan* plan = 0;
+	AuScOldPlan* looks = 0;
+	for(iterator pi = begin(); pi != end(); pi++)
+	{
+		if((*pi)->Type() != AuScPart::Part_OldPlan || (*pi)->IsOmitted())
+			continue;
+		AuScOldPlan* found = (AuScOldPlan*)*pi;
+		if(found->IsLooksOnly())
+		{
+			if(!looks)
+				looks = found;
+		}
+		else if(!plan)
+			plan = found;
+	}
+	if(plan)
+	{
+		if(!plan->IsCompact() || !plan->Design())
+			return;
+		plan->SetExpanded(false);
+		if(g_PlanExpander && g_PlanExpander(*this) && !m_Generated.isEmpty())
+			plan->SetExpanded(true);
+		return;
+	}
+	if(!looks || looks->IsExpanded() || !looks->Design() || !g_PlanExpander)
+		return;
+	looks->SetExpanded(true);
+	g_PlanExpander(*this);
+}
+
+const AuScOldPlan* AuScParts::OldPlan() const
+{
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		if((*pi)->Type() == AuScPart::Part_OldPlan && !(*pi)->IsOmitted() && !((const AuScOldPlan*)*pi)->IsLooksOnly())
+			return (const AuScOldPlan*)*pi;
+	}
+	return 0;
+}
+
+const AuScOldPlan* AuScParts::LooksPlan() const
+{
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		if((*pi)->Type() == AuScPart::Part_OldPlan && !(*pi)->IsOmitted() && ((const AuScOldPlan*)*pi)->IsLooksOnly())
+			return (const AuScOldPlan*)*pi;
+	}
+	return 0;
+}
+
+AuScOldPlan::AuScOldPlan()
+{
+	m_Compact = false;
+	m_HullVolume = 0;
+	m_Expanded = false;
+	m_LooksOnly = false;
+}
+
+AuScOldPlan::AuScOldPlan(const AuScOldPlan& c) : AuScIcon(c), m_Ship(c.m_Ship), m_Offset(c.m_Offset),
+		m_DoorParts(c.m_DoorParts), m_RoomNames(c.m_RoomNames), m_RoomAccess(c.m_RoomAccess), m_Compact(c.m_Compact),
+		m_HullVolume(c.m_HullVolume), m_HullMin(c.m_HullMin), m_HullMax(c.m_HullMax), m_ModelMin(c.m_ModelMin),
+		m_ModelMax(c.m_ModelMax), m_RoomSunlit(c.m_RoomSunlit), m_RoomLight(c.m_RoomLight), m_Expanded(c.m_Expanded),
+		m_LooksOnly(c.m_LooksOnly), m_Design(c.m_Design), m_Model(c.m_Model)
+{
+}
+
+AuScOldPlan::AuScOldPlan(const AuScOldPlan& c, const AuScSelectInfo& selInfo) : AuScIcon(c, selInfo), m_Ship(c.m_Ship),
+		m_Offset(c.m_Offset), m_DoorParts(c.m_DoorParts), m_RoomNames(c.m_RoomNames), m_RoomAccess(c.m_RoomAccess),
+		m_Compact(c.m_Compact), m_HullVolume(c.m_HullVolume), m_HullMin(c.m_HullMin), m_HullMax(c.m_HullMax),
+		m_ModelMin(c.m_ModelMin), m_ModelMax(c.m_ModelMax), m_RoomSunlit(c.m_RoomSunlit), m_RoomLight(c.m_RoomLight),
+		m_Expanded(c.m_Expanded), m_LooksOnly(c.m_LooksOnly), m_Design(c.m_Design), m_Model(c.m_Model)
+{
+}
+
+void AuScOldPlan::operator>>(QDataStream& out) const
+{
+	AuScIcon::operator>>(out);
+	out << (quint8)OLDPLAN_SERIALIZE_VER;
+	out << m_Ship;
+	out << m_Offset.x << m_Offset.y << m_Offset.z;
+	out << (quint32)m_DoorParts.size();
+	for(QHash<qint32, quint16>::const_iterator di = m_DoorParts.cbegin(); di != m_DoorParts.cend(); di++)
+		out << di.key() << di.value();
+	out << m_RoomNames << m_RoomAccess;
+	out << m_Compact << m_HullVolume;
+	out << m_HullMin.x << m_HullMin.y << m_HullMin.z << m_HullMax.x << m_HullMax.y << m_HullMax.z;
+	out << m_ModelMin.x << m_ModelMin.y << m_ModelMin.z << m_ModelMax.x << m_ModelMax.y << m_ModelMax.z;
+	out << m_RoomSunlit << m_RoomLight;
+	out << m_LooksOnly;
+}
+
+void AuScOldPlan::operator<<(QDataStream& in)
+{
+	AuScIcon::operator<<(in);
+	quint8 ver;
+	in >> ver;
+	in >> m_Ship;
+	in >> m_Offset.x >> m_Offset.y >> m_Offset.z;
+	quint32 n;
+	in >> n;
+	m_DoorParts.clear();
+	for(quint32 i=0; i<n && in.status() == QDataStream::Ok; i++)
+	{
+		qint32 detailId;
+		quint16 partId;
+		in >> detailId >> partId;
+		m_DoorParts.insert(detailId, partId);
+	}
+	in >> m_RoomNames >> m_RoomAccess;
+	m_Compact = false;
+	m_HullVolume = 0;
+	m_HullMin = m_HullMax = m_ModelMin = m_ModelMax = AuPoint(0,0,0);
+	m_RoomSunlit.clear();
+	m_RoomLight.clear();
+	if(ver >= 0x02)
+	{
+		in >> m_Compact >> m_HullVolume;
+		in >> m_HullMin.x >> m_HullMin.y >> m_HullMin.z >> m_HullMax.x >> m_HullMax.y >> m_HullMax.z;
+		in >> m_ModelMin.x >> m_ModelMin.y >> m_ModelMin.z >> m_ModelMax.x >> m_ModelMax.y >> m_ModelMax.z;
+		in >> m_RoomSunlit >> m_RoomLight;
+	}
+	m_LooksOnly = false;
+	if(ver >= 0x03)
+		in >> m_LooksOnly;
+	m_Expanded = false;
+	ParsePlan();
+	GuardHullVolume();
+}
+
+bool AuScOldPlan::operator==(const AuScPart& p) const
+{
+	try
+	{
+		const AuScOldPlan& c = dynamic_cast<const AuScOldPlan&>(p);
+		if(!AuScIcon::operator==(c))
+			return false;
+		return m_Ship == c.m_Ship && m_Offset == c.m_Offset && m_DoorParts == c.m_DoorParts && m_RoomNames == c.m_RoomNames
+				&& m_RoomAccess == c.m_RoomAccess && m_Compact == c.m_Compact && m_HullVolume == c.m_HullVolume
+				&& m_HullMin == c.m_HullMin && m_HullMax == c.m_HullMax && m_ModelMin == c.m_ModelMin
+				&& m_ModelMax == c.m_ModelMax && m_RoomSunlit == c.m_RoomSunlit && m_RoomLight == c.m_RoomLight
+				&& m_LooksOnly == c.m_LooksOnly;
+	}
+	catch(const bad_cast&)
+	{
+		return false;
+	}
+}
+
+AuScPart* AuScOldPlan::Clone() const
+{
+	return new AuScOldPlan(*this);
+}
+
+AuScPart* AuScOldPlan::CloneParts(const AuScSelectInfo& selInfo) const
+{
+	return new AuScOldPlan(*this, selInfo);
+}
+
+bool AuScOldPlan::SetPlan(const QByteArray& ship, const AuPoint& offset, const QHash<qint32, quint16>& doorParts,
+		const QStringList& roomNames, const QByteArray& roomAccess)
+{
+	std::vector<uint8_t> data(ship.constBegin(), ship.constEnd());
+	std::shared_ptr<OldShip::Design> design(new OldShip::Design);
+	std::string error;
+	if(!design->Parse(data, error))
+		return false;
+	m_Ship = ship;
+	m_Offset = offset;
+	m_DoorParts = doorParts;
+	m_RoomNames = roomNames;
+	m_RoomAccess = roomAccess;
+	m_Design = design;
+	if(m_LooksOnly)
+		m_Model.reset();
+	else
+		m_Model = AuOldPlanModel::Build(*design, m_Offset, m_DoorParts);
+	return true;
+}
+
+void AuScOldPlan::SetCompact(quint32 hullVolume, const AuPoint& hullMin, const AuPoint& hullMax, const AuPoint& modelMin,
+		const AuPoint& modelMax, const QByteArray& roomSunlit, const QByteArray& roomLight)
+{
+	m_Compact = true;
+	m_HullVolume = hullVolume;
+	m_HullMin = hullMin;
+	m_HullMax = hullMax;
+	m_ModelMin = modelMin;
+	m_ModelMax = modelMax;
+	m_RoomSunlit = roomSunlit;
+	m_RoomLight = roomLight;
+	GuardHullVolume();
+}
+
+static bool PlanPointInRoom(const std::vector<OldShip::GridPoint>& points, double px, double py)
+{
+	bool in = false;
+	for(size_t i = 0, j = points.size() - 1; i < points.size(); j = i++)
+	{
+		double xi = points[i].x, yi = points[i].y, xj = points[j].x, yj = points[j].y;
+		if((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi)
+			in = !in;
+	}
+	return in;
+}
+
+quint32 AuScOldPlan::FlatHullVolume(const OldShip::Design& design)
+{
+	static const double QuarterX[4] = { .5, 5. / 6., .5, 1. / 6. };
+	static const double QuarterY[4] = { 1. / 6., .5, 5. / 6., .5 };
+	QMap<int, QList<int> > roomsOnDeck;
+	for(size_t i = 0; i < design.rooms.size(); i++)
+	{
+		const OldShip::Room& room = design.rooms[i];
+		if(room.type < 1 || room.type > 21 || room.type == 12 || room.points.size() < 3)
+			continue;
+		roomsOnDeck[room.deck].append((int)i);
+	}
+	quint64 quarters = 0;
+	for(QMap<int, QList<int> >::const_iterator di = roomsOnDeck.cbegin(); di != roomsOnDeck.cend(); di++)
+	{
+		int minX = 1 << 30, minY = 1 << 30, maxX = -(1 << 30), maxY = -(1 << 30);
+		for(int r = 0; r < di->size(); r++)
+		{
+			const std::vector<OldShip::GridPoint>& points = design.rooms[di->at(r)].points;
+			for(size_t k = 0; k < points.size(); k++)
+			{
+				minX = MIN(minX, (int)points[k].x);
+				maxX = MAX((int)points[k].x, maxX);
+				minY = MIN(minY, (int)points[k].y);
+				maxY = MAX((int)points[k].y, maxY);
+			}
+		}
+		int w = maxX - minX, h = maxY - minY;
+		if(w <= 0 || h <= 0)
+			continue;
+		QVector<bool> taken(w * h * 4, false);
+		for(int r = 0; r < di->size(); r++)
+		{
+			const std::vector<OldShip::GridPoint>& points = design.rooms[di->at(r)].points;
+			int x0 = maxX, y0 = maxY, x1 = minX, y1 = minY;
+			for(size_t k = 0; k < points.size(); k++)
+			{
+				x0 = MIN(x0, (int)points[k].x);
+				x1 = MAX((int)points[k].x, x1);
+				y0 = MIN(y0, (int)points[k].y);
+				y1 = MAX((int)points[k].y, y1);
+			}
+			for(int y = y0; y < y1; y++)
+				for(int x = x0; x < x1; x++)
+					for(int q = 0; q < 4; q++)
+					{
+						int at = ((y - minY) * w + (x - minX)) * 4 + q;
+						if(!taken[at] && PlanPointInRoom(points, x + QuarterX[q], y + QuarterY[q]))
+						{
+							taken[at] = true;
+							quarters++;
+						}
+					}
+		}
+	}
+	quint64 volume = quarters;
+	return volume > 0xffffffff ? 0xffffffff : (quint32)volume;
+}
+
+void AuScOldPlan::GuardHullVolume()
+{
+	if(!m_Compact || !m_Design)
+		return;
+	m_HullVolume = FlatHullVolume(*m_Design);
+}
+
+void AuScOldPlan::ParsePlan()
+{
+	if(m_LooksOnly && !g_PlanExpander)
+	{
+		m_Design.reset();
+		m_Model.reset();
+		return;
+	}
+	std::vector<uint8_t> data(m_Ship.constBegin(), m_Ship.constEnd());
+	std::shared_ptr<OldShip::Design> design(new OldShip::Design);
+	std::string parseError;
+	if(design->Parse(data, parseError))
+	{
+		m_Design = design;
+		if(m_LooksOnly)
+			m_Model.reset();
+		else
+			m_Model = AuOldPlanModel::Build(*design, m_Offset, m_DoorParts);
+	}
+	else
+	{
+		qWarning() << "error: AuScOldPlan::ParsePlan unreadable design" << QString::fromStdString(parseError);
+		m_Design.reset();
+		m_Model.reset();
+	}
+}
+
+bool AuScOldPlan::HullExtents(AuPoint& min, AuPoint& max) const
+{
+	if(!m_Compact || m_Expanded)
+		return false;
+	min = m_HullMin;
+	max = m_HullMax;
+	return true;
+}
+
+bool AuScOldPlan::HullExtents(quint16 partId, AuPoint& min, AuPoint& max, const AuLandingGearStateHash& landingGearStates) const
+{
+	Q_UNUSED(partId);
+	Q_UNUSED(landingGearStates);
+	return HullExtents(min, max);
+}
+
+bool AuScOldPlan::ModelExtents(AuPoint& min, AuPoint& max) const
+{
+	if(!m_Compact || m_Expanded)
+		return AuScIcon::ModelExtents(min, max);
+	min = m_ModelMin;
+	max = m_ModelMax;
+	return true;
+}
+
+bool AuScOldPlan::Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc, const AuDoorStateHash& doorStates,
+		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, AuPoint& sightSurfaceNormal) const
+{
+	Q_UNUSED(partId);
+	Q_UNUSED(landingGearStates);
+	Q_UNUSED(liftStops);
+	if(!m_Compact || m_Expanded || !m_Model || !m_Design)
+		return false;
+	return m_Model->Sight(*m_Design, eyeLoc, sightLoc, doorStates, sightSurfaceNormal);
+}
+
+HOLD_ACCESS AuScOldPlan::RoomAccess(int index) const
+{
+	return index >= 0 && index < m_RoomAccess.size() && (quint8)m_RoomAccess[index] < HOLD_Count
+			? (HOLD_ACCESS)(quint8)m_RoomAccess[index] : HOLD_Inaccessible;
+}
+
+int AuScOldPlan::RoomIndexOfName(const QString& roomName) const
+{
+	return roomName.isEmpty() ? -1 : m_RoomNames.indexOf(roomName);
+}
+
+bool AuScOldPlan::RoomIsSunlit(int index) const
+{
+	return index >= 0 && index < m_RoomSunlit.size() && m_RoomSunlit[index] != 0;
+}
+
+quint8 AuScOldPlan::RoomLight(int index) const
+{
+	return index >= 0 && index < m_RoomLight.size() ? (quint8)m_RoomLight[index] : (quint8)INTLIGHT_Bright;
+}
+
+QString AuScOldPlan::RoomName(int index) const
+{
+	return index >= 0 && index < m_RoomNames.size() ? m_RoomNames[index] : QString();
+}
+
+QString AuScOldPlan::TypeIcon() const
+{
+	return QString(":data/ScWalkPath.png");
+}
+
+QString AuScOldPlan::TypeName() const
+{
+	return QObject::tr("Old Plan");
+}
+
+QString AuScOldPlan::SelectedDesc(const AuScParts& parts) const
+{
+	QString desc = FullName(parts);
+	if(m_Design)
+		desc += QObject::tr(" (rooms %1, details %2)").arg(m_Design->rooms.size()).arg(m_Design->details.size());
+	return desc;
+}
+
+double AuScOldPlan::IconBack() const
+{
+	return FeetPerMeter() * .25;
+}
+
+double AuScOldPlan::IconFore() const
+{
+	return FeetPerMeter() * .25;
+}
+
+double AuScOldPlan::IconLeft() const
+{
+	return FeetPerMeter() * .25;
+}
+
+double AuScOldPlan::IconRight() const
+{
+	return FeetPerMeter() * .25;
+}
+
+GLuint AuScOldPlan::OwnTexture(AuGLEffects& re) const
+{
+	QString texName(":data/ScWalkPath.png");
+	QImage texImg(texName);
+	return re.CreateTextureFromBitmap(STATIC_TEXTURE_ID, texName, texImg, GL_LINEAR, GL_LINEAR, true, 1);
+}
+
+quint64 AuScOldPlan::MemoryUsage() const
+{
+	quint64 mem = AuScIcon::MemoryUsage();
+	mem += sizeof(*this) - sizeof(AuScIcon) + m_Ship.size() + m_DoorParts.size() * (sizeof(qint32) + sizeof(quint16) + 16);
+	if(m_Model)
+		mem += sizeof(AuOldPlanModel) + m_Model->path.extant.size() * 64 + m_Model->path.pathable.size() * 72
+				+ m_Model->path.cells.size() * 160;
+	if(m_Design)
+		mem += sizeof(OldShip::Design) + m_Design->rooms.size() * (sizeof(OldShip::Room) + 16 * sizeof(OldShip::GridPoint))
+				+ m_Design->details.size() * sizeof(OldShip::Detail);
+	return mem;
+}
+
 AuScBerthName::AuScBerthName()
 {
 	m_PartId = 0;
@@ -27625,3 +28802,120 @@ bool AuScBuildZone::RandomBuildZoneLocation(AuPoint& siteLoc) const
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+void AuScMeshBase::FaceLists(QList<AuScFaceList*>& lists)
+{
+	lists.append(&m_Faces);
+}
+
+void AuScStatePart::FaceLists(QList<AuScFaceList*>& lists)
+{
+	const QHash<quint8, AuScFaceList>& meshes = m_StateMeshes;
+	QList<quint8> states = meshes.keys();
+	std::sort(states.begin(), states.end());
+	for(QList<quint8>::const_iterator si = states.cbegin(); si != states.cend(); si++)
+		lists.append((AuScFaceList*)&meshes.find(*si).value());
+}
+
+void AuScVoid::FaceLists(QList<AuScFaceList*>& lists)
+{
+	lists.append(&m_Faces);
+}
+
+void AuScBarrier::FaceLists(QList<AuScFaceList*>& lists)
+{
+	lists.append(&m_Faces);
+}
+
+static QByteArray StreamParts(const AuScParts& parts)
+{
+	QByteArray ba;
+	QDataStream out(&ba, QIODevice::WriteOnly);
+	out.setVersion(QDataStream::Qt_5_0);
+	out << parts;
+	return ba;
+}
+
+bool AuScParts::ShareFaces(const QString& key, QString& error)
+{
+	QList<quint16> keys = this->keys();
+	std::sort(keys.begin(), keys.end());
+	QList<AuScFaceList*> lists;
+	for(QList<quint16>::const_iterator ki = keys.cbegin(); ki != keys.cend(); ki++)
+		value(*ki)->FaceLists(lists);
+
+	qint64 tris = 0;
+	for(QList<AuScFaceList*>::const_iterator li = lists.cbegin(); li != lists.cend(); li++)
+		for(AuScFaceList::const_iterator fi = (*li)->cbegin(); fi != (*li)->cend(); fi++)
+		{
+			if(dynamic_cast<const AuScFaceTri*>(*fi))
+				tris += 1;
+			else if(dynamic_cast<const AuScFaceQuad*>(*fi))
+				tris += 2;
+		}
+	if(!tris)
+		return true;
+
+	QByteArray before = StreamParts(*this);
+	QByteArray buffer((int)(tris * (qint64)sizeof(AuScTri)), 0);
+	AuScTri* to = (AuScTri*)buffer.data();
+	for(QList<AuScFaceList*>::const_iterator li = lists.cbegin(); li != lists.cend(); li++)
+		for(AuScFaceList::const_iterator fi = (*li)->cbegin(); fi != (*li)->cend(); fi++)
+		{
+			const AuScFaceTri* t = dynamic_cast<const AuScFaceTri*>(*fi);
+			const AuScFaceQuad* q = t ? 0 : dynamic_cast<const AuScFaceQuad*>(*fi);
+			if(t)
+				new(to++) AuScTri(t->TriAt(0));
+			else if(q)
+			{
+				new(to++) AuScTri(q->TriAt(0));
+				new(to++) AuScTri(q->TriAt(1));
+			}
+		}
+	const AuScTri* shared = AuScFaceStore::Share(buffer, key, error);
+	if(!shared)
+		return false;
+
+	QVector<AuScFace*> replaced;
+	QVector<AuScFace*> added;
+	const AuScTri* at = shared;
+	for(QList<AuScFaceList*>::const_iterator li = lists.cbegin(); li != lists.cend(); li++)
+		for(int i = 0; i < (*li)->size(); i++)
+		{
+			AuScFace* f = (*li)->at(i);
+			AuScFace* nu = 0;
+			if(dynamic_cast<const AuScFaceTri*>(f))
+			{
+				nu = new AuScFaceTriShared(*f, at);
+				at += 1;
+			}
+			else if(dynamic_cast<const AuScFaceQuad*>(f))
+			{
+				nu = new AuScFaceQuadShared(*f, at);
+				at += 2;
+			}
+			else
+				continue;
+			(**li)[i] = nu;
+			replaced.append(f);
+			added.append(nu);
+		}
+
+	if(StreamParts(*this) != before)
+	{
+		int k = 0;
+		for(QList<AuScFaceList*>::const_iterator li = lists.cbegin(); li != lists.cend(); li++)
+			for(int i = 0; i < (*li)->size(); i++)
+				if(k < added.size() && (*li)->at(i) == added[k])
+				{
+					(**li)[i] = replaced[k];
+					delete added[k];
+					k++;
+				}
+		error = QString("%1 streams differently after sharing").arg(key);
+		return false;
+	}
+	for(int k = 0; k < replaced.size(); k++)
+		delete replaced[k];
+	return true;
+}

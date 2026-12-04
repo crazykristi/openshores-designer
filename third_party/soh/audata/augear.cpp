@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: augear.cpp,v 1.36 2022/05/06 17:01:40 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -67,6 +68,20 @@ AuGearSlot::~AuGearSlot()
 {
 	if(m_Item)
 		delete m_Item;
+}
+
+const AuGearSlot& AuGearSlot::operator=(const AuGearSlot& c)
+{
+	if(m_Item)
+		delete m_Item;
+	if(c.m_Item)
+		m_Item = c.m_Item->Clone();
+	else
+		m_Item = 0;
+	m_Slot = c.m_Slot;
+	m_Which = c.m_Which;
+
+	return *this;
 }
 
 void AuGearSlot::operator>>(QDataStream& out) const
@@ -651,7 +666,7 @@ bool AuGear::ReloadItem(const AuGearPos& pos, INVENTORYSUB itemSub, QString& amm
 			if(ammo->AmmoType() == item->Ammo1Type())
 			{
 				// The inventory item is the appropriate kind of ammo for weapon 1.
-				ammoDesc = ammo->ListDesc();
+				ammoDesc = OneUnitDesc(*ammo);
 
 				// MoveItem handles reloading of weapons.
 				if(MoveItem(ammopos, pos))
@@ -664,7 +679,7 @@ bool AuGear::ReloadItem(const AuGearPos& pos, INVENTORYSUB itemSub, QString& amm
 			if(ammo->AmmoType() == item->Ammo2Type())
 			{
 				// The inventory item is the appropriate kind of ammo for weapon 2.
-				ammoDesc = ammo->ListDesc();
+				ammoDesc = OneUnitDesc(*ammo);
 
 				// MoveItem handles reloading of weapons.
 				if(MoveItem(ammopos, pos))
@@ -696,7 +711,7 @@ bool AuGear::ReloadItem(const AuGearPos& pos, INVENTORYSUB itemSub, QString& amm
 				if(ammo->AmmoType() == item->Ammo1Type())
 				{
 					// The inventory item is the appropriate kind of ammo for weapon 1.
-					ammoDesc = ammo->ListDesc();
+					ammoDesc = OneUnitDesc(*ammo);
 
 					// MoveItem handles reloading of weapons.
 					if(MoveItem(AuGearPos(*gi, (*ci).first), pos))
@@ -711,7 +726,7 @@ bool AuGear::ReloadItem(const AuGearPos& pos, INVENTORYSUB itemSub, QString& amm
 				if(ammo->AmmoType() == item->Ammo2Type())
 				{
 					// The inventory item is the appropriate kind of ammo for weapon 2.
-					ammoDesc = ammo->ListDesc();
+					ammoDesc = OneUnitDesc(*ammo);
 
 					// MoveItem handles reloading of weapons.
 					if(MoveItem(AuGearPos(*gi, (*ci).first), pos))
@@ -800,7 +815,11 @@ int AuGear::MoveItem(const AuGearPos& srcPos, const AuGearPos& destPos)
 	if(destItem->LoadAmmoIntoWeapon(*srcItem))
 	{
 		// Remove source item now that the ammo was loaded successfully.
-		Erase(srcPos);
+		AuItem* srcStack = ItemAt(srcPos);
+		if(srcStack && srcStack->Count() > 1)
+			srcStack->Consume(1);
+		else
+			Erase(srcPos);
 		return 2;
 	}
 	else if(destItem->PlantSeedInPot(*srcItem))

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aulogincheck.cpp,v 1.15 2022/04/07 22:32:16 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -25,6 +26,12 @@ int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray
 {
 	m_LoginPort = AuUtil::LoginMasterPort();
 	m_LoginServer = AuUtil::LoginMasterName();
+	QString loginServer = qEnvironmentVariable("AU_LOGIN_SERVER");
+	if(!loginServer.isEmpty())
+		m_LoginServer = loginServer;
+	int loginPort = qEnvironmentVariableIntValue("AU_LOGIN_PORT");
+	if(loginPort > 0 && loginPort <= 65535)
+		m_LoginPort = quint16(loginPort);
 
 	//qDebug() << "AuLoginCheck::LoginTest" << acctName << "pass" << acctPassword;
 	m_Result = 1;		// Start with error code until we succeed.
@@ -62,8 +69,7 @@ int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray
 			m_PacketSize = 0;
 			m_PacketSizeBytesLeft = 0;
 			tcpSocket.waitForReadyRead();
-			while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-					tcpSocket.bytesAvailable())
+			for(qint64 leftOver = -1; AuUtil::KeepReading(tcpSocket, leftOver); )
 			{
 				//qDebug() << "AuLoginCheck::LoginTest rxdata" << tcpSocket.bytesAvailable();
 				// Pull in any data that is waiting for us.
@@ -288,8 +294,7 @@ int AuLoginCheck::CreateAccount(const QString& acctName, const QByteArray& passw
 		m_PacketSize = 0;
 		m_PacketSizeBytesLeft = 0;
 		tcpSocket.waitForReadyRead();
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
+		for(qint64 leftOver = -1; AuUtil::KeepReading(tcpSocket, leftOver); )
 		{
 			// Pull in any data that is waiting for us.
 			RxData(tcpSocket);

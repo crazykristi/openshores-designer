@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: augear.h,v 1.43 2022/05/06 15:56:10 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -53,6 +54,8 @@ public:	// Operators
 	void operator<<(QDataStream& in);
 
 	bool operator==(const AuGearSlot& gi) const;
+
+	const AuGearSlot& operator=(const AuGearSlot& c);
 
 public:	// Methods
 	inline bool CanHoldItem(const AuItem& item) const
@@ -1114,6 +1117,17 @@ public:	// Methods
 	// 10+10 = Data on one of the items in the 'dataItem' storage container cannot be copied due to publisher restrictions.
 	// 10+11 = Source item mission stored successfully.
 	int MoveItem(const AuGearPos& srcPos, const AuGearPos& destPos);
+
+	static inline QString OneUnitDesc(const AuItem& ammo)
+	{
+		if(ammo.Count() <= 1)
+			return ammo.ListDesc();
+		AuItem* one = ammo.Clone();
+		one->SetCount(1);
+		QString desc = one->ListDesc();
+		delete one;
+		return desc;
+	}
 
 	// Returns an available which id for a slot type.
 	quint8 NextWhich(AuGearSlot::SLOTTYPE slotType) const;

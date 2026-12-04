@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dhdna.cpp,v 1.75 2022/04/14 17:04:10 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -28,7 +29,8 @@ DhDNA_::DhDNA_(const QByteArray& ba)
 
 	// Unsure the unused bits are 0 so we don't get random differences between otherwise identical DNA.
 	UNUSED0 = 0;
-	UNUSED1 = 0;
+	if(UNUSED1 != FIXEDMODEL_VekTarDrone)
+		UNUSED1 = 0;
 }
 
 DhDNA_::DhDNA_(const DhDNA_& c)
@@ -37,7 +39,8 @@ DhDNA_::DhDNA_(const DhDNA_& c)
 
 	// Unsure the unused bits are 0 so we don't get random differences between otherwise identical DNA.
 	UNUSED0 = 0;
-	UNUSED1 = 0;
+	if(UNUSED1 != FIXEDMODEL_VekTarDrone)
+		UNUSED1 = 0;
 }
 
 const DhDNA_& DhDNA_::operator=(const DhDNA_& c)
@@ -46,7 +49,8 @@ const DhDNA_& DhDNA_::operator=(const DhDNA_& c)
 
 	// Unsure the unused bits are 0 so we don't get random differences between otherwise identical DNA.
 	UNUSED0 = 0;
-	UNUSED1 = 0;
+	if(UNUSED1 != FIXEDMODEL_VekTarDrone)
+		UNUSED1 = 0;
 	return *this;
 }
 
@@ -66,7 +70,8 @@ void DhDNA_::operator<<(QDataStream& in)
 
 	// Unsure the unused bits are 0 so we don't get random differences between otherwise identical DNA.
 	UNUSED0 = 0;
-	UNUSED1 = 0;
+	if(UNUSED1 != FIXEDMODEL_VekTarDrone)
+		UNUSED1 = 0;
 }
 
 bool DhDNA_::operator==(const DhDNA_& c) const
@@ -962,6 +967,58 @@ void DhDNA::InitDefaultHuman()
 	UNUSED1 = 0;
 }
 
+void DhDNA::InitVekTarDrone()
+{
+	InitDefaultHuman();
+	SkinType = DhDNA::SKIN_DryExoskeleton;
+	TopSkinSubtype = 0;
+	BottomSkinSubtype = 0;
+	TopSkinThickness = 0;
+	BottomSkinThickness = 0;
+	ArmPairs = 2;
+	TorsoVertebrae = 3;
+	OverallSize = 8;
+	TorsoSegmentLength = 6;
+	TorsoThickness = 16;
+	NeckVertebrae = 0;
+	UpperArmLength = 11;
+	ForeArmLength = 13;
+	UpperArmThickness = 16;
+	ForeArmThickness = 16;
+	ThighLength = 13;
+	CalfLength = 14;
+	ThighThickness = 16;
+	CalfThickness = 16;
+	HandLength = 24;
+	FootLength = 24;
+	LivesInWater = 0;
+	TailType = DhDNA::TAIL_Primary;
+	TailVertebrae = 2;
+	HandType = DhDNA::HAND_Pincher;
+	FootType = 0;
+	LegType = 0;
+	EyeType = 0;
+	EyeSize = 0;
+	EarType = 0;
+	EarSize = 0;
+	NoseType = 0;
+	NoseSize = 0;
+	MouthType = 0;
+	MouthSize = 0;
+	HeadCrestSize = 0;
+	HornSize = 0;
+	TorsoCrestSize = 0;
+	Speed = 9;
+	Agility = 12;
+	Strength = 9;
+	Endurance = 8;
+	FightReflex = 15;
+	FlightReflex = 0;
+	EcologicalRole = ECO_Carnivore;
+	EcologicalStrategy = ECO_Hunter;
+	UNUSED1 = FIXEDMODEL_VekTarDrone;
+}
+
 /*
 bool DhDNA::IsValid() const
 {
@@ -1232,8 +1289,15 @@ void DhDNA::Dump() const
 // 'speedEnc' is speed modifier due to encumberance. It is multiplied by the natural pose speed.
 float DhDNA::Rhythm(const AuPose& pose, float cycleOffset, float speedEnc) const
 {
-	float bodyHz = speedEnc/CycleSpeed();
-	return pose.Rhythm(bodyHz, cycleOffset, AuElapsedTimer::Now());
+	qint64 now = AuElapsedTimer::Now().msecsSinceReference();
+	if(speedEnc == 1.f)
+		return pose.Rhythm(1.f/CycleSpeed(), cycleOffset, now / 1000.0);
+	if(m_GaitAtMs < 0)
+		m_GaitClock = now / 1000.0 * speedEnc;
+	else if(now > m_GaitAtMs)
+		m_GaitClock += MIN(now - m_GaitAtMs, (qint64)500) / 1000.0 * speedEnc;
+	m_GaitAtMs = now;
+	return pose.Rhythm(1.f/CycleSpeed(), cycleOffset, m_GaitClock);
 }
 
 bool DhDNA::FromString(const QString& dnaString)
@@ -1450,6 +1514,8 @@ void DhDNA::CreateModelDNA(Au3dsGLSLDNA& dna) const
 	dna.ThighThickness = ThighThickness;
 	dna.CalfLength = CalfLength;
 	dna.CalfThickness = CalfThickness;
+	if(IsVekTarDrone())
+		dna.ModelType = 2;
 }
 
 //static

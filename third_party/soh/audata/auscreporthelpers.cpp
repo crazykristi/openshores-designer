@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscreporthelpers.cpp,v 1.4 2022/02/19 18:20:18 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -418,7 +419,7 @@ bool AuDoorStateHash::AnyHullDoorUnlocked() const
 bool AuDoorStateHash::AnyJammed(AuPoint& where) const
 {
 	for(const_iterator ci = cbegin(); ci != cend(); ci++)
-		if((*ci).IsJammed())
+		if((*ci).IsJammed() && !(*ci).IsDecorDoor())
 		{
 			where = (*ci).OpLoc1();
 			return true;
@@ -566,6 +567,12 @@ bool AuDoorStateHash::IsHullDoor(quint16 doorId) const
 	return di != cend() && (*di).IsHullDoor();
 }
 
+bool AuDoorStateHash::IsDecorDoor(quint16 doorId) const
+{
+	const_iterator di = find(doorId);
+	return di != cend() && (*di).IsDecorDoor();
+}
+
 bool AuDoorStateHash::IsDoorJammed(quint16 doorId) const
 {
 	const_iterator di = find(doorId);
@@ -592,6 +599,8 @@ quint16 AuDoorStateHash::ClosestClosedDoor(const AuPoint& loc, double& distance)
 	{
 		if(!(*ci).IsClosed())
 			continue;
+		if((*ci).IsDecorDoor())
+			continue;
 		double dist2 = loc.Distance2((*ci).OpLoc1());
 		if(bestdist2 < 0 || dist2 < bestdist2)
 		{
@@ -617,6 +626,8 @@ quint16 AuDoorStateHash::ClosestDoor(const AuPoint& loc, double& distance) const
 	double bestdist2 = -1;
 	for(const_iterator ci = cbegin(); ci != cend(); ci++)
 	{
+		if((*ci).IsDecorDoor())
+			continue;
 		double dist2 = loc.Distance2((*ci).OpLoc1());
 		if(bestdist2 < 0 || dist2 < bestdist2)
 		{
@@ -644,6 +655,8 @@ quint16 AuDoorStateHash::ClosestOpenDoor(const AuPoint& loc, double& distance) c
 	{
 		if(!(*ci).IsOpen())
 			continue;
+		if((*ci).IsDecorDoor())
+			continue;
 		double dist2 = loc.Distance2((*ci).OpLoc1());
 		if(bestdist2 < 0 || dist2 < bestdist2)
 		{
@@ -669,6 +682,8 @@ quint16 AuDoorStateHash::ClosestRemoteDoor(bool forVehicle, const AuPoint& loc, 
 	double bestdist2 = -1;
 	for(const_iterator ci = cbegin(); ci != cend(); ci++)
 	{
+		if((*ci).IsDecorDoor())
+			continue;
 		if(forVehicle)
 		{
 			if(!(*ci).IsRemoteVehicle())

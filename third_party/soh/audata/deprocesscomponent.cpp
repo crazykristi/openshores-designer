@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: deprocesscomponent.cpp,v 1.83 2022/05/06 18:31:55 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -598,7 +599,7 @@ void DeProcessComponentArray::AddRequirement(COMMODITYID cid, COMPEFFECT effect,
 		{
 			// This is the appropriate commodity and it's not maxed out.
 			// Increase the quantity of this requirement.
-			(*it).SetQtyConsumed((*it).QtyConsumed() + qty);
+			(*it).SetQtyConsumed(SatAddU32((*it).QtyConsumed(), qty));
 			return;
 		}
 

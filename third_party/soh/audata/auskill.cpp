@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auskill.cpp,v 1.15 2022/02/19 18:20:19 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -438,3 +439,283 @@ quint32 AuSkillSet::TotalExperience() const
 	return xp;
 }
 
+namespace
+{
+	struct AuSkillRanks
+	{
+		quint32		m_Xp[AuSkill::MaxRank];
+		const char*	m_Title[AuSkill::MaxRank];
+	};
+
+	const AuSkillRanks* SkillRanks(AuSkill::SKILL skill)
+	{
+		switch(skill)
+		{
+		case AuSkill::Command:
+			{
+				static const AuSkillRanks r = {{40, 250, 1200, 5000, 20000}, {QT_TRANSLATE_NOOP("QObject", "Acting Officer"),
+						QT_TRANSLATE_NOOP("QObject", "Watch Officer"), QT_TRANSLATE_NOOP("QObject", "First Officer"),
+						QT_TRANSLATE_NOOP("QObject", "Captain"), QT_TRANSLATE_NOOP("QObject", "Commodore")}};
+				return &r;
+			}
+		case AuSkill::Engineer:
+			{
+				static const AuSkillRanks r = {{50, 250, 1000, 3500, 10000}, {QT_TRANSLATE_NOOP("QObject", "Engine Hand"),
+						QT_TRANSLATE_NOOP("QObject", "Machinist"), QT_TRANSLATE_NOOP("QObject", "Engineer"),
+						QT_TRANSLATE_NOOP("QObject", "Chief Engineer"), QT_TRANSLATE_NOOP("QObject", "Master Engineer")}};
+				return &r;
+			}
+		case AuSkill::FireControl:
+			{
+				static const AuSkillRanks r = {{30, 150, 700, 2500, 7000}, {QT_TRANSLATE_NOOP("QObject", "Fire Control Hand"),
+						QT_TRANSLATE_NOOP("QObject", "Fire Controller"), QT_TRANSLATE_NOOP("QObject", "Fire Control Officer"),
+						QT_TRANSLATE_NOOP("QObject", "Weapons Officer"), QT_TRANSLATE_NOOP("QObject", "Master of Arms")}};
+				return &r;
+			}
+		case AuSkill::Helm:
+			{
+				static const AuSkillRanks r = {{60, 300, 1200, 4500, 12000}, {QT_TRANSLATE_NOOP("QObject", "Helm Trainee"),
+						QT_TRANSLATE_NOOP("QObject", "Helmsman"), QT_TRANSLATE_NOOP("QObject", "Senior Helmsman"),
+						QT_TRANSLATE_NOOP("QObject", "Master Helmsman"), QT_TRANSLATE_NOOP("QObject", "Helm Master")}};
+				return &r;
+			}
+		case AuSkill::Navigator:
+			{
+				static const AuSkillRanks r = {{60, 300, 1200, 4500, 12000}, {QT_TRANSLATE_NOOP("QObject", "Chart Reader"),
+						QT_TRANSLATE_NOOP("QObject", "Navigator"), QT_TRANSLATE_NOOP("QObject", "Senior Navigator"),
+						QT_TRANSLATE_NOOP("QObject", "Master Navigator"), QT_TRANSLATE_NOOP("QObject", "Pathfinder")}};
+				return &r;
+			}
+		case AuSkill::Power:
+			{
+				static const AuSkillRanks r = {{50, 250, 1000, 3500, 10000}, {QT_TRANSLATE_NOOP("QObject", "Relay Hand"),
+						QT_TRANSLATE_NOOP("QObject", "Power Technician"), QT_TRANSLATE_NOOP("QObject", "Power Engineer"),
+						QT_TRANSLATE_NOOP("QObject", "Chief of Power"), QT_TRANSLATE_NOOP("QObject", "Reactor Master")}};
+				return &r;
+			}
+		case AuSkill::Sensor:
+			{
+				static const AuSkillRanks r = {{40, 200, 900, 3000, 8000}, {QT_TRANSLATE_NOOP("QObject", "Scope Watcher"),
+						QT_TRANSLATE_NOOP("QObject", "Sensor Operator"), QT_TRANSLATE_NOOP("QObject", "Sensor Analyst"),
+						QT_TRANSLATE_NOOP("QObject", "Chief Sensor Officer"),
+						QT_TRANSLATE_NOOP("QObject", "Deep Space Listener")}};
+				return &r;
+			}
+		case AuSkill::Shield:
+			{
+				static const AuSkillRanks r = {{30, 150, 700, 2500, 7000}, {QT_TRANSLATE_NOOP("QObject", "Shield Hand"),
+						QT_TRANSLATE_NOOP("QObject", "Shield Operator"), QT_TRANSLATE_NOOP("QObject", "Shield Technician"),
+						QT_TRANSLATE_NOOP("QObject", "Shield Officer"), QT_TRANSLATE_NOOP("QObject", "Shieldmaster")}};
+				return &r;
+			}
+		case AuSkill::Medic:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "First Aider"),
+						QT_TRANSLATE_NOOP("QObject", "Field Medic"), QT_TRANSLATE_NOOP("QObject", "Medic"),
+						QT_TRANSLATE_NOOP("QObject", "Surgeon"), QT_TRANSLATE_NOOP("QObject", "Chief Surgeon")}};
+				return &r;
+			}
+		case AuSkill::Transporter:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "Pad Tender"),
+						QT_TRANSLATE_NOOP("QObject", "Transporter Operator"), QT_TRANSLATE_NOOP("QObject", "Transporter Technician"),
+						QT_TRANSLATE_NOOP("QObject", "Transporter Chief"), QT_TRANSLATE_NOOP("QObject", "Transporter Master")}};
+				return &r;
+			}
+		case AuSkill::Turret:
+			{
+				static const AuSkillRanks r = {{60, 400, 2000, 8000, 30000}, {QT_TRANSLATE_NOOP("QObject", "Loader"),
+						QT_TRANSLATE_NOOP("QObject", "Gunner"), QT_TRANSLATE_NOOP("QObject", "Gunner's Mate"),
+						QT_TRANSLATE_NOOP("QObject", "Master Gunner"), QT_TRANSLATE_NOOP("QObject", "Deadeye")}};
+				return &r;
+			}
+		case AuSkill::VehicleDriver:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "Learner"),
+						QT_TRANSLATE_NOOP("QObject", "Driver"), QT_TRANSLATE_NOOP("QObject", "Seasoned Driver"),
+						QT_TRANSLATE_NOOP("QObject", "Expert Driver"), QT_TRANSLATE_NOOP("QObject", "Master Driver")}};
+				return &r;
+			}
+		case AuSkill::VehiclePilot:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "Cadet Pilot"),
+						QT_TRANSLATE_NOOP("QObject", "Pilot"), QT_TRANSLATE_NOOP("QObject", "Flight Officer"),
+						QT_TRANSLATE_NOOP("QObject", "Ace"), QT_TRANSLATE_NOOP("QObject", "Top Ace")}};
+				return &r;
+			}
+		case AuSkill::Guard:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "Sentry"),
+						QT_TRANSLATE_NOOP("QObject", "Guard"), QT_TRANSLATE_NOOP("QObject", "Senior Guard"),
+						QT_TRANSLATE_NOOP("QObject", "Guard Captain"), QT_TRANSLATE_NOOP("QObject", "Warden")}};
+				return &r;
+			}
+		case AuSkill::Handcraft:
+			{
+				static const AuSkillRanks r = {{2, 10, 40, 150, 600}, {QT_TRANSLATE_NOOP("QObject", "Tinkerer"),
+						QT_TRANSLATE_NOOP("QObject", "Crafter"), QT_TRANSLATE_NOOP("QObject", "Artisan"),
+						QT_TRANSLATE_NOOP("QObject", "Master Artisan"), QT_TRANSLATE_NOOP("QObject", "Grandmaster Artisan")}};
+				return &r;
+			}
+		case AuSkill::Architect:
+			{
+				static const AuSkillRanks r = {{30, 150, 600, 2000, 6000}, {QT_TRANSLATE_NOOP("QObject", "Draftsman"),
+						QT_TRANSLATE_NOOP("QObject", "Designer"), QT_TRANSLATE_NOOP("QObject", "Architect"),
+						QT_TRANSLATE_NOOP("QObject", "Master Architect"), QT_TRANSLATE_NOOP("QObject", "Grand Architect")}};
+				return &r;
+			}
+		case AuSkill::SpacecraftCapture:
+			{
+				static const AuSkillRanks r = {{1, 5, 15, 40, 100}, {QT_TRANSLATE_NOOP("QObject", "Boarder"),
+						QT_TRANSLATE_NOOP("QObject", "Boarding Specialist"), QT_TRANSLATE_NOOP("QObject", "Prize Taker"),
+						QT_TRANSLATE_NOOP("QObject", "Prize Master"), QT_TRANSLATE_NOOP("QObject", "Corsair")}};
+				return &r;
+			}
+		case AuSkill::SpacecraftCombat:
+			{
+				static const AuSkillRanks r = {{80, 500, 2500, 10000, 40000}, {QT_TRANSLATE_NOOP("QObject", "Skirmisher"),
+						QT_TRANSLATE_NOOP("QObject", "Line Fighter"), QT_TRANSLATE_NOOP("QObject", "Battle Veteran"),
+						QT_TRANSLATE_NOOP("QObject", "Fleet Veteran"), QT_TRANSLATE_NOOP("QObject", "Void Warrior")}};
+				return &r;
+			}
+		case AuSkill::SpaceExploration:
+			{
+				static const AuSkillRanks r = {{20, 100, 500, 2000, 7500}, {QT_TRANSLATE_NOOP("QObject", "Wanderer"),
+						QT_TRANSLATE_NOOP("QObject", "Explorer"), QT_TRANSLATE_NOOP("QObject", "Wayfarer"),
+						QT_TRANSLATE_NOOP("QObject", "Star Voyager"), QT_TRANSLATE_NOOP("QObject", "Trailblazer")}};
+				return &r;
+			}
+		case AuSkill::SpacecraftOperations:
+			{
+				static const AuSkillRanks r = {{60, 400, 2000, 8000, 25000}, {QT_TRANSLATE_NOOP("QObject", "Spacer Recruit"),
+						QT_TRANSLATE_NOOP("QObject", "Spacer"), QT_TRANSLATE_NOOP("QObject", "Able Spacer"),
+						QT_TRANSLATE_NOOP("QObject", "Veteran Spacer"), QT_TRANSLATE_NOOP("QObject", "Master Spacer")}};
+				return &r;
+			}
+		case AuSkill::Combat:
+			{
+				static const AuSkillRanks r = {{25, 150, 750, 3000, 12000}, {QT_TRANSLATE_NOOP("QObject", "Recruit"),
+						QT_TRANSLATE_NOOP("QObject", "Fighter"), QT_TRANSLATE_NOOP("QObject", "Veteran"),
+						QT_TRANSLATE_NOOP("QObject", "Elite"), QT_TRANSLATE_NOOP("QObject", "Champion")}};
+				return &r;
+			}
+		case AuSkill::Construction:
+			{
+				static const AuSkillRanks r = {{1000, 6000, 30000, 120000, 450000}, {QT_TRANSLATE_NOOP("QObject", "Laborer"),
+						QT_TRANSLATE_NOOP("QObject", "Builder"), QT_TRANSLATE_NOOP("QObject", "Foreman"),
+						QT_TRANSLATE_NOOP("QObject", "Master Builder"), QT_TRANSLATE_NOOP("QObject", "Grand Builder")}};
+				return &r;
+			}
+		case AuSkill::Manufacture:
+			{
+				static const AuSkillRanks r = {{100, 600, 3000, 12000, 45000}, {QT_TRANSLATE_NOOP("QObject", "Apprentice"),
+						QT_TRANSLATE_NOOP("QObject", "Fabricator"), QT_TRANSLATE_NOOP("QObject", "Manufacturer"),
+						QT_TRANSLATE_NOOP("QObject", "Production Chief"), QT_TRANSLATE_NOOP("QObject", "Industrialist")}};
+				return &r;
+			}
+		case AuSkill::Trade:
+			{
+				static const AuSkillRanks r = {{10, 60, 300, 1200, 4500}, {QT_TRANSLATE_NOOP("QObject", "Peddler"),
+						QT_TRANSLATE_NOOP("QObject", "Trader"), QT_TRANSLATE_NOOP("QObject", "Merchant"),
+						QT_TRANSLATE_NOOP("QObject", "Merchant Prince"), QT_TRANSLATE_NOOP("QObject", "Magnate")}};
+				return &r;
+			}
+		case AuSkill::EVSuit:
+			{
+				static const AuSkillRanks r = {{20, 100, 400, 1500, 5000}, {QT_TRANSLATE_NOOP("QObject", "Tethered"),
+						QT_TRANSLATE_NOOP("QObject", "Spacewalker"), QT_TRANSLATE_NOOP("QObject", "EVA Specialist"),
+						QT_TRANSLATE_NOOP("QObject", "Void Walker"), QT_TRANSLATE_NOOP("QObject", "Void Master")}};
+				return &r;
+			}
+		case AuSkill::Forage:
+			{
+				static const AuSkillRanks r = {{5, 30, 150, 600, 2500}, {QT_TRANSLATE_NOOP("QObject", "Gatherer"),
+						QT_TRANSLATE_NOOP("QObject", "Forager"), QT_TRANSLATE_NOOP("QObject", "Wildcrafter"),
+						QT_TRANSLATE_NOOP("QObject", "Survivalist"), QT_TRANSLATE_NOOP("QObject", "Master Forager")}};
+				return &r;
+			}
+		case AuSkill::CityPlanner:
+			{
+				static const AuSkillRanks r = {{50, 300, 1500, 5000, 18000}, {QT_TRANSLATE_NOOP("QObject", "Surveyor"),
+						QT_TRANSLATE_NOOP("QObject", "Planner"), QT_TRANSLATE_NOOP("QObject", "City Planner"),
+						QT_TRANSLATE_NOOP("QObject", "Urban Architect"), QT_TRANSLATE_NOOP("QObject", "Founder of Cities")}};
+				return &r;
+			}
+		case AuSkill::BountyHunter:
+			{
+				static const AuSkillRanks r = {{1, 6, 20, 60, 150}, {QT_TRANSLATE_NOOP("QObject", "Tracker"),
+						QT_TRANSLATE_NOOP("QObject", "Bounty Hunter"), QT_TRANSLATE_NOOP("QObject", "Manhunter"),
+						QT_TRANSLATE_NOOP("QObject", "Headhunter"), QT_TRANSLATE_NOOP("QObject", "Legendary Hunter")}};
+				return &r;
+			}
+		case AuSkill::VehicleCapture:
+			{
+				static const AuSkillRanks r = {{1, 5, 15, 50, 120}, {QT_TRANSLATE_NOOP("QObject", "Raider"),
+						QT_TRANSLATE_NOOP("QObject", "Hijacker"), QT_TRANSLATE_NOOP("QObject", "Expert Hijacker"),
+						QT_TRANSLATE_NOOP("QObject", "Master Hijacker"), QT_TRANSLATE_NOOP("QObject", "Road Pirate")}};
+				return &r;
+			}
+		case AuSkill::VehicleCombat:
+			{
+				static const AuSkillRanks r = {{50, 300, 1500, 6000, 24000}, {QT_TRANSLATE_NOOP("QObject", "Crewhand"),
+						QT_TRANSLATE_NOOP("QObject", "Vehicle Gunner"), QT_TRANSLATE_NOOP("QObject", "Armor Veteran"),
+						QT_TRANSLATE_NOOP("QObject", "Tank Commander"), QT_TRANSLATE_NOOP("QObject", "Armor Ace")}};
+				return &r;
+			}
+		case AuSkill::SquadLeader:
+			{
+				static const AuSkillRanks r = {{25, 150, 700, 2500, 9000}, {QT_TRANSLATE_NOOP("QObject", "Fireteam Leader"),
+						QT_TRANSLATE_NOOP("QObject", "Squad Leader"), QT_TRANSLATE_NOOP("QObject", "Section Leader"),
+						QT_TRANSLATE_NOOP("QObject", "Platoon Leader"), QT_TRANSLATE_NOOP("QObject", "Warmaster")}};
+				return &r;
+			}
+		case AuSkill::Exobiology:
+			{
+				static const AuSkillRanks r = {{1, 5, 15, 40, 100}, {QT_TRANSLATE_NOOP("QObject", "Naturalist"),
+						QT_TRANSLATE_NOOP("QObject", "Field Biologist"), QT_TRANSLATE_NOOP("QObject", "Xenobiologist"),
+						QT_TRANSLATE_NOOP("QObject", "Senior Xenobiologist"), QT_TRANSLATE_NOOP("QObject", "Grand Naturalist")}};
+				return &r;
+			}
+		case AuSkill::Butcher:
+			{
+				static const AuSkillRanks r = {{3, 15, 60, 250, 1000}, {QT_TRANSLATE_NOOP("QObject", "Skinner"),
+						QT_TRANSLATE_NOOP("QObject", "Butcher"), QT_TRANSLATE_NOOP("QObject", "Head Butcher"),
+						QT_TRANSLATE_NOOP("QObject", "Master Butcher"), QT_TRANSLATE_NOOP("QObject", "Grand Butcher")}};
+				return &r;
+			}
+		case AuSkill::Invalid:
+		case AuSkill::SKILL_Count:
+			break;
+		}
+		return 0;
+	}
+}
+
+quint8 AuSkill::Rank() const
+{
+	const AuSkillRanks* ranks = SkillRanks(m_Skill);
+	if(!ranks)
+		return 0;
+	quint8 rank = 0;
+	while(rank < MaxRank && m_Experience >= ranks->m_Xp[rank])
+		rank++;
+	return rank;
+}
+
+//static
+quint32 AuSkill::RankXp(SKILL skill, quint8 rank)
+{
+	const AuSkillRanks* ranks = SkillRanks(skill);
+	if(!ranks || rank == 0 || rank > MaxRank)
+		return 0;
+	return ranks->m_Xp[rank - 1];
+}
+
+//static
+QString AuSkill::RankTitle(SKILL skill, quint8 rank)
+{
+	const AuSkillRanks* ranks = SkillRanks(skill);
+	if(!ranks || rank == 0 || rank > MaxRank)
+		return QObject::tr("Untrained");
+	return QObject::tr(ranks->m_Title[rank - 1]);
+}

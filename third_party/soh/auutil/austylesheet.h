@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: austylesheet.h,v 1.19 2022/05/06 14:37:14 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -8,8 +9,12 @@
 #define AuStyleSheet_H
 
 #include <QApplication>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QPainter>
 #include <QPalette>
+#include <QToolButton>
+#include <QVariant>
 
 // NOTE: The png files referenced in the style sheet url's must be available. They are found in the AuGlobal library.
 //       If you only include this file and not the AuGlobal library, you must put them into your resources. AuLauncher does this.
@@ -17,6 +22,25 @@
 class AuStyleSheet
 {
 public:
+	inline static void SetTitleBar(QWidget* bar, QLabel* title, QHBoxLayout* layout)
+	{
+		const QVariant height = qApp->property("titleBarHeight");
+		bar->setFixedHeight(height.isValid() ? height.toInt() : 28);
+		const qreal scale = bar->height() / 28.0;
+		bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		title->setStyleSheet(QString("font-size: %1px; color: white;").arg(qRound(14 * scale)));
+		title->setMinimumWidth(1);
+		const int margin = qRound(2 * scale);
+		layout->setContentsMargins(margin, margin, margin, margin);
+		layout->setSpacing(margin);
+		const QList<QToolButton*> buttons = bar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly);
+		for(QList<QToolButton*>::const_iterator bi = buttons.cbegin(); bi != buttons.cend(); bi++)
+		{
+			(*bi)->setFixedSize(qRound(22 * scale), qRound(22 * scale));
+			(*bi)->setIconSize(QSize(qRound(16 * scale), qRound(16 * scale)));
+		}
+	}
+
 	inline static int FontHeight()
 	{
 		QImage img(1,1, QImage::Format_ARGB32);

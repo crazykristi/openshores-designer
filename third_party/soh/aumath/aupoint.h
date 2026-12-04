@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aupoint.h,v 1.85 2022/02/19 18:38:03 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -756,6 +757,13 @@ public:
 		}
 		else
 			x = 1;
+	}
+
+	inline void UnwindRotation()
+	{
+		x = UnwindAngle(x);
+		y = UnwindAngle(y);
+		z = UnwindAngle(z);
 	}
 
 	inline void Round(double rndval)

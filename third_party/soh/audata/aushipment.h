@@ -120,14 +120,16 @@ private:
 	quint8								m_Repeat;				// Count of times to repeat. 0 for endless.
 	STATE								m_State;				// STATE enum value;
 	AuTradeAgreement*					m_Trade;				// Trade agreement if any.
+	bool								m_Any;
+	quint32								m_Keep;
 
 public:	// Constructors
 	AuShipment(COMMODITYID cid, quint32 amount, quint8 minQ, quint8 repeat,
 			const AuId& destCityId, const QString& destDesc, float destDistPc, const AuId& destSysId, const AuId& destSectorId,
-			quint32 empireOfOrigin);
+			quint32 empireOfOrigin, bool any = false, quint32 keep = 0);
 	AuShipment(COMMODITYFILTER filter, quint32 amount, quint8 minQ, quint8 repeat,
 			const AuId& destCityId, const QString& destDesc, float destDistPc, const AuId& destSysId, const AuId& destSectorId,
-			quint32 empireOfOrigin);
+			quint32 empireOfOrigin, bool any = false, quint32 keep = 0);
 
 	// Constructs a shipment at a broker in 'cityId', according to the terms of the trade agreement.
 	AuShipment(const AuId& cityId, quint32 cityEmpire, const AuTradeAgreement& ta);
@@ -195,6 +197,24 @@ public:	// Methods
 	{
 		return m_State == Enroute;
 	}
+
+	inline bool IsAny() const
+	{
+		return m_Any;
+	}
+
+	inline quint32 Keep() const
+	{
+		return m_Keep;
+	}
+
+	quint32 AnyUnits() const;
+
+	bool FillAny(const AuItemHash& source, AuItemHash& taken);
+
+	QString AnyListDesc() const;
+
+	QString AnyHtmlToolTip() const;
 
 	inline bool IsFilling() const
 	{

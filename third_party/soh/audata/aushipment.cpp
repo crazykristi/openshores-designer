@@ -9,6 +9,7 @@
 #include "aueventlog.h"
 #include "auitem.h"
 #include "dgdata.h"
+#include <algorithm>
 
 static int s_MT_AuShipment = AuShipment::RegisterMetaType();
 static int s_MT_AuTradeAgreement = AuTradeAgreement::RegisterMetaType();
@@ -28,8 +29,10 @@ int AuShipment::RegisterMetaType()
 
 AuShipment::AuShipment(COMMODITYID cid, quint32 amount, quint8 minQ, quint8 repeat,
 		const AuId& destCityId, const QString& destDesc, float destDistPc, const AuId& destSysId, const AuId& destSectorId,
-		quint32 empireOfOrigin)
+		quint32 empireOfOrigin, bool any, quint32 keepCount)
 {
+	m_Any = any;
+	m_Keep = keepCount;
 	Q_ASSERT(minQ);
 	m_Amount = amount;
 	m_CID = cid;
@@ -43,8 +46,10 @@ AuShipment::AuShipment(COMMODITYID cid, quint32 amount, quint8 minQ, quint8 repe
 
 AuShipment::AuShipment(COMMODITYFILTER filter, quint32 amount, quint8 minQ, quint8 repeat,
 		const AuId& destCityId, const QString& destDesc, float destDistPc, const AuId& destSysId, const AuId& destSectorId,
-		quint32 empireOfOrigin)
+		quint32 empireOfOrigin, bool any, quint32 keepCount)
 {
+	m_Any = any;
+	m_Keep = keepCount;
 	Q_ASSERT(minQ);
 	m_Amount = amount;
 	m_CID = CID_Invalid;
@@ -58,6 +63,8 @@ AuShipment::AuShipment(COMMODITYFILTER filter, quint32 amount, quint8 minQ, quin
 
 AuShipment::AuShipment(const AuId& cityId, quint32 cityEmpire, const AuTradeAgreement& ta)
 {
+	m_Any = false;
+	m_Keep = 0;
 	Q_ASSERT(ta.IsAgreement());
 	if(cityId == ta.OriginCity())
 	{
@@ -96,6 +103,8 @@ AuShipment::AuShipment(const AuId& cityId, quint32 cityEmpire, const AuTradeAgre
 
 AuShipment::AuShipment()
 {
+	m_Any = false;
+	m_Keep = 0;
 	m_Amount = 0;
 	m_CID = CID_Invalid;
 	m_Container = new AuItemTEUContainer();
@@ -115,6 +124,8 @@ AuShipment::~AuShipment()
 
 AuShipment::AuShipment(const AuShipment& c)
 {
+	m_Any = c.m_Any;
+	m_Keep = c.m_Keep;
 	m_Amount = c.m_Amount;
 	m_CID = c.m_CID;
 	m_CommodityFilter = c.m_CommodityFilter;
@@ -131,6 +142,8 @@ AuShipment::AuShipment(const AuShipment& c)
 
 const AuShipment& AuShipment::operator=(const AuShipment& c)
 {
+	m_Any = c.m_Any;
+	m_Keep = c.m_Keep;
 	m_Amount = c.m_Amount;
 	m_CID = c.m_CID;
 	m_CommodityFilter = c.m_CommodityFilter;
@@ -168,6 +181,8 @@ void AuShipment::operator>>(QDataStream& out) const
 		hasWhat |= 0x10;
 	if(m_Trade)
 		hasWhat |= 0x08;
+	if(m_Any)
+		hasWhat |= 0x04;
 
 	out << hasWhat;
 	out << m_Amount;
@@ -188,6 +203,9 @@ void AuShipment::operator>>(QDataStream& out) const
 
 	if(hasWhat & 0x08)
 		out << *m_Trade;
+
+	if(hasWhat & 0x04)
+		out << m_Keep;
 }
 
 void AuShipment::operator<<(QDataStream& in)
@@ -236,6 +254,12 @@ void AuShipment::operator<<(QDataStream& in)
 	}
 	else
 		m_Trade = 0;
+
+	m_Any = (hasWhat & 0x04) != 0;
+	if(m_Any)
+		in >> m_Keep;
+	else
+		m_Keep = 0;
 }
 
 bool AuShipment::operator==(const AuShipment& c) const
@@ -255,6 +279,8 @@ bool AuShipment::operator==(const AuShipment& c) const
 	if(m_LastShipped != c.m_LastShipped)
 		return false;
 	if(*m_Container != *c.m_Container)
+		return false;
+	if(m_Any != c.m_Any || m_Keep != c.m_Keep)
 		return false;
 	//m_Trade
 	return true;
@@ -277,6 +303,16 @@ bool AuShipment::IsReadyToDeliver() const
 
 bool AuShipment::Fill(AuItemHash& source)
 {
+	if(m_Any)
+	{
+		AuItemHash taken;
+		if(!FillAny(source, taken))
+			return false;
+		for(AuItemHash::const_iterator ti = taken.cbegin(); ti != taken.cend(); ti++)
+			source.TakeItem(*(*ti).second);
+		return true;
+	}
+
 	if(m_State != Filling)
 		return false;
 
@@ -374,6 +410,9 @@ bool AuShipment::Fill(AuItemHash& source)
 
 bool AuShipment::Fill(const AuItemHash& source, AuItemHash& taken)
 {
+	if(m_Any)
+		return FillAny(source, taken);
+
 	if(m_State != Filling)
 		return false;
 
@@ -514,6 +553,9 @@ QString AuShipment::ListName() const
 
 QString AuShipment::ListDesc() const
 {
+	if(m_Any)
+		return AnyListDesc();
+
 	QString cname;
 	if(CommodityId() != CID_Invalid)
 		cname = g_Au.CommodityName(CommodityId());
@@ -571,6 +613,9 @@ QString AuShipment::ListDesc() const
 
 QString AuShipment::HtmlToolTip() const
 {
+	if(m_Any)
+		return AnyHtmlToolTip();
+
 	QString enroute;
 	{
 		quint32 delMin = m_Container->StandardDeliveryTime() / 60;
@@ -755,7 +800,7 @@ bool AuShipment::IsTradeAgreement(const AuTradeAgreement& ta) const
 bool AuShipmentList::AnyFilling() const
 {
 	for(const_iterator si = cbegin(); si != cend(); si++)
-		if((*si).IsFilling())
+		if((*si).IsFilling() || ((*si).IsAny() && (*si).IsAwaitingShipment()))
 			return true;
 	return false;
 }
@@ -828,13 +873,21 @@ bool AuShipmentList::Fill(AuItemHash& source)
 
 bool AuShipmentList::Fill(const AuItemHash& source, AuItemHash& taken)
 {
+	AuItemHash avail(source);
 	bool anyChange = false;
 	for(iterator si = begin(); si != end(); si++)
-		if((*si).Fill(source, taken))
+		for(int pass = 0; pass < 2; pass++)
 		{
 			// Fill again to get the second best stuff too, in case the best has only a few in each cycle.
-			(*si).Fill(source, taken);
+			AuItemHash filled;
+			if(!(*si).Fill(avail, filled))
+				break;
 			anyChange = true;
+			for(AuItemHash::const_iterator gi = filled.cbegin(); gi != filled.cend(); gi++)
+			{
+				avail.TakeItem(*(*gi).second);
+				taken.AddItem(*(*gi).second);
+			}
 		}
 	return anyChange;
 }
@@ -1462,3 +1515,174 @@ void AuTradeAgreementList::Report(AuEventLog& events) const
 		(*si).Report(events);
 }
 
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+quint32 AuShipment::AnyUnits() const
+{
+	if(m_CID != CID_Invalid)
+		return m_Container->Cargo()->RawCount(m_CID);
+	QList<COMMODITYID> cidFilter;
+	g_Au.m_CommodityArray.ListFilterCommodities(cidFilter, CommodityFilter());
+	quint32 units = 0;
+	for(QList<COMMODITYID>::const_iterator ci = cidFilter.cbegin(); ci != cidFilter.cend(); ci++)
+	{
+		quint32 n = m_Container->Cargo()->RawCount(*ci);
+		units = n > 0xffffffff - units ? 0xffffffff : units + n;
+	}
+	return units;
+}
+
+static bool HigherQualityFirst(const AuItem* a, const AuItem* b)
+{
+	return a->Quality() > b->Quality();
+}
+
+bool AuShipment::FillAny(const AuItemHash& source, AuItemHash& taken)
+{
+	if(m_Trade || (m_State != Filling && m_State != AwaitingShipment))
+		return false;
+
+	QList<COMMODITYID> cids;
+	if(m_CID != CID_Invalid)
+		cids.append(m_CID);
+	else
+		g_Au.m_CommodityArray.ListFilterCommodities(cids, CommodityFilter());
+
+	bool tookAny = false;
+	for(QList<COMMODITYID>::const_iterator ci = cids.cbegin(); ci != cids.cend(); ci++)
+	{
+		quint32 available = source.RawCount(*ci, m_MinQ);
+		quint32 used = taken.RawCount(*ci, m_MinQ);
+		available = available > used ? available - used : 0;
+		if(available <= m_Keep)
+			continue;
+		quint32 amount = available - m_Keep;
+
+		QList<const AuItem*> items;
+		for(AuItemHash::const_iterator si = source.find(*ci); si != source.cend() && (*si).first == *ci; si++)
+			if((*si).second->Quality() >= m_MinQ)
+				items.append((*si).second);
+		std::sort(items.begin(), items.end(), HigherQualityFirst);
+
+		for(QList<const AuItem*>::const_iterator ii = items.cbegin(); ii != items.cend() && amount; ii++)
+		{
+			quint32 count = (*ii)->Count();
+			AuItemHash::const_iterator ti = taken.Find(**ii);
+			if(ti != taken.cend())
+			{
+				quint32 already = (*ti).second->Count();
+				count = count > already ? count - already : 0;
+			}
+			if(!count)
+				continue;
+			if(count > amount)
+				count = amount;
+			m_Container->Cargo()->AddItemCount(**ii, count);
+			taken.AddItemCount(**ii, count);
+			amount -= count;
+			tookAny = true;
+		}
+	}
+
+	if(m_State == Filling && AnyUnits())
+	{
+		m_State = AwaitingShipment;
+		tookAny = true;
+	}
+	return tookAny;
+}
+
+QString AuShipment::AnyListDesc() const
+{
+	QString cname;
+	if(CommodityId() != CID_Invalid)
+		cname = g_Au.CommodityName(CommodityId());
+	else
+		cname = CommodityFilterName(CommodityFilter());
+	if(m_MinQ > 1)
+		cname += QObject::tr(", Minimum Q%1").arg(m_MinQ);
+	QString times = m_Repeat ? QObject::tr("%1 times").arg(m_Repeat) : QObject::tr("Continuous");
+	if(m_State == Enroute)
+		return QObject::tr("%1\n %L2 units En Route\n %3.")
+			.arg(cname)
+			.arg(AnyUnits())
+			.arg(m_Container->DestinationDesc());
+	if(m_State == AwaitingShipment)
+		return QObject::tr("%1\n %L2 units Awaiting Shipment\n Any amount over %L3 units %4\n %5.")
+			.arg(cname)
+			.arg(AnyUnits())
+			.arg(m_Keep)
+			.arg(times)
+			.arg(m_Container->DestinationDesc());
+	return QObject::tr("%1\n Any amount over %L2 units %3\n %4.")
+		.arg(cname)
+		.arg(m_Keep)
+		.arg(times)
+		.arg(m_Container->DestinationDesc());
+}
+
+QString AuShipment::AnyHtmlToolTip() const
+{
+	QString enroute;
+	{
+		quint32 delMin = m_Container->StandardDeliveryTime() / 60;
+		quint32 delDay = delMin / (60*24);
+		delMin -= delDay * (60*24);
+		quint32 delHr = delMin / 60;
+		delMin -= delHr * 60;
+		if(delDay)
+			enroute = QString("%L1 days, %2 hours, %3 minutes").arg(delDay).arg(delHr).arg(delMin);
+		else if(delHr)
+			enroute = QString("%L1 hours, %2 minutes").arg(delHr).arg(delMin);
+		else
+			enroute = QString("%L1 minutes").arg(delMin);
+	}
+
+	QString cname;
+	if(CommodityId() != CID_Invalid)
+		cname = g_Au.CommodityName(CommodityId());
+	else
+		cname = CommodityFilterName(CommodityFilter());
+
+	if(m_State == Enroute)
+	{
+		AuTime estArrival = m_LastShipped.AddSecs(m_Container->StandardDeliveryTime());
+		return QObject::tr("%1"
+				"<br>"
+				"Quantity: <b>%L2 units</b>"
+				"<br>"
+				"Minimum Quality: <b>%3</b>"
+				"<br>"
+				"En Route to: <b>%4</b>"
+				"<br>"
+				"Est. Delivery: <b>%5</b>")
+			.arg(cname)
+			.arg(AnyUnits())
+			.arg(m_MinQ)
+			.arg(m_Container->DestinationDesc())
+			.arg(estArrival.UTC().toLocalTime().toString());
+	}
+	return QObject::tr("%1"
+			"<br>"
+			"Quantity: <b>Any amount over %L2 units</b>"
+			"<br>"
+			"Ready: <b>%L3 units</b>"
+			"<br>"
+			"Minimum Quality: <b>%4</b>"
+			"<br>"
+			"Destination: <b>%5</b>"
+			"<br>"
+			"Fill Order: <b>%6</b>"
+			"<br>"
+			"Ships: <b>Hourly, when anything is ready</b>"
+			"<br>"
+			"Est. Time En Route: <b>%7</b>")
+		.arg(cname)
+		.arg(m_Keep)
+		.arg(AnyUnits())
+		.arg(m_MinQ)
+		.arg(m_Container->DestinationDesc())
+		.arg(m_Repeat ? QObject::tr("%1 times").arg(m_Repeat) : QObject::tr("Continuous"))
+		.arg(enroute);
+}

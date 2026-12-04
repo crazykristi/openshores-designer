@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscroute.h,v 1.5 2022/02/19 18:19:18 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -46,6 +47,17 @@ public:	// Constructors
 		m_Ladder = c.m_Ladder;
 		m_LiftId = c.m_LiftId;
 		m_LiftStop = c.m_LiftStop;
+	}
+
+public:	// Operators
+	inline const AuScRouteLoc& operator=(const AuScRouteLoc& c)
+	{
+		AuPoint::operator=(c);
+		m_DoorId = c.m_DoorId;
+		m_Ladder = c.m_Ladder;
+		m_LiftId = c.m_LiftId;
+		m_LiftStop = c.m_LiftStop;
+		return *this;
 	}
 
 public:	// Methods

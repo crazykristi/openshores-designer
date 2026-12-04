@@ -1,12 +1,15 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: psweather.cpp,v 1.22 2022/02/19 18:34:21 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "psweather.h"
 //
 #include "augleffects.h"
+#include "auglobal.h"
+#include <cmath>
 
 static AuGLVAO s_SnowFlakeVAO;
 
@@ -69,8 +72,17 @@ void PsWeather::InitParticle(auParticle* pParticle)
 
 void PsWeather::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float scale)
 {
-	Q_UNUSED(projection);
 	Q_UNUSED(scale);
+	double cosCone;
+	const double* m = projection.GLMatrix();
+	if(m[15] != 0 || m[0] <= 0 || m[5] <= 0)
+		cosCone = -1.;
+	else
+	{
+		double halfDiag = atan(sqrt(1./(m[0]*m[0]) + 1./(m[5]*m[5])));
+		double cone = halfDiag + 8.*PI/180.;
+		cosCone = cone >= PI/2 ? -1. : cos(cone);
+	}
 	if(m_renderMethod == RENDER_METHOD_Snow)
 	{
 		if(!s_SnowFlakeVAO.VAO())
@@ -86,7 +98,7 @@ void PsWeather::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 			else
 			{
 				viewPt.Unit();
-				if(viewPt.Dot(AuPoint(0,0,-1)) < .7071)
+				if(viewPt.Dot(AuPoint(0,0,-1)) < cosCone)
 					continue;
 			}
 
@@ -111,7 +123,7 @@ void PsWeather::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 			else
 			{
 				viewPt.Unit();
-				if(viewPt.Dot(AuPoint(0,0,-1)) < .7071)
+				if(viewPt.Dot(AuPoint(0,0,-1)) < cosCone)
 					continue;
 			}
 
@@ -135,7 +147,7 @@ void PsWeather::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 			else
 			{
 				viewPt.Unit();
-				if(viewPt.Dot(AuPoint(0,0,-1)) < .7071)
+				if(viewPt.Dot(AuPoint(0,0,-1)) < cosCone)
 					continue;
 			}
 

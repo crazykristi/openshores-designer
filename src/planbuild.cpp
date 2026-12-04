@@ -8848,7 +8848,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 		if(!door->IsTurboLiftDoor())
 		{
-			door->SetDoorProperties(Qt::Unchecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked);
+			door->SetDoorProperties(Qt::Unchecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked);
 			op2 = doorMiddle;		// The other side works the door itself.
 		}
 		door->SetDoorOpLocs(switches.at(0), switches.size() > 1 ? switches.at(1) : op2);
@@ -11036,7 +11036,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	for(quint16 id : openDoors)
 		if(AuScDoor* door = dynamic_cast<AuScDoor*>(design->Parts().value(id)))
 		{
-			door->SetDoorProperties(Qt::Unchecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked);
+			door->SetDoorProperties(Qt::Unchecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked, Qt::PartiallyChecked);
 			door->AddState(AuScDoor::Open);
 			door->SetState(AuScDoor::Open);
 		}

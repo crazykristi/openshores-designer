@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auzoneresource.h,v 1.32 2022/02/19 18:19:22 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -117,6 +118,29 @@ public:
 	unsigned char		m_WaterInEnvironmentQ;					// also magma, supercooled liquid
 	unsigned char		m_Wood;
 	unsigned char		m_WoodQ;
+
+	unsigned char		m_Xenocarbide;
+	AuGlobeLLF			m_XenocarbideLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_XenocarbideQ;
+	unsigned char		m_Zerotrium;
+	AuGlobeLLF			m_ZerotriumLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_ZerotriumQ;
+	unsigned char		m_Kryomethane;
+	AuGlobeLLF			m_KryomethaneLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_KryomethaneQ;
+	unsigned char		m_ThermoclineBrine;
+	unsigned char		m_ThermoclineBrineQ;
+	unsigned char		m_Nebulex;
+	AuGlobeLLF			m_NebulexLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_NebulexQ;
+	unsigned char		m_MetallicHydrogen;
+	unsigned char		m_MetallicHydrogenQ;
+	unsigned char		m_Neutronium;
+	AuGlobeLLF			m_NeutroniumLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_NeutroniumQ;
+	unsigned char		m_TachyonPrecipitate;
+	AuGlobeLLF			m_TachyonPrecipitateLL;							// Guaranteed valid location if amount is non zero.
+	unsigned char		m_TachyonPrecipitateQ;
 
 	// Commodities that are not fetchable from the natural environment, hence no quantity factor.
 	// The quality of these commodities is affected by the environment.

@@ -2723,7 +2723,7 @@ PY
 			! grep -q 'launcher on deck 1' "$WORK/plan/launch.txt" && grep -q '^Launchers    : 1$' "$WORK/plan/launch.txt" &&
 			grep -q '^Recovery     : 1$' "$WORK/plan/launch.txt" && grep -q 'Errors (0)' "$WORK/plan/launch.txt" &&
 			grep -q 'Space Vehicle Launcher .*launches toward -0.0 -9[0-9]\.[0-9] ' "$WORK/plan/launch-parts.txt" &&
-			grep -q 'Space Vehicle Recovery System .* y -16[0-9][0-9]\.[0-9]\.\.' "$WORK/plan/launch-parts.txt"; then
+			grep -q '\(Space Vehicle Recovery System\|Runway\) .* y -16[0-9][0-9]\.[0-9]\.\.' "$WORK/plan/launch-parts.txt"; then
 		pass=$((pass+1))
 		echo "  ok    a launcher launches out through its bay door; a recovery runway runs 500 m out"
 	else

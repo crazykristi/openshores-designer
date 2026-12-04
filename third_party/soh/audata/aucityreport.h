@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aucityreport.h,v 1.75 2022/05/04 20:27:15 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -14,6 +15,7 @@
 #include "auid.h"
 #include "auknownpatents.h"
 #include "autime.h"
+#include <QStringList>
 #include "dbindustry.h"
 
 #define d_AbandonDaysBegin				(2)						// Days since last visit, after which abandonment begins.
@@ -669,6 +671,7 @@ public:
 	quint8								m_PopTravellersDep;
 	quint8								m_PopWanderersArr;
 	quint8								m_PopWanderersDep;
+	QStringList							m_Couriers;
 	quint32								m_StoresGrocery;
 	quint32								m_StoresRetail;
 	quint32								m_WorldBuildingCount;	// Total buildings on the world.

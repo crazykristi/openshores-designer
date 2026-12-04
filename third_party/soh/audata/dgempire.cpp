@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dgempire.cpp,v 1.181 2022/04/08 14:51:24 build Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -229,6 +230,7 @@ DgEmpire::DgEmpire(const DgEmpire& c) : m_BdPrefs(c.m_BdPrefs),
 	m_DefaultStance = c.m_DefaultStance;
 	m_GameRole = c.m_GameRole;
 	m_JoinMessage = c.m_JoinMessage;
+	m_NameLists = c.m_NameLists;
 	m_OnLine = c.m_OnLine;
 	m_Patents = c.m_Patents;
 	m_RewCapBase = c.m_RewCapBase;
@@ -276,6 +278,7 @@ const DgEmpire& DgEmpire::operator=(const DgEmpire& c)
 	m_DefaultStance = c.m_DefaultStance;
 	m_GameRole = c.m_GameRole;
 	m_JoinMessage = c.m_JoinMessage;
+	m_NameLists = c.m_NameLists;
 	m_OnLine = c.m_OnLine;
 	m_Patents = c.m_Patents;
 	m_RewCapBase = c.m_RewCapBase;
@@ -328,14 +331,14 @@ void DgEmpire::Insert(QSqlDatabase& db)
 			"rewDmgSpaceship,rewDmgStarShip,rewDiscHabitable,rewDiscWorm,"
 			"rewKillEnemy,rewSalary,rewSpotCity,rewSpotEnemy,taxIncome,"
 			"taxSales,taxSubsidy,defaultStance,stance,theme,commerce,citizens,cities, capturemsg,"
-			"contrailHue,contrailSat,role,bdprefs,scprefs,online) VALUES "
+			"contrailHue,contrailSat,role,bdprefs,scprefs,online,nameLists) VALUES "
 			"(?,?,?,?,?,?,?,?,?,"
 			"?,?,?,?,?,"
 			"?,?,?,?,"
 			"?,?,?,?,"
 			"?,?,?,?,?,"
 			"?,?,?,?,?,?,?,?, ?,"
-			"?,?,?,?,?,?);");
+			"?,?,?,?,?,?,?);");
 	qa.prepare(sq);
 	qa.addBindValue(m_id);
 	qa.addBindValue(m_name);
@@ -463,6 +466,7 @@ void DgEmpire::Insert(QSqlDatabase& db)
 	}
 
 	qa.addBindValue(m_OnLine.UTC());
+	qa.addBindValue(NameListsBlob());
 
 	if(!qa.exec())
 	{
@@ -487,7 +491,7 @@ void DgEmpire::Update(QSqlDatabase& db)
 			"rewSpotEnemy=?, taxIncome=?, taxSales=?, taxSubsidy=?, "
 			"defaultStance=?, stance=?, theme=?, commerce=?, "
 			"citizens=?, cities=?, capturemsg=?, contrailHue=?, "
-			"contrailSat=?, role=?, bdprefs=?, scprefs=?, online=? WHERE id=%2;")
+			"contrailSat=?, role=?, bdprefs=?, scprefs=?, online=?, nameLists=? WHERE id=%2;")
 		.arg(m_id);
 	qa.prepare(sq);
 	qa.addBindValue(m_name);
@@ -619,6 +623,7 @@ void DgEmpire::Update(QSqlDatabase& db)
 	}
 
 	qa.addBindValue(m_OnLine.UTC());
+	qa.addBindValue(NameListsBlob());
 
 	if(!qa.exec())
 	{
@@ -745,6 +750,7 @@ void DgEmpire::Tx(QDataStream& out, bool includeAnnouncements) const
 		QByteArray bcomp = qCompress(ba);
 		out << bcomp;
 	}
+	out << NameListsBlob();
 }
 
 void DgEmpire::Rx(QDataStream& in)
@@ -869,6 +875,20 @@ void DgEmpire::Rx(QDataStream& in)
 			ds >> m_ScPrefs;
 		}
 	}
+	QByteArray nameLists;
+	in >> nameLists;
+	SetNameListsBlob(nameLists);
+}
+
+QByteArray DgEmpire::NameListsBlob() const
+{
+	QByteArray ba = m_NameLists.ToBytes();
+	return ba.isEmpty() ? QByteArray() : qCompress(ba);
+}
+
+void DgEmpire::SetNameListsBlob(const QByteArray& blob)
+{
+	m_NameLists = AuNameListChoices::FromBytes(blob.isEmpty() ? QByteArray() : qUncompress(blob));
 }
 
 bool DgEmpire::Select(QSqlDatabase& db, unsigned int id)
@@ -880,7 +900,7 @@ bool DgEmpire::Select(QSqlDatabase& db, unsigned int id)
 			"rewCapSpaceport, rewCapSpaceship, rewCapStarship, rewDmgSpaceport, rewDmgSpaceship, rewDmgStarShip, rewDiscHabitable, "
 			"rewDiscWorm, rewKillEnemy, rewSalary, rewSpotCity, rewSpotEnemy, taxIncome, taxSales, taxSubsidy, "
 			"defaultStance, stance, theme, commerce, citizens, cities, capturemsg, "
-			"contrailHue, contrailSat, role, bdprefs, scprefs, online "
+			"contrailHue, contrailSat, role, bdprefs, scprefs, online, nameLists "
 			"FROM g_Empire WHERE id=%1;").arg(id);
 	QSqlQuery qry(sq, db);
 	if(qry.first())
@@ -1063,6 +1083,7 @@ bool DgEmpire::Select(QSqlDatabase& db, unsigned int id)
 		QDateTime online = qry.value(qv++).toDateTime();
 		online.setTimeSpec(Qt::UTC);
 		m_OnLine = online;
+		SetNameListsBlob(qry.value(qv++).toByteArray());
 		return true;
 	}
 	else
@@ -1105,7 +1126,7 @@ void DgEmpire::operator>>(QDataStream& out) const
 	out << m_name;					// Name of empire.
 	out << m_Announcements;
 
-	int ver = 2;
+	int ver = 3;
 	quint8 verImmig = (ver << 4) | m_immig;	// Top nibble is version.
 
 	out << verImmig;				// 0=open, 1=restricted
@@ -1161,6 +1182,7 @@ void DgEmpire::operator>>(QDataStream& out) const
 	out << m_ScPrefs;
 	out << m_OnLine;
 	out << m_immigPassCrypt;
+	out << NameListsBlob();
 }
 
 void DgEmpire::operator<<(QDataStream& in)
@@ -1258,6 +1280,12 @@ void DgEmpire::operator<<(QDataStream& in)
 		in >> m_OnLine;
 	if(ver >= 2)
 		in >> m_immigPassCrypt;
+	if(ver >= 3)
+	{
+		QByteArray nameLists;
+		in >> nameLists;
+		SetNameListsBlob(nameLists);
+	}
 }
 
 bool DgEmpire::ReconcileCities(const unordered_map<AuId, quint32, AuIdHash>& allCities)
@@ -2322,7 +2350,7 @@ void DgEmpireHash::Load()
 			"rewKillEnemy,rewSalary,rewSpotCity,rewSpotEnemy,taxIncome,"
 			"taxSales,taxSubsidy,defaultStance,stance,theme,commerce,"
 			"citizens,cities, captureMsg,contrailHue,contrailSat,"
-			"role, bdprefs,scprefs, online FROM g_Empire;");
+			"role, bdprefs,scprefs, online, nameLists FROM g_Empire;");
 	QSqlQuery qry(QString(), db);
 	qry.prepare(sq);
 	qry.exec();
@@ -2507,6 +2535,7 @@ void DgEmpireHash::Load()
 		QDateTime online = qry.value(qv++).toDateTime();
 		online.setTimeSpec(Qt::UTC);
 		ob.m_OnLine = online;
+		ob.SetNameListsBlob(qry.value(qv++).toByteArray());
 
 		insert(pair<quint32, DgEmpire>(ob.m_id, ob));
 		//qDebug() << "DgEmpireHash::Load loaded" << ob.m_id << ob.Name();
@@ -3043,7 +3072,7 @@ void DgEmpireHash::PirateBdBlueprints(QList<quint32>& blueprints) const
 		const_iterator ei = find(pirateId);
 		if(ei == cend())
 			continue;
-		if(!(*ei).second.IsPirateReady())
+		if(!(*ei).second.IsPirateReady() && pirateId != PIRATE_Ogar)
 			continue;	// Skip non-pirate empires and pirate empires that are not ready for encounters.
 		const AuBdPrefs& pref = (*ei).second.PreferredBdBlueprints();
 		for(QHash<INDUSTRYID, AuBdPref>::const_iterator pi = pref.PreferredBlueprints().cbegin();
@@ -3077,6 +3106,16 @@ void DgEmpireHash::PirateScBlueprints(QList<quint32>& blueprints) const
 				else
 					qDebug() << "DgEmpireHash::PirateScBlueprints" << (*ei).first << (*ei).second.Name() << "blueprint dup"
 						<< (*bi) << "role" << AuScPrefs::RoleName(pi.key()) << "prefs" << (*pi).Blueprints().size();
+	}
+	const_iterator vi = find(VEKTAR_Empire);
+	if(vi != cend())
+	{
+		const AuScPrefs& pref = (*vi).second.PreferredScBlueprints();
+		for(QHash<AuScPrefs::SCROLE, AuScPref>::const_iterator pi = pref.PreferredBlueprints().cbegin();
+				pi != pref.PreferredBlueprints().cend(); pi++)
+			for(QList<quint32>::const_iterator bi = (*pi).Blueprints().cbegin(); bi != (*pi).Blueprints().cend(); bi++)
+				if(!blueprints.contains(*bi))
+					blueprints.append(*bi);
 	}
 	//qDebug() << "DgEmpireHash::PirateScBlueprints end" << blueprints.size();
 }

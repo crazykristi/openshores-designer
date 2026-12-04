@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dhdna.h,v 1.76 2022/02/19 18:19:52 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -251,6 +252,13 @@ public:	// Operators
 	void operator>>(QDataStream& out) const;
 	void operator<<(QDataStream& in);
 	bool operator==(const DhDNA_& c) const;
+
+public:
+	enum { FIXEDMODEL_VekTarDrone = 0xD1 };
+	inline bool IsVekTarDrone() const
+	{
+		return UNUSED1 == FIXEDMODEL_VekTarDrone;
+	}
 
 public:	// Methods
 	// 'sizemod' is a size modifier. This is usually calculated based on world size. The smallest possible habitable world has a
@@ -559,6 +567,8 @@ public:	// Methods
 	// Inits this DNA to the default human.
 	void InitDefaultHuman();
 
+	void InitVekTarDrone();
+
 	bool IsExoskeletal() const;
 
 	virtual bool IsSexuallyCompatible(const AuDNABase& dna) const;
@@ -750,6 +760,9 @@ protected:
 		isOk = true;
 		return value;
 	}
+
+	mutable double m_GaitClock = 0;
+	mutable qint64 m_GaitAtMs = -1;
 };
 
 Q_DECLARE_METATYPE(DhDNA)	// Needed to this use class in queued signal/slot connections. Must also call qRegisterMetaType.

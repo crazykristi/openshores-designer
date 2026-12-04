@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aupose.h,v 1.23 2022/04/14 16:10:13 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -1576,6 +1577,7 @@ public:
 	// 'bodyHz' is the body's movement speed in cycles per second.
 	// 'cycleOffset' is the number of seconds to offset the rhythm cycle.
 	float Rhythm(float bodyHz, float cycleOffset, const AuElapsedTimer& when) const;
+	float Rhythm(float bodyHz, float cycleOffset, double seconds) const;
 
 	// Returns stamina trend based on body pose in stamina points per second.
 	// Positive represents a rejuvenation of stamina.

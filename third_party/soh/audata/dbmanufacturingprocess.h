@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dbmanufacturingprocess.h,v 1.24 2022/02/19 18:19:33 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -27,7 +28,7 @@ public:
 	quint16			m_produces;		// Quantity produced
 	quint32			m_labor;		// Labor required
 	bool			m_nat;			// 1 to average in natural commodity of result, e.g. hydrogen from atmosphere
-	quint8			m_craft;		// handcraft: 0=no, 1=yes, 2=ok if in the proper industry
+	quint8			m_craft;
 	bool			m_isDefault;	// true if this is the default process for an industry
 
 public:
@@ -44,6 +45,11 @@ public:
 	inline COMMODITYID CommodityId() const
 	{
 		return (COMMODITYID)m_idc;
+	}
+
+	inline bool IsHandCraftOnly() const
+	{
+		return m_craft == 3 || DbCommodity::IsHandCraftOnly((COMMODITYID)m_idc);
 	}
 
 	float Cost(const DgData& gd) const;	// Calculate unit cost by using this process.

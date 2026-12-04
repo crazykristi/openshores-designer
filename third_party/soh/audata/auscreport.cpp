@@ -1,11 +1,13 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscreport.cpp,v 1.212 2022/02/19 18:51:23 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "auscreport.h"
 //
+#include "oldship.h"
 #include "aucombat.h"
 #include "auglobal.h"
 #include "auitem.h"
@@ -540,7 +542,7 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 		isOk = false;
 	}
 
-	if(!m_FuelVolume)
+	if(!m_FuelVolume && (!IsSolarPowerPlant() || m_ManeuverDrive.Module() == CID_RocketDriveModule))
 	{
 		msgs.append(error.arg(QObject::tr("No fuel. Allocate hull volume to fuel.")));
 		isOk = false;
@@ -804,7 +806,7 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 		}
 	}
 
-	const double powerOutput = FuelBurnRate() * PowerPerFuel();	// power per second output by power plant
+	double powerOutput = NominalPowerOutput();
 	if(m_PowerPlant.Volume() && IdlePowerWithShields() > powerOutput && FuelBurnRate() > 0)
 		msgs.append(warning.arg(QObject::tr("Power plant is inadequate. "
 					"Allocate hull volume to power plant or reduce idle power demand.")));
@@ -1180,6 +1182,8 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 			}
 			else if((*pi)->IsHullDoor())
 				hasHullDoor = true;
+			else if((*pi)->IsDecorDoor())
+				;
 			else if((*pi)->IsDoor())
 				hasDoor = true;
 			else if((*pi)->IsPath())
@@ -1188,8 +1192,9 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 
 				// Insure each end of the path is not inside solid mass.
 				AuSegment seg((*pi)->PathSegment(0).m_Seg);
-				bool end1clear = design->Parts().IsPathEverUnobstructed(seg.m_fLoc1);
-				bool end2clear = design->Parts().IsPathEverUnobstructed(seg.m_fLoc2);
+				bool planned = design->Parts().OldPlan() != 0;
+				bool end1clear = planned || design->Parts().IsPathEverUnobstructed(seg.m_fLoc1);
+				bool end2clear = planned || design->Parts().IsPathEverUnobstructed(seg.m_fLoc2);
 				if(!end1clear && !end2clear)
 				{
 					msgs.append(error.arg(QObject::tr("%1 %2 blocked at both ends. "
@@ -1402,7 +1407,8 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 				}
 			}
 		}
-		else if(isOk)
+		else if(isOk && !(design->Parts().OldPlan() && design->Parts().OldPlan()->IsCompact()
+					&& !design->Parts().OldPlan()->IsExpanded()))
 		{
 			msgs.append(error.arg(QObject::tr("No hull. Add one or more hull parts to define the shape of the spacecraft. ")));
 			isOk = false;
@@ -1410,6 +1416,13 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 
 		if(hasEnvVoid)
 			msgs.append(error.arg(QObject::tr("Environment void not permitted in spacecraft blueprint.")));
+
+		const AuScOldPlan* oldPlan = design->Parts().OldPlan();
+		if(oldPlan && oldPlan->Design())
+		{
+			for(size_t ri=0; ri<oldPlan->Design()->rooms.size(); ri++)
+				rooms.insert(QString("OldRoom%1").arg(ri), true);
+		}
 
 		if(rooms.empty() && isOk)
 		{
@@ -1492,7 +1505,7 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 			}
 		}
 
-		if(hasDoor || hasHullDoor)
+		if((hasDoor || hasHullDoor) && !oldPlan)
 		{
 			// Check doors to insure each has a room void associated with its open state.
 			for(AuScParts::const_iterator pi = design->Parts().cbegin(); pi != design->Parts().cend(); pi++)
@@ -1500,6 +1513,8 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 				if((*pi)->IsOmitted())
 					continue;
 				if(!(*pi)->IsDoor())
+					continue;
+				if((*pi)->IsDecorDoor())
 					continue;
 
 				const AuScDoor* door = dynamic_cast<const AuScDoor*>(*pi);
@@ -1638,7 +1653,7 @@ bool AuScReport::OkToManufacture(QStringList& msgs, const AuScDesign* design) co
 
 		if(isOk)
 		{
-			if(!hasPath)
+			if(!hasPath && !oldPlan)
 				msgs.append(warning.arg(QObject::tr("No paths. NPCs cannot find their way inside. ")));
 
 			if(!hasDoor && rooms.size() > 1)
@@ -2002,7 +2017,7 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 			}
 
 			// Power Plant
-			const double powerOutput = m_FuelBurnRate * PowerPerFuel();	// power per second output by power plant
+			double powerOutput = NominalPowerOutput();
 			if(designState != AuDesign::Final &&
 					m_IdlePowerWithShields > powerOutput &&
 					m_PowerPlant.Volume() && m_FuelBurnRate > 0)
@@ -2077,6 +2092,13 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 						.arg(m_Shield.Volume() ? " With Shields Up" : "");
 					stat += "</div>";
 				}
+			}
+
+			if(IsSolarPowerPlant())
+			{
+				stat += "<div style=\"margin-left: 20px;\">";
+				stat += QObject::tr("Output depends on starlight");
+				stat += "</div>";
 			}
 
 			// FTL drives
@@ -2220,7 +2242,7 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 
 			double idlePower = m_IdlePowerNoShields * (24. * 3600.);	// power per day
 			double idleFuel = m_ManeuverFuelRate * (24. * 3600.);			// rocket fuel per day, in cubic feet
-			double idleBurnRate = idlePower / PowerPerFuel() + idleFuel;	// total fuel per day, in cubic feet
+			double idleBurnRate = (IsSolarPowerPlant() ? 0. : idlePower / PowerPerFuel()) + idleFuel;
 			double rrate = FROUND(idleBurnRate, 0.01);
 			if(rrate < 0)
 				idleBurnRate = ceil(idleBurnRate);
@@ -2233,13 +2255,14 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 			else
 				idleDays = 0;
 
+			if(!IsSolarPowerPlant() || idleBurnRate > 0)
 			stat += QObject::tr("%L2 days at %L1 Units H%3 per Real Day Idling")
 				.arg(idleBurnRate, 0,'f',2)
 				.arg(idleDays, 0,'f',1)
 				.arg(squaredSym);
 			stat += "</div>";
 
-			if(m_Shield.Volume())
+			if(m_Shield.Volume() && !IsSolarPowerPlant())
 			{
 				double idlePower = m_IdlePowerWithShields * (24. * 3600.);		// per day
 				double idleBurnRate = idlePower / PowerPerFuel();	// fuel per day
@@ -2274,13 +2297,14 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 					parkDays = 0;
 
 				stat += "<div style=\"margin-left: 10px;\">";
+				if(!IsSolarPowerPlant())
 				stat += QObject::tr("%L2 days at %L1 Units H%3 per Real Day Holding")
 					.arg(parkBurnRate, 0,'f',2)
 					.arg(parkDays, 0,'f',1)
 					.arg(squaredSym);
 				stat += "</div>";
 
-				if(m_Shield.Volume())
+				if(m_Shield.Volume() && !IsSolarPowerPlant())
 				{
 					double parkPower = m_HoldPowerWithShields * (24. * 3600.);	// per day
 					double parkBurnRate = parkPower / PowerPerFuel();			// fuel per day
@@ -2305,9 +2329,12 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 		else
 		{
 			stat += "<div style=\"margin-left: 10px;\">";
-			stat += QString("<span style=\"color: rgb(255, 32, 32);\">");
+			bool needsFuel = !IsSolarPowerPlant() || m_ManeuverDrive.Module() == CID_RocketDriveModule;
+			if(needsFuel)
+				stat += QString("<span style=\"color: rgb(255, 32, 32);\">");
 			stat += QObject::tr("NO FUEL");
-			stat += QString("</span>");
+			if(needsFuel)
+				stat += QString("</span>");
 			stat += "</div>";
 		}
 
@@ -2978,7 +3005,7 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 					.arg(m_VehicleLaunchers.size());
 
 			if(!m_VehicleLandingSystems.empty())
-				stat += QObject::tr("<img height=\"32\" src=\"qrc%1\">%L2 Space Vehicle Recovery Systems<br>")
+				stat += QObject::tr("<img height=\"32\" src=\"qrc%1\">%L2 Runways<br>")
 					.arg(":data/ScLandingSystem.png")
 					.arg(m_VehicleLandingSystems.size());
 
@@ -3068,7 +3095,7 @@ QString AuScReport::ReportAnalysis(quint8 designState) const
 				if(VehicleLauncherHits())
 					stat += QObject::tr("%L1 Space Vehicle Launch<br>").arg(VehicleLauncherHits());
 				if(VehicleLandingHits())
-					stat += QObject::tr("%L1 Space Vehicle Recovery<br>").arg(VehicleLandingHits());
+					stat += QObject::tr("%L1 Runway<br>").arg(VehicleLandingHits());
 				if(TransporterHits())
 					stat += QObject::tr("%L1 Transporter<br>").arg(TransporterHits());
 				if(Turrets().size())
@@ -3819,7 +3846,7 @@ quint32 AuScReport::FTLDriveHits() const
 {
 	quint32 v = 0;
 	for(AuScReportSysVolHash::const_iterator fi = m_FTLDrives.cbegin(); fi != m_FTLDrives.cend(); fi++)
-		v += EquipmentVolumeHits((*fi).Volume());
+		v = SatAddU32(v, EquipmentVolumeHits((*fi).Volume()));
 	return v;
 }
 
@@ -3858,13 +3885,14 @@ quint32 AuScReport::HoldHits() const
 
 quint32 AuScReport::SkeletonHits() const
 {
-	return HullVolumeHits(m_SkeletonVolume) * 4;
+	return SatU32((quint64)HullVolumeHits(m_SkeletonVolume) * 4);
 }
 
 float AuScReport::HullHitPointsPerUnit() const
 {
 	const float tlBoost = QualityBoostF(m_Hull.Quality());
-	switch(m_Hull.Module())
+	const COMMODITYID hullMaterial = HullModuleMaterial(m_Hull.Module());
+	switch(hullMaterial != CID_Invalid ? hullMaterial : m_Hull.Module())
 	{
 	case CID_Adamantine:
 		return AuScDesign::HullDensityFactor(ArmorLevel(), Streamline()) * tlBoost * 1.6f;
@@ -3889,7 +3917,7 @@ quint32 AuScReport::HullVolumeHits(quint32 volumeCuM) const
 	if(volumeCuM == 0)
 		return 0;
 	double volCuFt = volumeCuM * CubicFeetPerCubicMeter();
-	quint32 hits = (quint32)(volCuFt * HullHitPointsPerUnit() / 256);
+	quint32 hits = SatU32(volCuFt * HullHitPointsPerUnit() / 256);
 	if(!hits)
 		return 1;
 	return hits;
@@ -3907,7 +3935,7 @@ quint32 AuScReport::EquipmentVolumeHits(quint32 volumeCuM)
 	if(volumeCuM == 0)
 		return 0;
 	double volCuFt = volumeCuM * CubicFeetPerCubicMeter();
-	quint32 hits = (quint32)(volCuFt * EquipmentHitPointsPerUnit() / 256);
+	quint32 hits = SatU32(volCuFt * EquipmentHitPointsPerUnit() / 256);
 	if(!hits)
 		return 1;
 	return hits;
@@ -3916,7 +3944,7 @@ quint32 AuScReport::EquipmentVolumeHits(quint32 volumeCuM)
 quint32 AuScReport::HullHits() const
 {
 	if(SkeletonVolume())
-		return HullVolumeHits(HullVolume() - SkeletonVolume()) + SkeletonHits();
+		return SatAddU32(HullVolumeHits(SatSubU32(HullVolume(), SkeletonVolume())), SkeletonHits());
 	else
 		return HullVolumeHits(HullVolume());
 }
@@ -4727,6 +4755,7 @@ void AuScReport::ModuleInstalled(quint16 which, COMMODITYID moduleCID, quint8 mo
 		m_ManeuverDrive.SetQuality(moduleQ);
 		break;
 	case CID_HydrogenPowerPlantModule:
+	case CID_SolarArrayModule:
 		m_PowerPlant.SetModule(moduleCID);
 		m_PowerPlant.SetQuality(moduleQ);
 		break;
@@ -5033,6 +5062,20 @@ double AuScReport::CalcFTLDriveUnitsToEngage() const
 	return pow(.75 * HullVolume() * CubicFeetPerCubicMeter() * PI, 0.33333333) * 256.;
 }
 
+//static
+double AuScReport::SolarArrayOutput(double fuelBurnRate, quint8 quality, double sunlight)
+{
+	double qBoost = quality ? sqrt((double)QualityBoostF(quality)) : 1.;
+	return fuelBurnRate * PowerPerFuel() * SolarArrayEfficiency() * qBoost * sunlight;
+}
+
+double AuScReport::NominalPowerOutput() const
+{
+	if(IsSolarPowerPlant())
+		return SolarArrayOutput(m_FuelBurnRate, m_PowerPlant.Quality(), 1.);
+	return m_FuelBurnRate * PowerPerFuel();
+}
+
 // Returns power plant fuel burn rate in cubic feet per real world second.
 // produced from each cubic foot of fuel that is burned.
 double AuScReport::CalcFuelBurnRate() const
@@ -5052,7 +5095,7 @@ quint32 AuScReport::CalcFuelCapacity() const
 		return 0;						// No fuel cell space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 fuelVol = (quint32)(FuelVolume() * CubicFeetPerCubicMeter());
+	quint32 fuelVol = SatU32(FuelVolume() * CubicFeetPerCubicMeter());
 	if(fuelVol < 1)
 		return 1;
 	quint32 fuel = fuelVol;
@@ -5066,10 +5109,10 @@ quint32 AuScReport::CalcHoldCapacity() const
 		return 0;						// No hold space at all.
 
 	// Calculate this the way the old ship designs did it, based on cubic feet.
-	quint32 holdVol = (quint32)(HoldVolume() * CubicFeetPerCubicMeter());
+	double holdVol = floor(HoldVolume() * CubicFeetPerCubicMeter());
 	if(holdVol < 3)
 		return 1;
-	quint32 hold = holdVol / 3;
+	quint32 hold = SatU32(holdVol / 3.);
 	return hold;
 }
 
@@ -5764,7 +5807,7 @@ quint32 AuScReport::HullSystemHits() const
 {
 	// Subtract hits from other hull-based systems.
 	// Flight deck hits are not calculated from hull volume so they are not subtracted here.
-	return HullHits() - (FuelHits() + HoldHits() + SkeletonHits());
+	return SatSubMin1(HullHits(), SatAddU32(SatAddU32(FuelHits(), HoldHits()), SkeletonHits()));
 }
 
 void AuScReport::SystemIds(QSet<AuSysId>& sysIds, bool structural) const

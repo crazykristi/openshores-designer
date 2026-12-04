@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubdreport.h,v 1.52 2022/02/19 18:18:55 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -10,6 +11,7 @@
 #include "auscreporthelpers.h"
 #include "dbindustry.h"
 #include "deconstructionprocess.h"
+#include <QSet>
 
 class AuBdDesign;
 class DbIndustry;
@@ -29,7 +31,7 @@ friend class AuBdDesign;
 
 	// Structure
 	quint8								m_Structure;			// BUILDING_STRUCTURE enum
-	quint8								m_IndustryId;			// INDUSTRYID enum of intended industry. Not a restriction.
+	QSet<INDUSTRYID>					m_IntendedIndustries;
 
 	// Volumes, in cubic meters.
 	AuScReportSysVol					m_Hull;					// Overall hull volume.
@@ -582,8 +584,23 @@ public:	// Methods
 
 	inline INDUSTRYID IndustryId() const
 	{
-		return (INDUSTRYID)m_IndustryId;
+		return PrimaryIndustry(m_IntendedIndustries);
 	}
+
+	inline const QSet<INDUSTRYID>& IntendedIndustries() const
+	{
+		return m_IntendedIndustries;
+	}
+
+	inline bool IsIntendedFor(INDUSTRYID iid) const
+	{
+		return m_IntendedIndustries.contains(iid);
+	}
+
+	static INDUSTRYID PrimaryIndustry(const QSet<INDUSTRYID>& industries);
+
+	static void ReadIndustries(QDataStream& in, QSet<INDUSTRYID>& industries);
+	static void WriteIndustries(QDataStream& out, const QSet<INDUSTRYID>& industries);
 
 	// Returns homes and jobs when this blueprint is used for a specific industry.
 	// 'manufacturingJobs' are those that can actually run a manufacturing process to make something.
@@ -1047,7 +1064,7 @@ public:	// Methods
 	// Total hit points at 100% health.
 	inline quint32 TotalHits() const
 	{
-		return NonStructureHits() + StructureHits();
+		return SatAddU32(NonStructureHits(), StructureHits());
 	}
 
 	float TractorBeamRange(quint16 which, unsigned int unitsFired) const;

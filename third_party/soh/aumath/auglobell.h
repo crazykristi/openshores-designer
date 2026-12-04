@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auglobell.h,v 1.28 2022/02/19 18:37:58 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -261,11 +262,7 @@ public:
 	// Sets the longitude angle. Wraps it to the range of -PI to PI.
 	inline void SetLongitude(float longitude)
 	{
-		m_Longitude = longitude;
-		while(m_Longitude < -PIf)
-			m_Longitude += PIf*2;
-		while(m_Longitude > PIf)
-			m_Longitude -= PIf*2;
+		m_Longitude = UnwindAngleF(longitude);
 	}
 
 	// Returns the side of the line from 'll0' to 'll1' that this location is on.
@@ -550,11 +547,7 @@ public:
 	// Sets the longitude angle. Wraps it to the range of -PI to PI.
 	inline void SetLongitude(double longitude)
 	{
-		m_Longitude = longitude;
-		while(m_Longitude < -PI)
-			m_Longitude += PI*2;
-		while(m_Longitude > PI)
-			m_Longitude -= PI*2;
+		m_Longitude = UnwindAngle(longitude);
 	}
 
 	// Returns the side of the line from 'll0' to 'll1' that this location is on.

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: dgempire.h,v 1.155 2022/02/19 18:19:51 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -14,6 +15,7 @@
 #include "auglsl.h"
 #include "auid.h"
 #include "auknownpatents.h"
+#include "aunamelist.h"
 #include "auoffice.h"
 #include "auscface.h"
 #include "auscpref.h"
@@ -54,6 +56,8 @@ enum PIRATE_EMPIRES
 	PIRATE_Zuul,
 	PIRATE_Count
 };
+
+enum { VEKTAR_Empire = 16 };
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -623,6 +627,7 @@ public:
 	quint8								m_DefaultStance;		// 0=friend, 1=neutral, 2=enemy. POL_ values. Cannot be POL_Empire.
 	QImage								m_flag;					// Flag image for emperors
 	QString								m_JoinMessage;			// Message displayed on join empires page.
+	AuNameListChoices					m_NameLists;
 	AuTime								m_OnLine;				// Last time a citizen of this empire reported being on line.
 	quint32								m_RewCapBase;
 	quint32								m_RewCapCapitalEmpire;
@@ -1170,7 +1175,14 @@ public:	// Methods
 
 	inline static int FlagImageMax()
 	{
-		return 256;
+		return 512;
+	}
+
+	inline static QImage CapFlag(const QImage& im)
+	{
+		if(im.width() > FlagImageMax() || im.height() > FlagImageMax())
+			return im.scaled(FlagImageMax(), FlagImageMax(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+		return im;
 	}
 
 	// Removes empires from my m_Stances that no longer exist in 'empires'.
@@ -1286,6 +1298,21 @@ public:	// Methods
 		return empireId > PIRATE_Invalid && empireId < PIRATE_Count;
 	}
 
+	inline bool IsVekTar() const
+	{
+		return IsVekTar(m_id);
+	}
+
+	inline static bool IsVekTar(quint32 empireId)
+	{
+		return empireId == VEKTAR_Empire;
+	}
+
+	inline static bool IsAIEmpire(quint32 empireId)
+	{
+		return IsPirate(empireId) || IsVekTar(empireId);
+	}
+
 	// Returns true for pirate empires that are ready for encounters. They will have preferred spacecraft and building designs that
 	// are ready for generating encounters.
 	bool IsPirateReady() const;
@@ -1397,6 +1424,20 @@ public:	// Methods
 	{
 		return m_ScPrefs;
 	}
+
+	const AuNameListChoices& NameLists() const
+	{
+		return m_NameLists;
+	}
+
+	bool SetNameList(AuNameListChoices::LEVEL level, quint64 placeId, const AuNameListRef& ref)
+	{
+		return m_NameLists.Set(level, placeId, ref);
+	}
+
+	QByteArray NameListsBlob() const;
+
+	void SetNameListsBlob(const QByteArray& blob);
 
 	// Returns preferred blueprints to use when constructing a spacecraft for 'role'.
 	// Defaults are the AuScPrefs static defaults.

@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auutil.h,v 1.5 2022/02/19 18:42:27 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -31,7 +32,7 @@ public:
 
 	static inline const QString LoginMasterName()
 	{
-		return QString("Login.Hazeron.net");
+		return QString("login.openshores.net");
 	}
 
 	static inline quint16 LoginMasterPort()
@@ -49,7 +50,7 @@ public:
 
 	static inline QString MailMasterName()
 	{
-		return QString("Mail.Hazeron.net");
+		return QString("mail.openshores.net");
 	}
 
 	// 'keyBase' != 0 is used to muddle the version-based key.
@@ -89,9 +90,11 @@ public:
 
 	static int ReadPacketSize(QDataStream& in, quint32& pktSize, int& pktSizeBytesLeft);
 
+	static bool KeepReading(QTcpSocket& socket, qint64& leftOver);
+
 	static inline QString SceneMasterName()
 	{
-		return QString("Scene.Hazeron.net");
+		return QString("scene.openshores.net");
 	}
 
 	static inline quint16 SceneMasterPort()

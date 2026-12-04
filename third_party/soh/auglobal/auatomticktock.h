@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auatomticktock.h,v 1.22 2022/04/25 15:48:42 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -11,6 +12,9 @@
 #include "augloballib.h"
 #include "auid.h"
 #include <QHash>
+#include <QMutex>
+#include <queue>
+#include <vector>
 
 class AUGLOBAL_DLL AuAtomTicker
 {
@@ -397,6 +401,7 @@ private:
 	mutable QMutex						m_AtomLock;				// Guards the assigned atom in the root data.
 	quint8								m_AtomType;				// DaAtom::Type.
 	unsigned int						m_DesiredCycleMs;		// Desired ms between process cycles. i.e. Tick/Tock calls.
+	qint64								m_QueuedDue;
 	AuElapsedTimer						m_LastProc;				// Last time the atom's Tick or Tock function was called.
 	bool								m_Released;				// True prevents locking.
 	AuId								m_SystemId;				// Solar system containing m_AtomId.
@@ -414,6 +419,7 @@ public:	// Constructors
 		m_AtomId = atomId;
 		m_AtomType = atomType;
 		m_DesiredCycleMs = desiredCycleMs;
+		m_QueuedDue = -1;
 		m_Released = false;
 		m_SystemId = systemId;
 		memset(m_tickTimes, 0, sizeof(m_tickTimes));
@@ -425,6 +431,7 @@ public:	// Constructors
 	{
 		m_AtomType = 0;
 		m_DesiredCycleMs = 1000;
+		m_QueuedDue = -1;
 		m_Released = false;
 		memset(m_tickTimes, 0, sizeof(m_tickTimes));
 		m_tickToTime = 0;
@@ -440,6 +447,7 @@ public:	// Constructors
 		m_AtomId = c.m_AtomId;
 		m_AtomType = c.m_AtomType;
 		m_DesiredCycleMs = c.m_DesiredCycleMs;
+		m_QueuedDue = c.m_QueuedDue;
 		m_Released = c.m_Released;
 		m_LastProc = c.m_LastProc;
 		m_SystemId = c.m_SystemId;
@@ -454,6 +462,7 @@ public:	// Operators
 		m_AtomId = c.m_AtomId;
 		m_AtomType = c.m_AtomType;
 		m_DesiredCycleMs = c.m_DesiredCycleMs;
+		m_QueuedDue = c.m_QueuedDue;
 		m_Released = c.m_Released;
 		m_LastProc = c.m_LastProc;
 		m_SystemId = c.m_SystemId;
@@ -528,6 +537,24 @@ public:	// Methods
 				maxtime = m_tickTimes[it];
 		m_tickLock.unlock();
 		return maxtime;
+	}
+
+	inline qint64 MsUntilReady() const
+	{
+		if(!m_LastProc.isValid())
+			return 0;
+		qint64 left = (qint64)DesiredCycleMs() - m_LastProc.elapsed();
+		return left > 0 ? left : 0;
+	}
+
+	inline qint64 QueuedDue() const
+	{
+		return m_QueuedDue;
+	}
+
+	inline void SetQueuedDue(qint64 due)
+	{
+		m_QueuedDue = due;
 	}
 
 	inline void SetDesiredCycleMs(unsigned int desiredCycleMs)
@@ -622,9 +649,27 @@ private:
 
 class AUGLOBAL_DLL AuAtomTockerHash : public QHash<AuId, AuAtomTocker>
 {
+private:
+	typedef std::pair<qint64, AuId> DueEntry;
+	struct DueLater
+	{
+		inline bool operator()(const DueEntry& a, const DueEntry& b) const
+		{
+			return a.first > b.first;
+		}
+	};
+	mutable QMutex						m_DueLock;
+	mutable std::priority_queue<DueEntry, std::vector<DueEntry>, DueLater> m_Due;
+	mutable qint64						m_DueSweepMs;
+
+	static qint64 DueNowMs();
+	void DuePush(AuAtomTocker& tocker, qint64 due) const;
+	bool LockNextAtomDue(AuId& atomId, AuId& systemId) const;
+
 public:
 	inline AuAtomTockerHash()
 	{
+		m_DueSweepMs = 0;
 	}
 
 	inline ~AuAtomTockerHash()
@@ -636,7 +681,10 @@ public:
 	{
 		if(contains(atomId))
 			return;						// Whoa! Something is wrong.
-		insert(atomId, AuAtomTocker(atomId, atomType, systemId, desiredCycleMs));
+		iterator added = insert(atomId, AuAtomTocker(atomId, atomType, systemId, desiredCycleMs));
+		m_DueLock.lock();
+		DuePush(*added, DueNowMs());
+		m_DueLock.unlock();
 	}
 
 	// Locks the 'atomId' tocker.
@@ -701,6 +749,12 @@ public:
 			return false;
 		((AuAtomTocker&)(*api)).SetSystemId(systemId);
 		((AuAtomTocker&)(*api)).SetDesiredCycleMs(desiredCycleMs);
+		AuAtomTocker& tocker = (AuAtomTocker&)(*api);
+		qint64 due = DueNowMs() + tocker.MsUntilReady();
+		m_DueLock.lock();
+		if(tocker.QueuedDue() < 0 || due + 20 < tocker.QueuedDue())
+			DuePush(tocker, due);
+		m_DueLock.unlock();
 		return true;
 	}
 };

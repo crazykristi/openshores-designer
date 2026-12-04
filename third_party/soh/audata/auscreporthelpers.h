@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscreporthelpers.h,v 1.6 2022/04/08 14:45:23 build Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -27,6 +28,7 @@ public:
 		DOOR_InteriorLift,				// Door between interior space and turbo lift.
 		DOOR_HullLift,					// Door between exterior space and turbo lift.
 		DOOR_Launcher,					// Door between launch tube interior space and exterior space.
+		DOOR_Decor,
 	};
 
 private:
@@ -160,6 +162,11 @@ public:	// Methods
 	bool IsAutomaticDoor() const;
 
 	bool IsClosed() const;
+
+	inline bool IsDecorDoor() const
+	{
+		return DoorType() == DOOR_Decor;
+	}
 
 	inline bool IsHullDoor() const
 	{
@@ -302,6 +309,8 @@ public:	// Methods
 			return 0;
 		return (*di).State();
 	}
+
+	bool IsDecorDoor(quint16 doorId) const;
 
 	bool IsDoorJammed(quint16 doorId) const;
 

@@ -1,12 +1,15 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: auscparts.h,v 1.274 2022/02/19 18:19:16 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #ifndef AuScParts_H
 #define AuScParts_H
 
+#include <memory>
+#include <QSet>
 #include "audata.h"
 #include "augleffects.h"
 #include "auid.h"
@@ -43,6 +46,10 @@ class QSqlDatabase;
 class QSqlQuery;
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+class AuScOldPlan;
+struct AuOldPlanModel;
+namespace OldShip { struct Design; }
 
 class AUDATA_DLL AuScPathSeg
 {
@@ -317,11 +324,22 @@ inline QDataStream& operator>>(QDataStream& in, AuScPathSegList& o)
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+struct AuScSpot
+{
+	quint16								m_PartId;
+	COMMODITYID							m_Commodity;
+	quint8								m_Switch;
+	QString								m_Group;
+	AuMatrix4x4							m_Position;
+};
+
 // Key is a unique identifier for each part.
 class AUDATA_DLL AuScParts : public QHash<quint16, AuScPart*>
 {
 private:
 	quint16								m_PartId;				// Starting point for finding the next part id. Not stored.
+	QSet<quint16>						m_Generated;
+	QSet<quint16>						m_Refilled;
 
 public:	// Constructors
 	AuScParts();
@@ -335,6 +353,8 @@ public:	// Operators
 	void operator>>(QDataStream& out) const;
 
 	void operator<<(QDataStream& in);
+
+	bool ShareFaces(const QString& key, QString& error);
 
 	const AuScParts& operator=(const AuScParts& c);
 
@@ -531,6 +551,13 @@ public:	// Methods
 
 	// 'pixel' is in OpenGL projected viewport coords, i.e. (-1,-1, to 1,1 with 0,0 at center of screen).
 	// Returns partId that is found.
+	quint16 FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc=0) const;
+
+	quint16 FindCenterAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& partIds,
+			AuPoint* snapLoc=0) const;
+
+	// 'pixel' is in OpenGL projected viewport coords, i.e. (-1,-1, to 1,1 with 0,0 at center of screen).
+	// Returns partId that is found.
 	quint16 FindEdgeAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc=0) const;
 
 	quint16 FindEdgeAtPixel(const AuMatrix4x4& mvp, const QPointF& pixel, const AuScSelection& partIds, AuPoint* snapLoc=0) const;
@@ -643,6 +670,38 @@ public:	// Methods
 	// This is a gruesome function. Cache the result, please.
 	quint32 HullVolume() const;
 
+	const AuScOldPlan* OldPlan() const;
+
+	const AuScOldPlan* LooksPlan() const;
+
+	void ExpandPlan();
+
+	bool PlanWaits() const;
+
+	static void SetPlanPutOff(bool putOff);
+
+	inline bool HasGenerated() const
+	{
+		return !m_Generated.isEmpty();
+	}
+
+	inline bool IsGenerated(quint16 partId) const
+	{
+		return m_Generated.contains(partId);
+	}
+
+	void SetGenerated(quint16 partId);
+
+	inline bool IsRefilled(quint16 partId) const
+	{
+		return m_Refilled.contains(partId);
+	}
+
+	void SetRefilled(quint16 partId);
+
+	typedef bool (*PlanExpander)(AuScParts& parts);
+	static void SetPlanExpander(PlanExpander expander);
+
 	quint32 HullVolume(QProgressDialog& progress) const;
 
 	// Fills 'partIds' with the ids of all parts.
@@ -729,6 +788,12 @@ public:	// Methods
 	void ListRoomNames(QStringList& roomNames) const;
 
 	void LivestockPostLocs(QHash<quint16, AuPoint>& locs) const;
+
+	void ItemSpots(QList<AuScSpot>& spots) const;
+
+	void VehicleSpots(QList<AuScSpot>& spots) const;
+
+	void VehicleSpots(COMMODITYID cid, QList<AuMatrix4x4>& spots) const;
 
 	void LivestockPosts(AuScPartSet& posts) const;
 
@@ -977,8 +1042,8 @@ public:	// Methods
 	// architects of parts that were not created by 'id'. See corresponding ClearArchitectForFileSave function.
 	void SetArchitectAfterFileLoad(const AuId& id, const QString& name);
 
-	bool SetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState initLocked,
-			Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged);
+	bool SetDoorProperties(const AuScSelection& sel, Qt::CheckState isAutomatic, Qt::CheckState isDecor,
+			Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle, AuScParts& partsChanged);
 
 	bool SetFaceOpacity(const AuScSelection& sel, float opacity, AuScParts& partsChanged);
 
@@ -1317,6 +1382,9 @@ public:
 		Part_LightLens,
 		Part_BerthName,
 		Part_BuildZone,
+		Part_ItemSpot = 92,
+		Part_VehicleSpot,
+		Part_OldPlan,
 		PART_Count							// LAST ITEM MUST BE <= 255
 	};
 
@@ -1583,6 +1651,8 @@ public:	// Methods
 	// Returns the geometric center of this part.
 	virtual AuPoint Center() const = 0;
 
+	double CenterDistance(const AuMatrix4x4& mvp, const QPointF& pixel, AuPoint* snapLoc) const;
+
 	// Return false if this part is a void that has a non-planar face.
 	virtual bool CheckVoidFacesPlanar() const
 	{
@@ -1768,6 +1838,11 @@ public:	// Methods
 		Q_UNUSED(terN);
 		Q_UNUSED(stopM);
 		return loc;
+	}
+
+	virtual void FaceLists(QList<AuScFaceList*>& lists)
+	{
+		Q_UNUSED(lists);
 	}
 
 	virtual void Faces(AuScFaceList& faces) const
@@ -2136,6 +2211,11 @@ public:	// Methods
 		return false;
 	}
 
+	virtual bool IsDecorDoor() const
+	{
+		return false;
+	}
+
 	virtual bool IsDoor() const
 	{
 		return false;
@@ -2341,6 +2421,21 @@ public:	// Methods
 	virtual bool IsLivestockPost() const
 	{
 		return false;
+	}
+
+	virtual bool IsItemSpot() const
+	{
+		return false;
+	}
+
+	virtual bool IsVehicleSpot() const
+	{
+		return false;
+	}
+
+	virtual COMMODITYID SpotCommodity() const
+	{
+		return CID_Invalid;
 	}
 
 	virtual bool IsLocked() const
@@ -2871,10 +2966,11 @@ public:	// Methods
 		Q_UNUSED(switch2);
 	}
 
-	virtual void SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft,
-			Qt::CheckState remoteVehicle)
+	virtual void SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState isDecor, Qt::CheckState initLocked,
+			Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle)
 	{
 		Q_UNUSED(isAutomatic);
+		Q_UNUSED(isDecor);
 		Q_UNUSED(initLocked);
 		Q_UNUSED(remoteSpacecraft);
 		Q_UNUSED(remoteVehicle);
@@ -3343,6 +3439,8 @@ class AUDATA_DLL AuScMeshBase : public AuScPart
 {
 protected:
 	AuScFaceList						m_Faces;
+
+	virtual void FaceLists(QList<AuScFaceList*>& lists);
 
 public:	// Constructors
 	AuScMeshBase();
@@ -4100,10 +4198,16 @@ protected:
 	quint8								m_State;				// Current state.
 	QHash<quint8, AuScFaceList>			m_StateMeshes;			// A different mesh for each state.
 
+	virtual void FaceLists(QList<AuScFaceList*>& lists);
+
 public:	// Constructors
 	AuScStatePart();
 	AuScStatePart(const AuScStatePart& c);
 	AuScStatePart(const AuScStatePart& c, const AuScSelectInfo& selInfo);
+
+	bool HasStateFaces() const;
+
+	void StripStateMeshes();
 
 public:	// Operators
 	virtual void operator>>(QDataStream& out) const;
@@ -4382,6 +4486,9 @@ public:
 		DOOR_Lift,						// Lift doors access a lift stop.
 		DOOR_HullLift,					// Hull doors connect the inside to the outside. This one accesses a lift stop.
 		DOOR_Hull,						// Hull doors connect the inside to the outside.
+		DOOR_Decor,
+		DOOR_DecorAutomatic,
+		DOOR_ACCESS_Count
 	};
 
 	enum DOOR_BIT
@@ -4476,7 +4583,12 @@ public:	// Methods
 
 	virtual bool IsAutomaticDoor() const
 	{
-		return m_Access == DOOR_Automatic;
+		return m_Access == DOOR_Automatic || m_Access == DOOR_DecorAutomatic;
+	}
+
+	virtual bool IsDecorDoor() const
+	{
+		return m_Access == DOOR_Decor || m_Access == DOOR_DecorAutomatic;
 	}
 
 	inline bool IsClosed() const
@@ -4521,10 +4633,9 @@ public:	// Methods
 		return m_DoorBits & DOORBIT_RemoteVehicle;
 	}
 
-	// A door with a name is implicitly a turbo lift door.
 	virtual bool IsTurboLiftDoor() const
 	{
-		return !m_StopName.isEmpty();
+		return !m_StopName.isEmpty() && !IsDecorDoor();
 	}
 
 	virtual void ListComponents(DeProcessComponentArray& pc, STREAMLINE streamline, float armor, COMMODITYID hullMaterial) const;
@@ -4544,8 +4655,8 @@ public:	// Methods
 
 	virtual void SetDoorOpLocs(const AuPoint& switch1, const AuPoint& switch2);
 
-	virtual void SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState initLocked, Qt::CheckState remoteSpacecraft,
-			Qt::CheckState remoteVehicle);
+	virtual void SetDoorProperties(Qt::CheckState isAutomatic, Qt::CheckState isDecor, Qt::CheckState initLocked,
+			Qt::CheckState remoteSpacecraft, Qt::CheckState remoteVehicle);
 
 	virtual void SetHullDoor(bool hullDoor);
 
@@ -4568,6 +4679,8 @@ public:	// Methods
 
 	virtual QString StopName() const
 	{
+		if(IsDecorDoor())
+			return QString();
 		return m_StopName;
 	}
 
@@ -8470,6 +8583,227 @@ public:	// Methods
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+class AUDATA_DLL AuScItemSpot : public AuScIcon
+{
+public:
+	enum SWITCH
+	{
+		Switch_Off,
+		Switch_On,
+		Switch_None,
+	};
+
+private:
+	quint16								m_Commodity;
+	double								m_Rotation;
+	quint8								m_Switch;
+
+public:	// Constructors
+	AuScItemSpot();
+	AuScItemSpot(const AuScItemSpot& c);
+	AuScItemSpot(const AuScItemSpot& c, const AuScSelectInfo& selInfo);
+
+public:	// Operators
+	virtual void operator>>(QDataStream& out) const;
+	virtual void operator<<(QDataStream& in);
+	virtual bool operator==(const AuScPart& c) const;
+
+public:	// Methods
+	virtual AuScPart* Clone() const;
+
+	virtual AuScPart* CloneParts(const AuScSelectInfo& selInfo) const;
+
+	inline COMMODITYID Commodity() const
+	{
+		return (COMMODITYID)m_Commodity;
+	}
+
+	virtual double IconBack() const;
+	virtual double IconFore() const;
+	virtual double IconLeft() const;
+	virtual double IconRight() const;
+
+	virtual bool IsItemSpot() const
+	{
+		return true;
+	}
+
+	virtual bool IsValid() const;
+
+	virtual quint64 MemoryUsage() const;
+
+	virtual AuMatrix4x4 PositionMatrix() const;
+
+	inline double Rotation() const
+	{
+		return m_Rotation;
+	}
+
+	virtual QString SelectedDesc(const AuScParts& parts) const;
+
+	inline void SetCommodity(COMMODITYID cid)
+	{
+		m_Commodity = (quint16)cid;
+	}
+
+	inline void SetRotation(double rot)
+	{
+		m_Rotation = rot;
+	}
+
+	inline void SetSwitch(SWITCH sw)
+	{
+		m_Switch = sw;
+	}
+
+	virtual bool Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc, const AuDoorStateHash& doorStates,
+			const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, AuPoint& sightSurfaceNormal) const;
+
+	virtual COMMODITYID SpotCommodity() const
+	{
+		return Commodity();
+	}
+
+	inline SWITCH Switch() const
+	{
+		return m_Switch <= Switch_None ? (SWITCH)m_Switch : Switch_None;
+	}
+
+	static QString SwitchName(SWITCH sw);
+
+	virtual PART_TYPE Type() const
+	{
+		return TypeStatic();
+	}
+
+	virtual QString TypeIcon() const;
+
+	virtual QString TypeName() const;
+
+	inline static PART_TYPE TypeStatic()
+	{
+		return Part_ItemSpot;
+	}
+
+	virtual void Update(const AuScPart& part)
+	{
+		try
+		{
+			const AuScItemSpot& c = dynamic_cast<const AuScItemSpot&>(part);
+			m_Commodity = c.m_Commodity;
+			m_Rotation = c.m_Rotation;
+			m_Switch = c.m_Switch;
+			AuScIcon::Update(part);
+		}
+		catch(const bad_cast&)
+		{
+			// dynamic_cast failed
+		}
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+class AUDATA_DLL AuScVehicleSpot : public AuScIcon
+{
+	quint16								m_Commodity;
+	double								m_Rotation;
+
+public:	// Constructors
+	AuScVehicleSpot();
+	AuScVehicleSpot(const AuScVehicleSpot& c);
+	AuScVehicleSpot(const AuScVehicleSpot& c, const AuScSelectInfo& selInfo);
+
+public:	// Operators
+	virtual void operator>>(QDataStream& out) const;
+	virtual void operator<<(QDataStream& in);
+	virtual bool operator==(const AuScPart& c) const;
+
+public:	// Methods
+	virtual void BuildingCursorSegments(AuPointArray& edges) const;
+
+	virtual AuScPart* Clone() const;
+
+	virtual AuScPart* CloneParts(const AuScSelectInfo& selInfo) const;
+
+	inline COMMODITYID Commodity() const
+	{
+		return (COMMODITYID)m_Commodity;
+	}
+
+	virtual double IconBack() const;
+	virtual double IconFore() const;
+	virtual double IconLeft() const;
+	virtual double IconRight() const;
+
+	virtual bool IsValid() const;
+
+	virtual bool IsVehicleSpot() const
+	{
+		return true;
+	}
+
+	virtual quint64 MemoryUsage() const;
+
+	virtual AuMatrix4x4 PositionMatrix() const;
+
+	inline double Rotation() const
+	{
+		return m_Rotation;
+	}
+
+	virtual QString SelectedDesc(const AuScParts& parts) const;
+
+	inline void SetCommodity(COMMODITYID cid)
+	{
+		m_Commodity = (quint16)cid;
+	}
+
+	inline void SetRotation(double rot)
+	{
+		m_Rotation = rot;
+	}
+
+	virtual bool Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc, const AuDoorStateHash& doorStates,
+			const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, AuPoint& sightSurfaceNormal) const;
+
+	virtual COMMODITYID SpotCommodity() const
+	{
+		return Commodity();
+	}
+
+	virtual PART_TYPE Type() const
+	{
+		return TypeStatic();
+	}
+
+	virtual QString TypeIcon() const;
+
+	virtual QString TypeName() const;
+
+	inline static PART_TYPE TypeStatic()
+	{
+		return Part_VehicleSpot;
+	}
+
+	virtual void Update(const AuScPart& part)
+	{
+		try
+		{
+			const AuScVehicleSpot& c = dynamic_cast<const AuScVehicleSpot&>(part);
+			m_Commodity = c.m_Commodity;
+			m_Rotation = c.m_Rotation;
+			AuScIcon::Update(part);
+		}
+		catch(const bad_cast&)
+		{
+			// dynamic_cast failed
+		}
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
 class AUDATA_DLL AuScSpaceVehicleParkingSpot : public AuScIcon
 {
 public:	// Constructors
@@ -11146,6 +11480,8 @@ class AUDATA_DLL AuScVoid : public AuScPart
 {
 protected:
 	AuScFaceList						m_Faces;
+
+	virtual void FaceLists(QList<AuScFaceList*>& lists);
 	quint16								m_PartId;				// Associated part, e.g. turbo lift, door.
 	quint8								m_PartState;			// Associated part state, e.g. turbo lift, door.
 
@@ -12091,6 +12427,8 @@ class AUDATA_DLL AuScBarrier : public AuScPart
 {
 protected:
 	AuScFaceList						m_Faces;
+
+	virtual void FaceLists(QList<AuScFaceList*>& lists);
 	quint16								m_PartId;				// Associated part, e.g. turbo lift, door.
 	quint8								m_PartState;			// Associated part state, e.g. turbo lift, door.
 	AuScSilhouette3d					m_Silhouette;			// Used by IsPathBlocked test.
@@ -13291,6 +13629,187 @@ public:	// Methods
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // Berth name decal shows the name of the occupant of the associated berth.
+
+class AUDATA_DLL AuScOldPlan : public AuScIcon
+{
+	QByteArray							m_Ship;
+	AuPoint								m_Offset;
+	QHash<qint32, quint16>				m_DoorParts;
+	QStringList							m_RoomNames;
+	QByteArray							m_RoomAccess;
+	bool								m_Compact;
+	quint32								m_HullVolume;
+	AuPoint								m_HullMin;
+	AuPoint								m_HullMax;
+	AuPoint								m_ModelMin;
+	AuPoint								m_ModelMax;
+	QByteArray							m_RoomSunlit;
+	QByteArray							m_RoomLight;
+	bool								m_Expanded;
+	bool								m_LooksOnly;
+
+	std::shared_ptr<const OldShip::Design>	m_Design;
+	std::shared_ptr<const AuOldPlanModel>	m_Model;
+
+public:
+	AuScOldPlan();
+	AuScOldPlan(const AuScOldPlan& c);
+	AuScOldPlan(const AuScOldPlan& c, const AuScSelectInfo& selInfo);
+
+public:
+	virtual void operator>>(QDataStream& out) const;
+
+	virtual void operator<<(QDataStream& in);
+
+	virtual bool operator==(const AuScPart& c) const;
+
+public:
+	virtual AuScPart* Clone() const;
+
+	virtual AuScPart* CloneParts(const AuScSelectInfo& selInfo) const;
+
+	inline const OldShip::Design* Design() const
+	{
+		return m_Design.get();
+	}
+
+	inline const QHash<qint32, quint16>& DoorParts() const
+	{
+		return m_DoorParts;
+	}
+
+	virtual bool HullExtents(AuPoint& min, AuPoint& max) const;
+
+	virtual bool HullExtents(quint16 partId, AuPoint& min, AuPoint& max, const AuLandingGearStateHash& landingGearStates) const;
+
+	inline quint32 HullVolume() const
+	{
+		return m_HullVolume;
+	}
+
+	static quint32 FlatHullVolume(const OldShip::Design& design);
+
+	virtual double IconBack() const;
+
+	virtual double IconFore() const;
+
+	virtual double IconLeft() const;
+
+	virtual double IconRight() const;
+
+	inline bool IsCompact() const
+	{
+		return m_Compact;
+	}
+
+	inline bool IsExpanded() const
+	{
+		return m_Expanded;
+	}
+
+	inline bool IsLooksOnly() const
+	{
+		return m_LooksOnly;
+	}
+
+	virtual quint64 MemoryUsage() const;
+
+	inline const AuOldPlanModel* Model() const
+	{
+		return m_Model.get();
+	}
+
+	virtual bool ModelExtents(AuPoint& min, AuPoint& max) const;
+
+	inline const AuPoint& Offset() const
+	{
+		return m_Offset;
+	}
+
+	virtual GLuint OwnTexture(AuGLEffects& re) const;
+
+	virtual QString SelectedDesc(const AuScParts& parts) const;
+
+	HOLD_ACCESS RoomAccess(int index) const;
+
+	int RoomIndexOfName(const QString& roomName) const;
+
+	bool RoomIsSunlit(int index) const;
+
+	quint8 RoomLight(int index) const;
+
+	QString RoomName(int index) const;
+
+	void SetCompact(quint32 hullVolume, const AuPoint& hullMin, const AuPoint& hullMax, const AuPoint& modelMin,
+			const AuPoint& modelMax, const QByteArray& roomSunlit, const QByteArray& roomLight);
+
+	inline void SetExpanded(bool expanded)
+	{
+		m_Expanded = expanded;
+	}
+
+	inline void SetLooksOnly(bool looksOnly)
+	{
+		m_LooksOnly = looksOnly;
+	}
+
+	bool SetPlan(const QByteArray& ship, const AuPoint& offset, const QHash<qint32, quint16>& doorParts,
+			const QStringList& roomNames, const QByteArray& roomAccess);
+
+	inline const QByteArray& Ship() const
+	{
+		return m_Ship;
+	}
+
+	virtual bool Sight(quint16 partId, const AuPoint& eyeLoc, AuPoint& sightLoc, const AuDoorStateHash& doorStates,
+			const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, AuPoint& sightSurfaceNormal) const;
+
+	virtual PART_TYPE Type() const
+	{
+		return TypeStatic();
+	}
+
+	virtual QString TypeIcon() const;
+
+	virtual QString TypeName() const;
+
+	inline static PART_TYPE TypeStatic()
+	{
+		return Part_OldPlan;
+	}
+
+	virtual void Update(const AuScPart& part)
+	{
+		try
+		{
+			const AuScOldPlan& c = dynamic_cast<const AuScOldPlan&>(part);
+			m_Ship = c.m_Ship;
+			m_Offset = c.m_Offset;
+			m_DoorParts = c.m_DoorParts;
+			m_RoomNames = c.m_RoomNames;
+			m_RoomAccess = c.m_RoomAccess;
+			m_Compact = c.m_Compact;
+			m_HullVolume = c.m_HullVolume;
+			m_HullMin = c.m_HullMin;
+			m_HullMax = c.m_HullMax;
+			m_ModelMin = c.m_ModelMin;
+			m_ModelMax = c.m_ModelMax;
+			m_RoomSunlit = c.m_RoomSunlit;
+			m_RoomLight = c.m_RoomLight;
+			m_LooksOnly = c.m_LooksOnly;
+			m_Design = c.m_Design;
+			m_Model = c.m_Model;
+			AuScIcon::Update(part);
+		}
+		catch(const bad_cast&)
+		{
+		}
+	}
+
+private:
+	void GuardHullVolume();
+	void ParsePlan();
+};
 
 class AUDATA_DLL AuScBerthName : public AuScScreen
 {

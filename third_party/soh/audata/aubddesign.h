@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubddesign.h,v 1.62 2022/05/04 23:30:14 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -10,6 +11,7 @@
 #include "audesign.h"
 #include "aubdmodules.h"
 #include "dbindustry.h"
+#include <QSet>
 
 class AuBdReport;
 class AuDoorStateHash;
@@ -35,7 +37,7 @@ friend class AuBdDesignHash;
 private:
 	// Design Properties
 	quint32								m_HullVolume;			// Calculated from parts and stored for speed. Takes along time.
-	quint8								m_IndustryId;			// INDUSTRYID enum intended for this design. Not a restriction.
+	QSet<INDUSTRYID>					m_IntendedIndustries;
 	AuBdModules							m_Modules;
 	AuScParts*							m_Parts;
 	quint8								m_Structure;			// BUILDING_STRUCTURE enum
@@ -156,8 +158,9 @@ public:	// Methods
 	}
 
 	// Projectors determines the number of energy weapons that can be fired simultaneously from an energy weapon bay.
-	static inline quint32 BayWeaponProjectors(quint32 weaponCuFt)
+	static inline quint32 BayWeaponProjectors(double weaponCuFt)
 	{
+		weaponCuFt = floor(weaponCuFt);
 		if(!weaponCuFt)
 			return 0;
 		double weaponUnits = weaponCuFt / 256.;
@@ -165,8 +168,9 @@ public:	// Methods
 	}
 
 	// Launchers determines the number of missiles or rockets that can be launched simultaneously from a weapon launcher bay.
-	static inline quint32 BayWeaponLaunchers(quint32 weaponCuFt)
+	static inline quint32 BayWeaponLaunchers(double weaponCuFt)
 	{
+		weaponCuFt = floor(weaponCuFt);
 		if(!weaponCuFt)
 			return 0;
 		double weaponUnits = weaponCuFt / 256.;
@@ -407,9 +411,16 @@ public:	// Methods
 	// Returns id of build zone, if the 3D location of 'loc' falls ABOVE any of my build zone meshes.
 	quint16 InBuildZone(const AuPoint& loc) const;
 
-	inline INDUSTRYID IndustryId() const
+	INDUSTRYID IndustryId() const;
+
+	inline const QSet<INDUSTRYID>& IntendedIndustries() const
 	{
-		return (INDUSTRYID)m_IndustryId;
+		return m_IntendedIndustries;
+	}
+
+	inline bool IsIntendedFor(INDUSTRYID iid) const
+	{
+		return m_IntendedIndustries.contains(iid);
 	}
 
 	bool IsInsideHull(const AuPoint& loc, const AuDoorStateHash& doorStates, const AuLiftHash& liftStops) const;
@@ -736,6 +747,8 @@ public:	// Methods
 	}
 
 	void SetIndustryId(INDUSTRYID iid);
+
+	void SetIntendedIndustries(const QSet<INDUSTRYID>& industries);
 
 	inline void SetLifeSupportModule(COMMODITYID cid)
 	{

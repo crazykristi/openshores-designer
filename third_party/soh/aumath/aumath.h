@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aumath.h,v 1.10 2022/02/19 18:38:00 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -44,6 +45,47 @@ public:
 #define	ACOS(x)		(double)((x) > 1.0 ? 0.0 : (x) < -1.0 ? PI : acos((double)(x)))
 #define FROUND(val,rndval) ((int)((val + (val > 0.0 ? 0.5*rndval : -0.5*rndval))/rndval))*rndval
 
+inline double UnwindAngle(double angle)
+{
+	if(angle >= -PI && angle <= PI)
+		return angle;
+
+	double uang;
+	if(angle >= -PI*2 && angle <= PI*2)
+		uang = angle;
+	else
+	{
+		double integ;
+		uang = modf(angle/(PI*2), &integ) * (PI*2);
+	}
+
+	if(uang > PI)
+		return uang - PI*2;
+	else if(uang < -PI)
+		return uang + PI*2;
+	return uang;
+}
+
+inline double UnwindAnglePositive(double angle)
+{
+	if(angle >= 0)
+	{
+		if(angle <= PI*2)
+			return angle;
+	}
+	else
+	{
+		if(angle >= -PI*2)
+			return angle + PI*2;
+	}
+
+	double integ;
+	double uang = modf(angle/(PI*2), &integ) * PI*2;
+	if(uang < 0)
+		return uang + PI*2;
+	return uang;
+}
+
 // float versions
 #ifdef PIf
 #	undef PIf
@@ -55,6 +97,47 @@ public:
 #define RAD2GRADf	(50.f/PIf)
 #define	ACOSf(x)	(float)((x) > 1.f ? 0.f : (x) < -1.f ? PIf : acosf((float)(x)))
 #define FROUNDf(val,rndval) ((int)((val + (val > 0.f ? 0.5f*rndval : -0.5f*rndval))/rndval))*rndval
+
+inline float UnwindAngleF(float angle)
+{
+	if(angle >= -PIf && angle <= PIf)
+		return angle;
+
+	float uang;
+	if(angle >= -PIf*2 && angle <= PIf*2)
+		uang = angle;
+	else
+	{
+		float integ;
+		uang = modff(angle/(PIf*2), &integ) * PIf*2;
+	}
+
+	if(uang > PIf)
+		return uang - PIf*2;
+	else if(uang < -PIf)
+		return uang + PIf*2;
+	return uang;
+}
+
+inline float UnwindAnglePositiveF(float angle)
+{
+	if(angle >= 0)
+	{
+		if(angle <= PIf*2)
+			return angle;
+	}
+	else
+	{
+		if(angle >= -PIf*2)
+			return angle + PIf*2;
+	}
+
+	float integ;
+	float uang = modff(angle/(PIf*2), &integ) * PIf*2;
+	if(uang < 0)
+		return uang + PIf*2;
+	return uang;
+}
 
 #define RANDOM(imin,imax)	(imin+rand()%(imax-imin+1))	// calculate a random number between imin and imax, inclusively
 #define RANDOM_INTERVAL		(RANDOM(50,150))	// return random range for status update

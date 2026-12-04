@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: autriangle.h,v 1.20 2022/02/19 18:38:09 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -51,8 +52,7 @@ public:
 
 		// Find the exact intersection with the plane of the triangle.
 		AuPlane fp(m_V0, m_V2 - m_V0, m_V1 - m_V0);				// Infinite plane through the triangle. Clockwise orientation.
-		AuLine fl(loc.x,loc.y,loc.z, 0,0,1);					// Infinite line along the Z axis.
-		if(!fp.LineIntersection(fl, intersect))
+		if(!fp.LineIntersection(loc, AuPoint(0,0,1), intersect))
 			return false;										// The line does not intersect the plane.
 
 		return true;
@@ -70,8 +70,7 @@ public:
 
 		// Find the exact intersection with the plane of the triangle.
 		AuPlane fp(m_V0, m_V2 - m_V0, m_V1 - m_V0);				// Infinite plane through the triangle. Clockwise orientation.
-		AuLine fl(loc.x,loc.y,loc.z, 0,0,1);					// Infinite line along the Z axis.
-		if(!fp.LineIntersection(fl, intersect))
+		if(!fp.LineIntersection(loc, AuPoint(0,0,1), intersect))
 			return false;										// The line does not intersect the plane.
 
 		// Caller wants to know the normal to the plane.

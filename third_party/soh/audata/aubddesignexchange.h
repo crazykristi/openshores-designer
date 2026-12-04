@@ -1,6 +1,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // $Id: aubddesignexchange.h,v 1.28 2022/02/19 18:18:51 daveh Exp $
 // Copyright (c) 2022 Hazeron Freehold LLC
+// Portions copyright (c) 2026 OpenShores
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
@@ -11,6 +12,7 @@
 #include "auid.h"
 #include "autime.h"
 #include "dbindustry.h"
+#include <QSet>
 
 class AuBdReport;
 class AuExchangeBlueprintRatings;
@@ -115,9 +117,12 @@ public:	// Methods
 	// Returns 0 if ok. Returns reason code if not.
 	int IndustryCanUse(const DbIndustry& ind) const;
 
-	// Returns the industry for which the blueprint was intended. It could be used for other industries.
 	// Returns IID_None if the intended use for the blueprint was not specified.
 	INDUSTRYID IndustryId() const;
+
+	const QSet<INDUSTRYID>& IntendedIndustries() const;
+
+	bool IsIntendedFor(INDUSTRYID iid) const;
 
 	// Returns homes and jobs when this blueprint is used for a specific industry.
 	// 'manufacturingJobs' are those that can actually run a manufacturing process to make something.

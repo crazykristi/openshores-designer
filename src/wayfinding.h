@@ -1,0 +1,47 @@
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+// shipgen - wayfinding (#29): direction signs and "you are here" deck plans
+// on the walls by every lift door, ladder and stair, in the console style.
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+//
+// Each place gets up to two panels on the nearest free wall of its room:
+//   a direction sign: "DECK n" over rows of an arrow and a name (bridge,
+//     engineering, sick bay, ...), each arrow along the shortest walk on the
+//     deck from the sign, through rooms and doors as drawn;
+//   a plan of the deck turned so that the way the reader faces is up, with
+//     a glowing marker where they stand.
+// The lettering is our own pixel font (no system fonts, so the command line
+// and Windows builds draw the same). Every picture is one atlas image in one
+// free texture slot, as the console pictures are; identical deck plans share
+// one picture.
+
+#ifndef SHIPGEN_WAYFINDING_H
+#define SHIPGEN_WAYFINDING_H
+
+#include <QImage>
+#include <QString>
+#include <QStringList>
+#include "aumatrix4x4.h"
+
+class AuDesign;
+class TriPlan;
+
+struct WayfindingResult
+{
+	int			signs = 0;			// Direction signs placed.
+	int			plans = 0;			// Deck plans placed.
+	int			pictures = 0;		// Distinct deck plan pictures.
+	QImage		atlas;				// For the slot; null when nothing was placed.
+	QStringList	notes;
+};
+
+// Adds the panels as interior meshes. Plan space (feet, the plan's own
+// axes) goes to the design by turn.Project(p) + shift, as the build's other
+// interior parts do. 'slot' is the free texture slot the faces use; the
+// caller puts the atlas there.
+WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
+		int slot);
+
+// The atlas name in the palette.
+const char* WayfindingImageName();		// "wayfinding-1.png".
+
+#endif

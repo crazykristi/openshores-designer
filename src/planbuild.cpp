@@ -5,6 +5,7 @@
 #include "effects.h"
 #include "planbuild.h"
 #include "texcompress.h"
+#include "wayfinding.h"
 #include "stats.h"
 #include "proctex.h"
 #include "paint.h"
@@ -7887,20 +7888,24 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 			tex.thin = qMax(1.0, (p.wrap == "facade" ? r.wallHeight : r.height) / usual);
 			image = MakeProcTex(tex);
 		}
-		if(image.isNull() && !LoadPaintImage(p.texFile, image, error))
+		const int most = TextureSideLimit(p.texMaxSide > 0 ? p.texMaxSide : plan.textureMaxSide);
+		if(image.isNull() && !LoadPaintImage(p.texFile, image, error, most))
 		{
 			report.warnings << QString("The texture of the colour '%1' could not be read (%2); it shows the game's "
 					"Wall Metal instead.").arg(p.name, error);
 			palette[it.key()].SetTexLibId(96);
 			continue;
 		}
-		const int most = AuDesignTex::MaxImageDimension();
 		if(image.width() > most || image.height() > most)
 		{
 			image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-			report.notes << QString("The texture of the colour '%1' was made smaller, to %2 by %3 pixels (the game "
-					"holds %4 at most).").arg(p.name).arg(image.width()).arg(image.height()).arg(most);
+			report.notes << QString("The texture of the colour '%1' was made smaller, to %2 by %3 pixels (its largest "
+					"side is set to %4).").arg(p.name).arg(image.width()).arg(image.height()).arg(most);
 		}
+		if(image.width() > kGameDesignerImageSide || image.height() > kGameDesignerImageSide)
+			report.notes << QString("The texture of the colour '%1' is %2 by %3 pixels. The game keeps it, but its own "
+					"designer makes it 256 pixels at most if you change the palette there.").arg(p.name)
+					.arg(image.width()).arg(image.height());
 		QString imageName = QFileInfo(p.texFile).fileName();
 		if(proc)
 			imageName = ProcTexImageName(tex);
@@ -11654,8 +11659,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// Console desks in a style with controls round the screen (#10): the
 	// pictures of every style are one image in one slot, which no face and no
 	// textured colour of the plan uses.
-	if(SetConsolePictureSlot(*design, -1))
-	{
+	// A texture slot no face, textured colour or image of the design uses
+	// yet, -1 if none.
+	auto freeSlot = [&]() {
 		AuDesignTex palette[SCTEXI_Count];
 		design->TexturePalette(palette);
 		QSet<int> busy;
@@ -11677,10 +11683,16 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			for(const AuScFace* f : faces)
 				busy << int(f->TextureIndex());
 		}
-		int slot = -1;
-		for(int i = 0; i < SCTEXI_Count && slot < 0; ++i)
+		for(int i = 0; i < SCTEXI_Count; ++i)
 			if(!busy.contains(i))
-				slot = i;
+				return i;
+		return -1;
+	};
+	if(SetConsolePictureSlot(*design, -1))
+	{
+		AuDesignTex palette[SCTEXI_Count];
+		design->TexturePalette(palette);
+		const int slot = freeSlot();
 		if(slot < 0)
 			report.warnings << "Every texture slot is in use, so the console desks show the material texture where "
 					"their controls would be.";
@@ -11690,6 +11702,32 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			design->SetTexturePalette(palette);
 			const int desks = SetConsolePictureSlot(*design, slot);
 			report.notes << QString("Console pictures (texture slot %1): %2 desk(s).").arg(slot).arg(desks);
+		}
+	}
+
+	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
+	// their pictures in a slot of their own.
+	if(plan.directionSigns || plan.deckPlans)
+	{
+		const int slot = freeSlot();
+		if(slot < 0)
+			report.warnings << "Every texture slot is in use, so no direction signs or deck plans were added.";
+		else
+		{
+			const WayfindingResult way = AddWayfinding(*design, plan, QuarterTurnToFore(), originShift, slot);
+			report.notes << way.notes;
+			if(!way.atlas.isNull())
+			{
+				AuDesignTex palette[SCTEXI_Count];
+				design->TexturePalette(palette);
+				const QImage stored = CompressTexture(way.atlas, "16-flat");
+				palette[slot].SetImage(WayfindingImageName(), stored);
+				if(!qEnvironmentVariableIsEmpty("SHIPGEN_SAVE_WAYFINDING"))
+					stored.save(qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING"));
+				design->SetTexturePalette(palette);
+				report.notes << QString("Wayfinding (texture slot %1): %2 direction sign(s), %3 deck plan(s) from %4 "
+						"picture(s).").arg(slot).arg(way.signs).arg(way.plans).arg(way.pictures);
+			}
 		}
 	}
 

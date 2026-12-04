@@ -3124,6 +3124,44 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  texture compression"
 		cat "$WORK/plan/tc-256.txt" "$WORK/plan/tc-2.txt" | head -8; grep -E 'slot 14|Errors|Textures stored' "$WORK/plan/tc-faces.txt" "$WORK/plan/tc-build.txt" | head -4
 	fi
+	# Images past the game designer's 256 px (the game keeps them in a loaded
+	# blueprint): a 512 px image kept at 512 with textureMaxSide, made 256
+	# without it, and stored as 256 colours.
+	"$SHIPGEN" proctex panels "$WORK/plan/big.png" --tiled > /dev/null 2>&1
+	sed -e "s|\"textureFile\": \"proc:camo\"|\"textureFile\": \"$WORK/plan/big.png\", \"textureMaxSide\": 1024, \"textureCompression\": \"256\"|" "$WORK/plan/camo.json" > "$WORK/plan/big.json" 2>/dev/null
+	sed -e "s|\"textureFile\": \"proc:camo\"|\"textureFile\": \"$WORK/plan/big.png\"|" "$WORK/plan/camo.json" > "$WORK/plan/small.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/plan/big.json" --out "$WORK/plan/big.SoH" > "$WORK/plan/big-build.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/small.json" --out "$WORK/plan/small.SoH" > "$WORK/plan/small-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/plan/big.SoH" > "$WORK/plan/big-faces.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/plan/small.SoH" > "$WORK/plan/small-faces.txt" 2>&1
+	if qgrep -E '^  slot 14: .*image 512x512 big.png \(8-bit' "$WORK/plan/big-faces.txt" &&
+			qgrep -E '^  slot 14: .*image 256x256 big.png$' "$WORK/plan/small-faces.txt" &&
+			grep -q "its own designer makes it 256 pixels at most" "$WORK/plan/big-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/plan/big-build.txt"; then
+		pass=$((pass+1))
+		echo "  ok    an image past 256 px is kept at the side asked for, and made 256 px without it"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  image side past 256 px"
+		grep -E 'slot 14|Errors' "$WORK/plan/big-faces.txt" "$WORK/plan/small-faces.txt" "$WORK/plan/big-build.txt" | head -5
+	fi
+	# Wayfinding (#29): direction signs and deck plans by the lifts and
+	# ladders of a generated ship, their pictures in one slot.
+	mkdir -p "$WORK/way"
+	"$SHIPGEN" generate-plan "$WORK/way/ship.json" --kind ship --seed 5 --tries 1 --builds 0 --console lcars > /dev/null 2>&1
+	sed -e 's|^{|{"directionSigns": true, "deckPlans": true, |' "$WORK/way/ship.json" > "$WORK/way/signs.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/way/signs.json" --out "$WORK/way/signs.SoH" > "$WORK/way/build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/signs.SoH" > "$WORK/way/faces.txt" 2>&1
+	if grep -qE 'Wayfinding \(texture slot [0-9]+\): [1-9][0-9]* direction sign\(s\), [1-9][0-9]* deck plan\(s\)' "$WORK/way/build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/build.txt" && grep -q '\[Deck Sign 1\]' "$WORK/way/faces.txt" &&
+			grep -q '\[Deck Plan 1\]' "$WORK/way/faces.txt"; then
+		pass=$((pass+1))
+		echo "  ok    direction signs and deck plans by the lifts and ladders"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  wayfinding signs"
+		grep -E 'Wayfinding|Errors' "$WORK/way/build.txt" | head -3
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

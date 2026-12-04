@@ -25,6 +25,7 @@
 #define SHIPGEN_TEXCOMPRESS_H
 
 #include <QImage>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -46,6 +47,20 @@ bool TexCompressionHasPalette(const QString& key);
 QString TexCompressionLabel(const QString& key);
 // What it does and what it saves, a sentence or two for tool tips.
 QString TexCompressionHelp(const QString& key);
+
+// Image sides. The game's own designer shrinks any image past 256 pixels a
+// side when its palette is changed there (AuDesignTex::RepairPalette), but
+// a blueprint loaded as it is keeps bigger ones: ShadowVolt's Rio Grande
+// flies with 1024 x 1024 and 256 x 2048 palette images (checked against the
+// OpenShores source, 4 Dec 2026). 2048 is the most offered here.
+const int kGameDesignerImageSide = 256;
+const int kMostImageSide = 2048;
+// The sides one can pick: 256, 512, 1024, 2048.
+QList<int> TextureSideChoices();
+// A side as asked (0: the default, 256), kept to 256..2048.
+int TextureSideLimit(int requested);
+// The image made to fit within side x side (never larger than it was).
+QImage FitTextureSide(const QImage& image, int side);
 
 // The image in that compression. "full" and "auto" give it back as it is.
 // An image that is already small enough (fewer colours than asked for, or

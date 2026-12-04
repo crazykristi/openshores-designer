@@ -2300,8 +2300,14 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["consoleHolo"] = true;
 	if(!statusDisplays)
 		root["statusDisplays"] = false;
+	if(directionSigns)
+		root["directionSigns"] = true;
+	if(deckPlans)
+		root["deckPlans"] = true;
 	if(textureCompression != "auto")
 		root["textureCompression"] = textureCompression;
+	if(textureMaxSide != 256)
+		root["textureMaxSide"] = textureMaxSide;
 	if(deskHeightFeet > 0)
 		root["deskHeight"] = deskHeightFeet;
 	{
@@ -2696,6 +2702,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 				o["textureOnce"] = true;
 			if(!p.texCompression.isEmpty())
 				o["textureCompression"] = p.texCompression;
+			if(p.texMaxSide > 0)
+				o["textureMaxSide"] = p.texMaxSide;
 			if(p.tint > 0.f)
 				o["tint"] = Rounded(p.tint);
 		}
@@ -2838,9 +2846,12 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.deskStanding = root["deskStanding"].toBool(false);
 	plan.consoleHolo = root["consoleHolo"].toBool(false);
 	plan.statusDisplays = root["statusDisplays"].toBool(true);
+	plan.directionSigns = root["directionSigns"].toBool(false);
+	plan.deckPlans = root["deckPlans"].toBool(false);
 	plan.textureCompression = root["textureCompression"].toString("auto");
 	if(!IsTexCompressionKey(plan.textureCompression, true))
 		plan.textureCompression = "auto";
+	plan.textureMaxSide = TextureSideLimit(root["textureMaxSide"].toInt(256));
 	plan.deskHeightFeet = root["deskHeight"].toDouble(0);
 	{
 		const QJsonObject hand = root["handModules"].toObject();
@@ -3213,6 +3224,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			p.texCompression = o["textureCompression"].toString();
 			if(!IsTexCompressionKey(p.texCompression))
 				p.texCompression.clear();
+			p.texMaxSide = o["textureMaxSide"].toInt(0);
+			if(p.texMaxSide > 0)
+				p.texMaxSide = TextureSideLimit(p.texMaxSide);
 			p.tint = float(qBound(0.0, o["tint"].toDouble(0.0), 1.0));
 			plan.palette << p;
 		}

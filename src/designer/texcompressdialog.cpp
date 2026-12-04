@@ -46,8 +46,8 @@ QString Kb(qint64 bytes)
 
 } // namespace
 
-bool PickTextureCompression(QWidget* parent, const QImage& image, const QString& title, QString& key,
-		bool allowDefault, const QString& planKey, bool allowAuto)
+bool PickTextureCompression(QWidget* parent, const QImage& image, const QString& title, QString& key, int& side,
+		bool allowDefault, const QString& planKey, int planSide, bool allowAuto)
 {
 	QDialog dialog(parent);
 	dialog.setWindowTitle(title);
@@ -64,6 +64,16 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 	QCheckBox* dither = new QCheckBox("Dither (no banding in gradients)");
 	dither->setToolTip("Mixes palette colours in a fine pattern where a colour falls between two, so gradients stay "
 			"smooth. Off: flat areas of colour, sharper for patterns and lines.");
+	// The largest side: the game's designer keeps 256; bigger ones are kept
+	// by the game when the blueprint is loaded as it is.
+	QComboBox* size = new QComboBox;
+	if(allowDefault)
+		size->addItem(QString("As the plan (%1 px)").arg(TextureSideLimit(planSide)), 0);
+	for(int s : TextureSideChoices())
+		size->addItem(s == kGameDesignerImageSide ? QString("%1 px (the game's designer)").arg(s) : QString("%1 px").arg(s), s);
+	size->setToolTip("The image's largest side. Past 256 px the game keeps it when the blueprint is loaded as it is, "
+			"but the game's own designer makes it 256 px if you change the palette there. A bigger image takes more "
+			"of the size limit: four times for each doubling.");
 	QComboBox* zoom = new QComboBox;
 	for(int z : { 1, 2, 3, 4, 6, 8 })
 		zoom->addItem(QString("%1x").arg(z), z);
@@ -71,6 +81,8 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 	top->addWidget(new QLabel("Compression:"));
 	top->addWidget(mode, 1);
 	top->addWidget(dither);
+	top->addWidget(new QLabel("Largest side:"));
+	top->addWidget(size);
 	top->addWidget(new QLabel("Zoom:"));
 	top->addWidget(zoom);
 	layout->addLayout(top);
@@ -124,6 +136,7 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 	int at = mode->findData(TexCompressionBase(start));
 	mode->setCurrentIndex(qMax(0, at));
 	dither->setChecked(TexCompressionDithers(start));
+	size->setCurrentIndex(qMax(0, size->findData(side)));
 
 	const QImage original = image;
 	const qint64 originalStream = TextureStreamBytes(original);
@@ -134,17 +147,19 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 		return k;
 	};
 	auto update = [&]() {
-		QString k = chosen();
+		const QString k = chosen();
 		// What "as the plan" and "auto" come to, for the picture.
 		QString shown = k.isEmpty() ? planKey : k;
 		const bool autoKey = shown == "auto";
 		if(autoKey)
 			shown = "full";
-		const QString base = TexCompressionBase(shown);
 		dither->setEnabled(TexCompressionHasPalette(k.isEmpty() ? QString() : TexCompressionBase(k)));
 		help->setText(TexCompressionHelp(k.isEmpty() ? planKey : k));
 		const int z = zoom->currentData().toInt();
-		const QImage small = CompressTexture(original, shown);
+		const int s = size->currentData().toInt();
+		const int sideNow = s > 0 ? s : TextureSideLimit(planSide);
+		const QImage sized = FitTextureSide(original, sideNow);
+		const QImage small = CompressTexture(sized, shown);
 		beforePic->setPixmap(Shown(original, z));
 		beforePic->resize(beforePic->pixmap()->size());
 		afterPic->setPixmap(Shown(small, z));
@@ -153,11 +168,19 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 				.arg(Kb(originalStream)));
 		QString after = QString("%1.\nIn the blueprint file: %2.").arg(DescribeTexture(small))
 				.arg(Kb(TextureStreamBytes(small)));
-		if(original.sizeInBytes() > 0 && base != "full")
-			after += QString("\nSaves %1 of the size limit (%2 % of full colour).")
-					.arg(Kb(qMax<qint64>(0, original.convertToFormat(QImage::Format_ARGB32).sizeInBytes()
-							- small.sizeInBytes())))
-					.arg(qRound(100.0 * small.sizeInBytes() / original.convertToFormat(QImage::Format_ARGB32).sizeInBytes()));
+		// Against the image in full colour as the game's designer would hold
+		// it (at most 256 px).
+		const QImage plain = FitTextureSide(original, kGameDesignerImageSide).convertToFormat(QImage::Format_ARGB32);
+		if(plain.sizeInBytes() > 0)
+			after += QString("\n%1 % of the room it takes in full colour at %2 x %3 (%4).")
+					.arg(qRound(100.0 * small.sizeInBytes() / plain.sizeInBytes())).arg(plain.width()).arg(plain.height())
+					.arg(Kb(plain.sizeInBytes()));
+		if(sized.size() != original.size())
+			after += QString("\nMade smaller from %1 x %2 pixels.").arg(original.width()).arg(original.height());
+		else if(qMax(original.width(), original.height()) < sideNow)
+			after += "\nKept at its own size (images are never made bigger).";
+		if(qMax(small.width(), small.height()) > kGameDesignerImageSide)
+			after += "\nPast 256 px: the game keeps it, but its own designer shrinks it if you change the palette there.";
 		if(autoKey)
 			after += "\nAutomatic: shown in full colour; 256 colours if the blueprint comes near the size limit.";
 		afterInfo->setText(after);
@@ -165,10 +188,12 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 	QObject::connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, update);
 	QObject::connect(dither, &QCheckBox::toggled, &dialog, update);
 	QObject::connect(zoom, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, update);
+	QObject::connect(size, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, update);
 	update();
 	dialog.resize(820, 620);
 	if(dialog.exec() != QDialog::Accepted)
 		return false;
 	key = chosen();
+	side = size->currentData().toInt();
 	return true;
 }

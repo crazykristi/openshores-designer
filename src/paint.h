@@ -65,7 +65,9 @@ bool				PaintProjectionFromName(const QString& name, PaintProjection& projection
 
 // Reads an image or a colour. Colours are made into a small panel texture so
 // that they are not just a flat wash.
-bool				LoadPaintImage(const QString& spec, QImage& image, QString& error);
+// Images bigger than 'most' pixels a side are made smaller (0: the game
+// designer's 256; see texcompress.h).
+bool				LoadPaintImage(const QString& spec, QImage& image, QString& error, int most = 0);
 
 // The colour a texture averages out to, for swatches and the preview.
 QColor				PaintAverageColour(const QImage& image);

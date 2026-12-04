@@ -254,12 +254,20 @@ QJsonArray PlanToolDefinitions()
 		p["autoPaths"] = Prop("boolean", "Walk paths through every door, ladder and stairs.");
 		p["consoleHolo"] = Prop("boolean", "Integrated desks as holographic panels in their console style: a thin "
 				"see-through glowing panel with the style's controls, over an emitter pad, the game's screen in it.");
+		p["directionSigns"] = Prop("boolean", "Direction signs by every lift door, ladder and stair: the deck "
+				"number and arrows along the shortest walk to the bridge, engineering, sick bay, transporter, hangar, "
+				"galley, quarters, lifts, ladders and stairs on that deck, in the console style.");
+		p["deckPlans"] = Prop("boolean", "A 'you are here' plan of the deck by every lift door, ladder and stair, turned "
+				"so the way the reader faces is up, in the console style.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
 				"of the size limit: auto (the default: full colour, 256 colours near the limit), full (32-bit), 256, "
 				"64 or 16 colours (8-bit), grey (8-bit), 2 (two colours, 1-bit). Palette ones take -flat for no "
 				"dithering (256-flat). A colour's own textureCompression wins.");
+		p["textureMaxSide"] = Prop("integer", "The largest side in pixels of the colours' own images: 256 (the default, "
+				"what the game's designer keeps), 512, 1024 or 2048. The game keeps bigger images when the blueprint is "
+				"loaded as it is, but its own designer shrinks them to 256 if the palette is changed there.");
 		{
 			QStringList keys;
 			QStringList what;
@@ -556,6 +564,8 @@ QJsonArray PlanToolDefinitions()
 		p["textureCompression"] = Prop("string", "How this colour's own image is stored (not for game textures): full, "
 				"256, 64, 16, grey or 2 (colours), palette ones with -flat for no dithering; empty: as the plan's "
 				"textureCompression.");
+		p["textureMaxSide"] = Prop("integer", "This colour's own image: its largest side in pixels, 256 to 2048; 0 "
+				"(or left out): the plan's textureMaxSide.");
 		p["textureOnce"] = Prop("boolean", "One repeat up all the faces in this colour (from the lowest; the whole "
 								"hull if it is all this colour), so a line in the "
 								"texture (neon_strip) runs once along the ship instead of every repeat; textureOffsetY "
@@ -2104,6 +2114,8 @@ QString PaintSummary(const PlanPaint& p)
 				.arg(p.texOffsetX).arg(p.texOffsetY).arg(p.texOnce ? ", once up its faces" : "");
 	if(!p.texCompression.isEmpty() && p.texLib < 0 && !p.texFile.isEmpty())
 		what << "stored as " + TexCompressionLabel(p.texCompression);
+	if(p.texMaxSide > 0 && p.texLib < 0 && !p.texFile.isEmpty())
+		what << QString("at most %1 px a side").arg(p.texMaxSide);
 	else if(!p.texFile.isEmpty())
 		what << "texture file " + p.texFile;
 	if(p.shine > 0 || p.reflect > 0)
@@ -2229,6 +2241,11 @@ PlanToolResult SetPaint(TriPlan& plan, const QJsonObject& args)
 			throw Fail{ QString("textureCompression must be empty or one of %1 (palette ones with -flat).")
 					.arg(TexCompressionKeys().join(", ")) };
 		p.texCompression = c;
+	}
+	if(Has(args, "textureMaxSide"))
+	{
+		const int side = int(NumArg(args, "textureMaxSide", 0));
+		p.texMaxSide = side > 0 ? TextureSideLimit(side) : 0;
 	}
 	if(Has(args, "tint"))
 		p.tint = float(qBound(0.0, NumArg(args, "tint", 0), 1.0));
@@ -2984,6 +3001,10 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.autoPaths = BoolArg(args, "autoPaths", plan.autoPaths);
 		else if(key == "statusDisplays")
 			plan.statusDisplays = BoolArg(args, "statusDisplays", plan.statusDisplays);
+		else if(key == "directionSigns")
+			plan.directionSigns = BoolArg(args, "directionSigns", plan.directionSigns);
+		else if(key == "deckPlans")
+			plan.deckPlans = BoolArg(args, "deckPlans", plan.deckPlans);
 		else if(key == "textureCompression")
 		{
 			const QString c = StrArg(args, "textureCompression");
@@ -2992,6 +3013,8 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 						.arg(TexCompressionKeys().join(", ")) };
 			plan.textureCompression = c;
 		}
+		else if(key == "textureMaxSide")
+			plan.textureMaxSide = TextureSideLimit(int(NumArg(args, "textureMaxSide", 256)));
 		else if(key == "consoleHolo")
 			plan.consoleHolo = BoolArg(args, "consoleHolo", plan.consoleHolo);
 		else if(key == "bridgeStyle")

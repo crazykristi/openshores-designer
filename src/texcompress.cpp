@@ -263,6 +263,26 @@ QImage ToGrey(const QImage& src)
 
 } // namespace
 
+QList<int> TextureSideChoices()
+{
+	return QList<int>() << 256 << 512 << 1024 << 2048;
+}
+
+int TextureSideLimit(int requested)
+{
+	if(requested <= 0)
+		return kGameDesignerImageSide;
+	return qBound(kGameDesignerImageSide, requested, kMostImageSide);
+}
+
+QImage FitTextureSide(const QImage& image, int side)
+{
+	side = TextureSideLimit(side);
+	if(image.isNull() || (image.width() <= side && image.height() <= side))
+		return image;
+	return image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 QStringList TexCompressionKeys()
 {
 	return QStringList() << "full" << "256" << "64" << "16" << "grey" << "2";

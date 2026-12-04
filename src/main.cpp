@@ -2353,18 +2353,19 @@ int cmdTexCompress(const QStringList& args)
 {
 	if(args.size() < 3)
 	{
-		err() << "usage: shipgen texcompress <image|proc:recipe> <compression> <out.png>\n"
+		err() << "usage: shipgen texcompress <image|proc:recipe> <compression> <out.png> [--side 256|512|1024|2048]\n"
 				 "  compressions: " << TexCompressionKeys().join(", ") << " (palette ones take -flat: no dithering)\n";
 		return 2;
 	}
 	QImage image;
 	QString error;
-	if(!LoadPaintImage(args.at(0), image, error))
+	const int sideAt = args.indexOf("--side");
+	const int most = TextureSideLimit(sideAt >= 0 && sideAt + 1 < args.size() ? args.at(sideAt + 1).toInt() : 0);
+	if(!LoadPaintImage(args.at(0), image, error, most))
 	{
 		err() << error << "\n";
 		return 1;
 	}
-	const int most = AuDesignTex::MaxImageDimension();
 	if(image.width() > most || image.height() > most)
 		image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 	const QString key = args.at(1);

@@ -470,6 +470,10 @@ struct PlanPaint
 	// "2", "-flat" for no dithering); empty: the plan's textureCompression.
 	// Not for the game's library textures, which are not in the blueprint.
 	QString	texCompression;
+	// The image's largest side in pixels, 256 to 2048; 0: the plan's
+	// textureMaxSide. Past 256 the game's own designer shrinks it back if the
+	// palette is changed there (texcompress.h).
+	int		texMaxSide = 0;
 	// The palette slot the build gives the texture (TriPlan::ForBuild); not saved.
 	int		slot = -1;
 
@@ -610,10 +614,15 @@ public:
 	bool	deskStanding = false;		// Integrated desks: the operator stands, with no stool.
 	bool	consoleHolo = false;		// Integrated desks as holographic panels, in any console style.
 	bool	statusDisplays = true;		// The game's status displays on the bridge walls (#10).
+	// Wayfinding (#29, wayfinding.h): direction signs and "you are here"
+	// deck plans by every lift door, ladder and stair, in the console style.
+	bool	directionSigns = false;
+	bool	deckPlans = false;
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.
 	QString	textureCompression = "auto";
+	int		textureMaxSide = 256;		// The colours' images' largest side, unless a colour sets its own.
 	double	deskHeightFeet = 0;			// Their top edge above the floor. 0: the usual height for sitting or standing.
 	// Ship system volumes set by hand on the Build page, cubic meters (0: the
 	// template's share). The structure makes up the difference.

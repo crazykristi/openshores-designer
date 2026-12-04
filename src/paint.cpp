@@ -99,7 +99,7 @@ bool PaintProjectionFromName(const QString& name, PaintProjection& projection)
 	return true;
 }
 
-bool LoadPaintImage(const QString& spec, QImage& image, QString& error)
+bool LoadPaintImage(const QString& spec, QImage& image, QString& error, int most)
 {
 	QString text = spec.trimmed();
 	if(text.isEmpty())
@@ -137,9 +137,10 @@ bool LoadPaintImage(const QString& spec, QImage& image, QString& error)
 		error = QString("could not load the texture %1").arg(text);
 		return false;
 	}
-	if(loaded.width() > AuDesignTex::MaxImageDimension() || loaded.height() > AuDesignTex::MaxImageDimension())
-		loaded = loaded.scaled(AuDesignTex::MaxImageDimension(), AuDesignTex::MaxImageDimension(),
-				Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	if(most <= 0)
+		most = AuDesignTex::MaxImageDimension();
+	if(loaded.width() > most || loaded.height() > most)
+		loaded = loaded.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 	image = loaded.convertToFormat(QImage::Format_ARGB32);
 	return true;
 }

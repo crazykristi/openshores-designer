@@ -2460,7 +2460,7 @@ QWidget* DesignerWindow::MakePaintPage()
 	m_texCompress = new QPushButton;
 	m_texCompress->setToolTip("How this image is stored in the blueprint: fewer bits a pixel leave more room under "
 			"the game's size limit. Opens a preview of the image as it would be stored.");
-	texForm->addRow("Compression:", m_texCompress);
+	texForm->addRow("Size, colours:", m_texCompress);
 	m_planCompress = new QPushButton;
 	m_planCompress->setToolTip("How the design's own texture images are stored, unless a colour picks its own: "
 			"the door and console pictures, decals and the images of colours left 'As the plan'.");
@@ -2605,10 +2605,11 @@ QWidget* DesignerWindow::MakePaintPage()
 		if(image.isNull())
 			return;
 		QString key = p.texCompression;
-		if(!PickTextureCompression(this, image, QString("Compression of '%1'").arg(p.name.isEmpty() ? p.colour.name()
-				: p.name), key, true, m_plan.textureCompression, false))
+		int side = p.texMaxSide;
+		if(!PickTextureCompression(this, image, QString("Size and compression of '%1'").arg(p.name.isEmpty()
+				? p.colour.name() : p.name), key, side, true, m_plan.textureCompression, m_plan.textureMaxSide, false))
 			return;
-		EditTexture([key](PlanPaint& q) { q.texCompression = key; });
+		EditTexture([key, side](PlanPaint& q) { q.texCompression = key; q.texMaxSide = side; });
 	});
 	connect(m_planCompress, &QPushButton::clicked, this, [this]() {
 		// The selected colour's image as the sample, else the first one with
@@ -2626,12 +2627,15 @@ QWidget* DesignerWindow::MakePaintPage()
 			image = MakeProcTex(tex);
 		}
 		QString key = m_plan.textureCompression;
-		if(!PickTextureCompression(this, image, "Compression of all texture images", key, false, QString(), true))
+		int side = m_plan.textureMaxSide;
+		if(!PickTextureCompression(this, image, "Size and compression of all texture images", key, side, false, QString(),
+				256, true))
 			return;
-		if(key == m_plan.textureCompression)
+		if(key == m_plan.textureCompression && side == m_plan.textureMaxSide)
 			return;
 		OnAboutToChange();
 		m_plan.textureCompression = key;
+		m_plan.textureMaxSide = TextureSideLimit(side);
 		OnColourSelected(m_palette->currentRow());
 		OnPlanChanged(true);
 	});
@@ -2787,6 +2791,17 @@ QWidget* DesignerWindow::MakeBuildPage()
 			"bridge walls above the desks, where there is free wall.");
 	layout->addWidget(m_statusDisplays);
 	connect(m_statusDisplays, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	m_directionSigns = new QCheckBox("Direction signs by lifts, ladders and stairs");
+	m_directionSigns->setToolTip("The deck number and arrows along the shortest walk to the bridge, engineering, sick "
+			"bay, transporter, hangar, galley, quarters, lifts, ladders and stairs on that deck, in the console style. "
+			"All signs share one picture in a free texture slot.");
+	layout->addWidget(m_directionSigns);
+	connect(m_directionSigns, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	m_deckPlans = new QCheckBox("Deck plans (\"you are here\") by lifts, ladders and stairs");
+	m_deckPlans->setToolTip("A plan of the deck on the wall, turned so the way the reader faces is up, with a "
+			"glowing marker where they stand. Decks drawn alike share one picture.");
+	layout->addWidget(m_deckPlans);
+	connect(m_deckPlans, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3470,6 +3485,8 @@ void DesignerWindow::RefreshAll()
 	m_deskPosture->setCurrentIndex(m_plan.deskStanding ? 1 : 0);
 	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.bridgeStyle == "holographic");
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
+	m_directionSigns->setChecked(m_plan.directionSigns);
+	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
@@ -5227,6 +5244,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.deskStanding = m_deskPosture->currentData().toBool();
 	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.bridgeStyle != "holographic";
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
+	m_plan.directionSigns = m_directionSigns->isChecked();
+	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
@@ -5606,27 +5625,26 @@ void DesignerWindow::RefreshTexture()
 	m_texTint->setValue(qRound(p.tint * 100.f));
 	const bool ownImage = valid && (kind == "file" || kind == "proc");
 	m_texCompress->setEnabled(ownImage);
-	m_texCompress->setText(!ownImage ? QString("(game textures are not in the blueprint)") : p.texCompression.isEmpty()
-			? QString("As the plan (%1)...").arg(TexCompressionLabel(m_plan.textureCompression))
-			: TexCompressionLabel(p.texCompression) + "...");
-	m_planCompress->setText(TexCompressionLabel(m_plan.textureCompression) + "...");
+	const int side = p.texMaxSide > 0 ? p.texMaxSide : m_plan.textureMaxSide;
+	m_texCompress->setText(!ownImage ? QString("(game textures are not in the blueprint)")
+			: QString("%1, %2 px%3...").arg(TexCompressionLabel(p.texCompression.isEmpty() ? m_plan.textureCompression
+			: p.texCompression)).arg(side).arg(p.texCompression.isEmpty() && p.texMaxSide <= 0 ? " (as the plan)" : ""));
+	m_planCompress->setText(QString("%1, %2 px...").arg(TexCompressionLabel(m_plan.textureCompression))
+			.arg(m_plan.textureMaxSide));
 	m_updating = was;
 }
 
-// The colour's own texture image as the build would put it in the blueprint,
-// before compression (at most the game's 256 pixels a side); null for none
-// or a game texture.
+// The colour's own texture image at its own size (at most 2048 pixels a
+// side), before it is made smaller and compressed; null for none or a game
+// texture.
 QImage DesignerWindow::PaintPreviewImage(const PlanPaint& p) const
 {
 	if(p.texLib >= 0 || p.texFile.isEmpty())
 		return QImage();
 	QImage image;
 	QString unused;
-	if(!LoadPaintImage(p.texFile, image, unused) || image.isNull())
+	if(!LoadPaintImage(p.texFile, image, unused, kMostImageSide) || image.isNull())
 		return QImage();
-	const int most = AuDesignTex::MaxImageDimension();
-	if(image.width() > most || image.height() > most)
-		image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 	return image;
 }
 
@@ -5641,7 +5659,7 @@ void DesignerWindow::EditTexture(const std::function<void(PlanPaint&)>& change)
 	if(p.texLib == old.texLib && p.texFile == old.texFile && p.wrap == old.wrap && p.texFeet == old.texFeet &&
 			p.texRotate == old.texRotate && p.tint == old.tint && p.texHeightFeet == old.texHeightFeet &&
 			p.texOffsetX == old.texOffsetX && p.texOffsetY == old.texOffsetY && p.texOnce == old.texOnce &&
-			p.texCompression == old.texCompression)
+			p.texCompression == old.texCompression && p.texMaxSide == old.texMaxSide)
 		return;
 	OnAboutToChange();
 	m_plan.palette[row] = p;

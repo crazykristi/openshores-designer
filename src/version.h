@@ -6,7 +6,7 @@
 #ifndef SHIPGEN_VERSION_H
 #define SHIPGEN_VERSION_H
 
-#define SHIPGEN_VERSION "0.4.0"
+#define SHIPGEN_VERSION "0.4.1-preview"
 // Where problems are reported (shown when the program finds something missing).
 #define SHIPGEN_ISSUES_URL "https://github.com/crazykristi/openshores-designer/issues"
 #define SHIPGEN_AUTHOR "crazykristi"

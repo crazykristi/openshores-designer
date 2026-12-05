@@ -4,7 +4,11 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSurfaceFormat>
 #include <QTimer>
 #include <cstdio>
@@ -16,6 +20,7 @@
 #include "logging.h"
 #include "mcpserver.h"
 #include "preview.h"
+#include "updater.h"
 #include "version.h"
 
 int main(int argc, char* argv[])
@@ -92,7 +97,42 @@ int main(int argc, char* argv[])
 	QCommandLineOption mcpFolderOption(QStringList() << "mcp-folder", "With --mcp: the only folder the AI may read and write "
 			"plans and blueprints in (default: \"Shipgen designs\" in your documents).", "folder");
 	parser.addOption(mcpFolderOption);
+	// For the tests: the release the updater would offer from a saved copy of
+	// GitHub's list, and the AppImage replacement on plain files.
+	QCommandLineOption pickUpdateOption(QStringList() << "pick-update", "", "releases.json");
+	QCommandLineOption updateAsOption(QStringList() << "update-as", "", "version");
+	QCommandLineOption updatePreviewsOption(QStringList() << "update-previews", "", "on|off");
+	QCommandLineOption replaceTestOption(QStringList() << "replace-keeping-name", "", "current,download,version");
+	for(QCommandLineOption* o : { &pickUpdateOption, &updateAsOption, &updatePreviewsOption, &replaceTestOption })
+	{
+		o->setFlags(QCommandLineOption::HiddenFromHelp);
+		parser.addOption(*o);
+	}
 	parser.process(app);
+	if(parser.isSet(pickUpdateOption))
+	{
+		QFile f(parser.value(pickUpdateOption));
+		if(!f.open(QIODevice::ReadOnly))
+			return 1;
+		const QString as = parser.isSet(updateAsOption) ? parser.value(updateAsOption) : QString(SHIPGEN_VERSION);
+		const bool previews = parser.isSet(updatePreviewsOption) ? parser.value(updatePreviewsOption) == "on"
+				: Updater::IsPreview(as);
+		Updater::Release pick;
+		const bool found = Updater::PickRelease(QJsonDocument::fromJson(f.readAll()).array(), as, previews,
+				"-x86_64.AppImage", pick);
+		std::printf("%s\n", found ? qPrintable(pick.version + " " + pick.assetName) : "none");
+		return 0;
+	}
+	if(parser.isSet(replaceTestOption))
+	{
+		const QStringList a = parser.value(replaceTestOption).split(',');
+		if(a.size() != 3)
+			return 1;
+		QString backup, error;
+		const bool done = Updater::ReplaceKeepingName(a[0], a[1], a[2], backup, error);
+		std::printf("%s\n", qPrintable(done ? "replaced, kept " + QFileInfo(backup).fileName() : "failed: " + error));
+		return done ? 0 : 1;
+	}
 
 	// Run from a script nobody is there to answer; otherwise say what is
 	// missing and let the user decide.

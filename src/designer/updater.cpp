@@ -136,6 +136,113 @@ void Updater::SetCheckAtStart(bool on)
 	QSettings().setValue("updates/checkAtStart", on);
 }
 
+bool Updater::Previews()
+{
+	return QSettings().value("updates/previews", IsPreview(Current())).toBool();
+}
+
+void Updater::SetPreviews(bool on)
+{
+	QSettings().setValue("updates/previews", on);
+}
+
+QString Updater::TagVersion(const QString& tag)
+{
+	QString v = tag.trimmed();
+	if(v.startsWith("preview-", Qt::CaseInsensitive))
+	{
+		v.remove(0, 8);
+		if(v.startsWith('v') || v.startsWith('V'))
+			v.remove(0, 1);
+		const int dash = v.indexOf('-');
+		return dash < 0 ? v + "-preview" : v.left(dash) + "-preview" + v.mid(dash);
+	}
+	if(v.startsWith('v') || v.startsWith('V'))
+		v.remove(0, 1);
+	return v;
+}
+
+bool Updater::IsPreview(const QString& version)
+{
+	return TagVersion(version).contains('-');
+}
+
+bool Updater::PickRelease(const QJsonArray& releases, const QString& current, bool previews, const QString& suffix,
+		Release& pick)
+{
+	bool found = false;
+	QString best = current;
+	for(const QJsonValue& v : releases)
+	{
+		const QJsonObject o = v.toObject();
+		if(o["draft"].toBool())
+			continue;
+		const QString tag = TagVersion(o["tag_name"].toString());
+		if(tag.isEmpty() || (!previews && (o["prerelease"].toBool() || IsPreview(tag))))
+			continue;
+		if(CompareVersions(tag, best) <= 0)
+			continue;
+		Release r;
+		r.version = tag;
+		r.name = o["name"].toString(tag);
+		r.notes = o["body"].toString();
+		r.page = o["html_url"].toString(kReleasesPage);
+		if(!suffix.isEmpty())
+			for(const QJsonValue& a : o["assets"].toArray())
+			{
+				const QJsonObject asset = a.toObject();
+				if(!asset["name"].toString().endsWith(suffix))
+					continue;
+				r.assetName = asset["name"].toString();
+				r.assetUrl = asset["browser_download_url"].toString();
+				r.assetSize = qint64(asset["size"].toDouble());
+				const QString digest = asset["digest"].toString();
+				if(digest.startsWith("sha256:"))
+					r.sha256 = digest.mid(7).toLower();
+				break;
+			}
+		best = tag;
+		pick = r;
+		found = true;
+	}
+	return found;
+}
+
+bool Updater::ReplaceKeepingName(const QString& current, const QString& download, const QString& oldVersion,
+		QString& backup, QString& error)
+{
+	const QFileInfo info(current);
+	QDir dir = info.absoluteDir();
+	QString label = oldVersion;
+	label.replace(QRegularExpression("[^A-Za-z0-9._-]"), "_");
+	backup = dir.filePath(info.fileName() + "." + label + ".bak");
+	if(!QFileInfo::exists(download))
+	{
+		error = "the download " + download + " is missing";
+		return false;
+	}
+	// Only the latest backup is kept.
+	const QString pattern = QRegularExpression::escape(info.fileName()) + "\\..+\\.bak";
+	const QRegularExpression older(QRegularExpression::anchoredPattern(pattern));
+	for(const QString& name : dir.entryList(QDir::Files | QDir::Hidden))
+		if(older.match(name).hasMatch() && dir.filePath(name) != download)
+			QFile::remove(dir.filePath(name));
+	if(QFileInfo::exists(current) && !QFile::rename(current, backup))
+	{
+		error = "this version could not be moved aside to " + backup;
+		return false;
+	}
+	if(!QFile::rename(download, current))
+	{
+		error = "the new version could not be put at " + current;
+		QFile::rename(backup, current);
+		return false;
+	}
+	QFile::setPermissions(current, QFile::permissions(current) | QFileDevice::ExeOwner | QFileDevice::ExeGroup |
+			QFileDevice::ExeOther);
+	return true;
+}
+
 // The end of the release file's name for the copy that is running, or empty
 // where the program cannot update itself (built from source).
 QString Updater::AssetSuffix()
@@ -184,40 +291,9 @@ void Updater::Check(bool quiet)
 			return;
 		}
 		const QJsonArray releases = QJsonDocument::fromJson(reply->readAll()).array();
-		const QString suffix = AssetSuffix();
 		Release best;
 		best.version = Current();
-		for(const QJsonValue& v : releases)
-		{
-			const QJsonObject o = v.toObject();
-			if(o["draft"].toBool())
-				continue;
-			QString tag = o["tag_name"].toString();
-			if(tag.startsWith('v'))
-				tag.remove(0, 1);
-			if(tag.isEmpty() || CompareVersions(tag, best.version) <= 0)
-				continue;
-			Release r;
-			r.version = tag;
-			r.name = o["name"].toString(tag);
-			r.notes = o["body"].toString();
-			r.page = o["html_url"].toString(kReleasesPage);
-			if(!suffix.isEmpty())
-				for(const QJsonValue& a : o["assets"].toArray())
-				{
-					const QJsonObject asset = a.toObject();
-					if(!asset["name"].toString().endsWith(suffix))
-						continue;
-					r.assetName = asset["name"].toString();
-					r.assetUrl = asset["browser_download_url"].toString();
-					r.assetSize = qint64(asset["size"].toDouble());
-					const QString digest = asset["digest"].toString();
-					if(digest.startsWith("sha256:"))
-						r.sha256 = digest.mid(7).toLower();
-					break;
-				}
-			best = r;
-		}
+		PickRelease(releases, Current(), Previews(), AssetSuffix(), best);
 		if(best.version == Current())
 		{
 			if(!quiet)
@@ -236,8 +312,8 @@ void Updater::Offer(const Release& release, bool quiet)
 	QDialog dialog(m_window);
 	dialog.setWindowTitle("A new version");
 	QVBoxLayout* layout = new QVBoxLayout(&dialog);
-	QLabel* head = new QLabel(QString("<b>%1</b> is out; this is %2.").arg(release.name.toHtmlEscaped(),
-			Current()));
+	QLabel* head = new QLabel(QString("<b>%1</b> is out%2; this is %3.").arg(release.name.toHtmlEscaped(),
+			IsPreview(release.version) ? " (a preview build)" : "", Current()));
 	head->setWordWrap(true);
 	layout->addWidget(head);
 	QTextBrowser* notes = new QTextBrowser;
@@ -250,11 +326,13 @@ void Updater::Offer(const Release& release, bool quiet)
 	layout->addWidget(notes, 1);
 	QString how;
 #if defined(Q_OS_WIN)
-	how = "The designer closes, the new version is unpacked over this folder and started.";
+	how = "The designer closes, this version is copied into previous-version in its folder, and the new version is "
+			"unpacked over the folder and started.";
 #elif defined(Q_OS_MACOS)
 	how = "The disk image is downloaded to your Downloads folder and opened; drag the designer into Applications.";
 #else
-	how = release.assetUrl.isEmpty() ? QString() : "The new AppImage is put next to this one and started.";
+	how = release.assetUrl.isEmpty() ? QString() : "The new AppImage takes this one's place under the same name; "
+			"this one is kept beside it as a backup (.bak), and the new one is started.";
 #endif
 	if(release.assetUrl.isEmpty())
 		how = AssetSuffix().isEmpty() ? "This copy was built from the source, so it cannot update itself: get the "
@@ -265,6 +343,9 @@ void Updater::Offer(const Release& release, bool quiet)
 	QCheckBox* atStart = new QCheckBox("Look for new versions when the designer starts (once a day)");
 	atStart->setChecked(CheckAtStart());
 	layout->addWidget(atStart);
+	QCheckBox* previews = new QCheckBox("Offer preview builds too (newer features, less tried)");
+	previews->setChecked(Previews());
+	layout->addWidget(previews);
 
 	QDialogButtonBox* buttons = new QDialogButtonBox;
 	QPushButton* install = nullptr;
@@ -282,6 +363,7 @@ void Updater::Offer(const Release& release, bool quiet)
 	dialog.resize(560, 460);
 	dialog.exec();
 	SetCheckAtStart(atStart->isChecked());
+	SetPreviews(previews->isChecked());
 	Q_UNUSED(quiet);
 	if(clicked == page)
 		QDesktopServices::openUrl(QUrl(release.page));
@@ -384,6 +466,15 @@ void Updater::DownloadAndInstall(const Release& release)
 			QMessageBox::warning(m_window, "Updates", "The download did not work: " + problem + ".");
 		return;
 	}
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+	// Next to this AppImage: the new one takes its name, this one kept.
+	const QString current = QFileInfo(qEnvironmentVariable("APPIMAGE")).absoluteFilePath();
+	if(!qEnvironmentVariable("APPIMAGE").isEmpty() && QFileInfo(target).absolutePath() == QFileInfo(current).absolutePath())
+	{
+		InstallInPlace(part.fileName(), current);
+		return;
+	}
+#endif
 	if(QFileInfo::exists(target) && !QFile::remove(target))
 	{
 		QMessageBox::warning(m_window, "Updates", "Could not replace " + QDir::toNativeSeparators(target));
@@ -419,6 +510,11 @@ try {
 	Start-Sleep -Milliseconds 500
 	$tmp = Join-Path $env:TEMP ('shipgen-update-' + [guid]::NewGuid())
 	Expand-Archive -LiteralPath $Zip -DestinationPath $tmp -Force
+	$bak = Join-Path $Target 'previous-version'
+	if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Recurse -Force }
+	New-Item -ItemType Directory -Path $bak | Out-Null
+	Get-ChildItem -LiteralPath $Target -Force | Where-Object { $_.Name -ne 'previous-version' } |
+		Copy-Item -Destination $bak -Recurse -Force
 	$src = $tmp
 	$inner = Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1
 	if ($inner -and (Test-Path (Join-Path $inner.FullName 'shipgen-designer.exe'))) { $src = $inner.FullName }
@@ -485,4 +581,33 @@ try {
 	QApplication::quit();
 	return true;
 #endif
+}
+
+bool Updater::InstallInPlace(const QString& download, const QString& current)
+{
+	QString backup, error;
+	if(!ReplaceKeepingName(current, download, Current(), backup, error))
+	{
+		QMessageBox::warning(m_window, "Updates", "The new version could not be installed: " + error +
+				".\n\nThe download is at " + download + ".");
+		return false;
+	}
+	QMessageBox box(QMessageBox::Question, "Updates", QString("The new version is in place:\n%1\n\nThis version "
+			"is kept as %2.\n\nStart the new version now? The designer closes first.")
+			.arg(current, QFileInfo(backup).fileName()), QMessageBox::NoButton, m_window);
+	QPushButton* now = box.addButton("Start the new version", QMessageBox::AcceptRole);
+	box.addButton("Later", QMessageBox::RejectRole);
+	box.exec();
+	if(box.clickedButton() != now)
+		return true;
+	if(m_saveFirst && !m_saveFirst())
+		return false;
+	// The running AppImage stays mounted under its old name until it closes.
+	if(!QProcess::startDetached(current, QStringList()))
+	{
+		QMessageBox::warning(m_window, "Updates", "The new version could not be started: " + current);
+		return false;
+	}
+	QApplication::quit();
+	return true;
 }

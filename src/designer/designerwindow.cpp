@@ -605,8 +605,15 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 	updateAtStart->setToolTip("Once a day, when the designer starts, it asks GitHub whether there is a newer "
 			"release, and says so if there is.");
 	connect(updateAtStart, &QAction::toggled, this, [](bool on) { Updater::SetCheckAtStart(on); });
-	connect(help, &QMenu::aboutToShow, updateAtStart, [updateAtStart]() {
+	QAction* updatePreviews = help->addAction("Offer preview builds too");
+	updatePreviews->setCheckable(true);
+	updatePreviews->setChecked(Updater::Previews());
+	updatePreviews->setToolTip("Preview builds have the newest features before a release, and have been tried "
+			"less. Off: only full releases are offered.");
+	connect(updatePreviews, &QAction::toggled, this, [](bool on) { Updater::SetPreviews(on); });
+	connect(help, &QMenu::aboutToShow, updateAtStart, [updateAtStart, updatePreviews]() {
 		updateAtStart->setChecked(Updater::CheckAtStart());
+		updatePreviews->setChecked(Updater::Previews());
 	});
 	help->addSeparator();
 	help->addAction("&About", this, [this]() {

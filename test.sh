@@ -3904,6 +3904,41 @@ if [ -x "$SHIPGEN_GUI" ]; then
 		fi
 	fi
 
+	# Updates: previews offered only with the setting (on in a preview copy),
+	# a full release over its previews, and the new AppImage under the old
+	# name with the old one kept (the latest backup only).
+	mkdir -p "$WORK/update"
+	cat > "$WORK/update/releases.json" <<'EOF'
+[{"tag_name":"preview-0.4.1-2","prerelease":true,"name":"0.4.1-preview-2","assets":[{"name":"shipgen-designer-0.4.1-preview-2-x86_64.AppImage","browser_download_url":"u","size":1}]},
+ {"tag_name":"preview-0.4.1","prerelease":true,"name":"0.4.1-preview","assets":[]},
+ {"tag_name":"v0.4.0","prerelease":false,"name":"0.4.0","assets":[{"name":"shipgen-designer-0.4.0-x86_64.AppImage","browser_download_url":"u","size":1}]}]
+EOF
+	sed 's/"tag_name":"v0.4.0","prerelease":false,"name":"0.4.0"/"tag_name":"v0.4.1","prerelease":false,"name":"0.4.1"/' \
+		"$WORK/update/releases.json" > "$WORK/update/released.json"
+	pick() { QT_QPA_PLATFORM=offscreen "$SHIPGEN_DESIGNER" --pick-update "$@" 2>/dev/null; }
+	echo old > "$WORK/update/shipgen-designer-x86_64.AppImage"
+	echo older > "$WORK/update/shipgen-designer-x86_64.AppImage.0.3.9.bak"
+	echo new > "$WORK/update/download.part"
+	replaced=$(QT_QPA_PLATFORM=offscreen "$SHIPGEN_DESIGNER" --replace-keeping-name \
+		"$WORK/update/shipgen-designer-x86_64.AppImage,$WORK/update/download.part,0.4.0" 2>/dev/null)
+	if [ "$(pick "$WORK/update/releases.json" --update-as 0.3.9)" = "0.4.0 shipgen-designer-0.4.0-x86_64.AppImage" ] &&
+			[ "$(pick "$WORK/update/releases.json" --update-as 0.4.0)" = "none" ] &&
+			[ "$(pick "$WORK/update/releases.json" --update-as 0.4.0 --update-previews on)" = "0.4.1-preview-2 shipgen-designer-0.4.1-preview-2-x86_64.AppImage" ] &&
+			[ "$(pick "$WORK/update/releases.json" --update-as 0.4.1-preview)" = "0.4.1-preview-2 shipgen-designer-0.4.1-preview-2-x86_64.AppImage" ] &&
+			[ "$(pick "$WORK/update/releases.json" --update-as 0.4.1-preview --update-previews off)" = "none" ] &&
+			pick "$WORK/update/released.json" --update-as 0.4.1-preview-2 | grep -q '^0\.4\.1 ' &&
+			[ "$replaced" = "replaced, kept shipgen-designer-x86_64.AppImage.0.4.0.bak" ] &&
+			[ "$(cat "$WORK/update/shipgen-designer-x86_64.AppImage")" = new ] &&
+			[ -x "$WORK/update/shipgen-designer-x86_64.AppImage" ] &&
+			[ "$(cat "$WORK/update/shipgen-designer-x86_64.AppImage.0.4.0.bak")" = old ] &&
+			[ ! -e "$WORK/update/shipgen-designer-x86_64.AppImage.0.3.9.bak" ] && [ ! -e "$WORK/update/download.part" ]; then
+		pass=$((pass+1))
+		echo "  ok    updates: previews only when asked for, and the new AppImage under the old name with the old one kept"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  updates: previews or the AppImage replacement went wrong ($replaced)"
+	fi
+
 	if [ -n "$XVFB_PID" ]; then
 		kill "$XVFB_PID" 2>/dev/null || true
 		wait "$XVFB_PID" 2>/dev/null || true

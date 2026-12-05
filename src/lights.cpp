@@ -149,6 +149,12 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 		if(IsLiftRoomType(r.type))
 			continue;
 		const QColor colour = r.lightColour.isValid() ? r.lightColour : plan.lightColour;
+		// What the game lights with: the colour turned down to the strength.
+		// A light at its full colour adds the whole colour to what the room
+		// has already, and a few of them together wash the room out white
+		// (the user's test of the first samples, 5 December 2026).
+		const double strength = qBound(.05, plan.lightStrength, 1.0);
+		const QColor shine(qRound(colour.red() * strength), qRound(colour.green() * strength), qRound(colour.blue() * strength));
 		bool any = false;
 		for(int deck = 0; deck < plan.Decks(); ++deck)
 		{
@@ -268,7 +274,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 				AddPrism(faces, ring, rise, colour.lighter(115));
 				AuScLightLens lens;
 				lens.AddFaces(faces);
-				lens.SetLightColor(colour);
+				lens.SetLightColor(shine);
 				lens.SetGroupName(r.label);
 				if(lens.IsValid() && design.Parts().AddPart(lens))
 				{
@@ -280,9 +286,9 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 			if(placed.isEmpty())
 				continue;
 
-			// The game's lights: one for every four fittings or so, spread out,
-			// at most four on a deck of the room, fading out over its size.
-			const int bulbs = qBound(1, int(std::lround(placed.size() / 4.0)), 4);
+			// The game's lights: one for every eight fittings or so, spread out,
+			// at most three on a deck of the room, fading out over its size.
+			const int bulbs = qBound(1, int(std::lround(placed.size() / 8.0)), 3);
 			const double area = cells.size() * plan.cellFeet * plan.cellFeet / bulbs;
 			const double range = qBound(12.0, std::sqrt(area) * 1.2, 40.0);
 			for(int i = 0; i < bulbs; ++i)
@@ -294,7 +300,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 				}
 				const AuPoint at = placed.at(int((i + .5) * placed.size() / bulbs));
 				AuScLightBulb bulb;
-				bulb.SetLight(colour, float(1. / range), float(1. / (range * range)), -1.f, -1.f);
+				bulb.SetLight(shine, float(1. / range), float(1. / (range * range)), -1.f, -1.f);
 				bulb.MakeIcon(at, 0.f, AuMatrix4x4::IdentityMatrix());
 				bulb.SetGroupName(r.label);
 				if(bulb.IsValid() && design.Parts().AddPart(bulb))
@@ -302,11 +308,25 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 			}
 		}
 		if(any)
+		{
 			++result.rooms;
+			// The room's own light starts dimmed, for the fittings to light it.
+			// Still sunlit: rooms that were not came out very dark.
+			if(plan.lightRoomsDim)
+				for(AuScParts::iterator it = design.Parts().begin(); it != design.Parts().end(); ++it)
+					if(it.value() && it.value()->IsRoomMesh() && it.value()->GroupName() == r.label)
+					{
+						it.value()->SetInteriorLighting(it.value()->InteriorIsSunlit(), INTLIGHT_Dim);
+						++result.dimmed;
+					}
+		}
 	}
 	if(result.fittings)
 		result.notes << QString("Ceiling lights: %1 %2 in %3 room(s), with %4 of the game's lights among them.")
-				.arg(result.fittings).arg(strips ? "light strip(s)" : "lamp(s)").arg(result.rooms).arg(result.bulbs);
+				.arg(result.fittings).arg(strips ? "light strip(s)" : "lamp(s)").arg(result.rooms).arg(result.bulbs)
+			+ QString(" Strength %1.").arg(qBound(.05, plan.lightStrength, 1.0), 0, 'f', 2);
+	if(result.dimmed)
+		result.notes << QString("Ceiling lights: %1 room(s) start with their own light dimmed.").arg(result.dimmed);
 	if(result.skipped)
 		result.notes << QString("Ceiling lights: %1 spot(s) left out, where something reaches the ceiling.").arg(result.skipped);
 	if(cappedBulbs)

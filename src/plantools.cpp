@@ -270,6 +270,10 @@ QJsonArray PlanToolDefinitions()
 				"(rectangular light strips), a few of them with the game's lights; in lightColour unless a room has its "
 				"own (edit_room lightColour).");
 		p["lightColour"] = Prop("string", "The ceiling lights' colour, as #rrggbb (a warm white, #fff4e4, if never set).");
+		p["lightStrength"] = Prop("number", "How strongly the ceiling lights light, 0.05 to 1 (0.35 if never set): the "
+				"game's lights and the fittings' glow get their colour turned down this far.");
+		p["lightRoomsDim"] = Prop("boolean", "Rooms with ceiling lights start with their own light dimmed, for the "
+				"fittings to light them.");
 		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
 				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
 				"faces, no image memory.");
@@ -3038,6 +3042,15 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 				throw Fail{ QString("lightColour is a colour such as #fff4e4, not '%1'").arg(args["lightColour"].toString()) };
 			plan.lightColour = c;
 		}
+		else if(key == "lightStrength")
+		{
+			const double v = args["lightStrength"].toDouble(-1);
+			if(v < .05 || v > 1)
+				throw Fail{ "lightStrength is a number from 0.05 to 1" };
+			plan.lightStrength = v;
+		}
+		else if(key == "lightRoomsDim")
+			plan.lightRoomsDim = BoolArg(args, "lightRoomsDim", plan.lightRoomsDim);
 		else if(key == "panelLines")
 		{
 			const QString l = args["panelLines"].toString();

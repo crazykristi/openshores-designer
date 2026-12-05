@@ -200,6 +200,16 @@ int cmdParts(const QStringList& args)
 					line += QString(" (%1, %2, %3)").arg(pad.x, 0, 'f', 1).arg(pad.y, 0, 'f', 1).arg(pad.z, 0, 'f', 1);
 			}
 		}
+		if(p->IsLight())
+		{
+			// Light = colour / (1 + kL d + kQ d^2), d in feet.
+			const QColor c = p->LightColor();
+			line += QString("  light %1 kL %2 kQ %3").arg(c.name()).arg(p->LightkL(), 0, 'g', 4).arg(p->LightkQ(), 0, 'g', 4);
+			if(p->LightCosOuterCone() > -1)
+				line += QString(" cone %1").arg(p->LightCosOuterCone(), 0, 'f', 2);
+		}
+		if(p->IsLightLens())
+			line += QString("  glow %1").arg(p->LightColor().name());
 		if(p->IsDoor())
 		{
 			// Where the door is opened and closed (the middle of the closed

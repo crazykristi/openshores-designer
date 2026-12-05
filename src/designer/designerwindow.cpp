@@ -2879,8 +2879,23 @@ QWidget* DesignerWindow::MakeBuildPage()
 		m_lightColour = new QPushButton;
 		m_lightColour->setToolTip("The ceiling lights' colour, for every room without one of its own.");
 		row->addWidget(m_lightColour);
+		row->addWidget(new QLabel("Strength"));
+		m_lightStrength = new QDoubleSpinBox;
+		m_lightStrength->setRange(.05, 1);
+		m_lightStrength->setSingleStep(.05);
+		m_lightStrength->setDecimals(2);
+		m_lightStrength->setValue(.35);
+		m_lightStrength->setToolTip("How strongly the ceiling lights light: the game's lights and the fittings' glow get "
+				"their colour turned down this far. At 1 a few of them wash a room out white.");
+		row->addWidget(m_lightStrength);
 		row->addStretch(1);
 		layout->addLayout(row);
+		m_lightRoomsDim = new QCheckBox("Rooms with ceiling lights start with their own light dimmed");
+		m_lightRoomsDim->setToolTip("The game's room light (On, Dim, Off) starts at Dim in the rooms that have fittings, "
+				"so that the fittings do the lighting. The rooms stay sunlit.");
+		layout->addWidget(m_lightRoomsDim);
+		connect(m_lightStrength, &QDoubleSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
+		connect(m_lightRoomsDim, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 		connect(m_ceilingLights, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 		connect(m_lightColour, &QPushButton::clicked, this, [this]() {
 			const QColor c = QColorDialog::getColor(m_lightColourNow, this, "The ceiling lights' colour");
@@ -3582,6 +3597,8 @@ void DesignerWindow::RefreshAll()
 	m_panelLines->setCurrentIndex(qMax(0, m_panelLines->findData(m_plan.panelLines)));
 	m_ceilingLights->setCurrentIndex(qMax(0, m_ceilingLights->findData(m_plan.ceilingLights)));
 	m_lightColourNow = m_plan.lightColour;
+	m_lightStrength->setValue(m_plan.lightStrength);
+	m_lightRoomsDim->setChecked(m_plan.lightRoomsDim);
 	m_lightColour->setText(m_lightColourNow.name());
 	m_lightColour->setStyleSheet(QString("background-color: %1; color: %2").arg(m_lightColourNow.name(),
 			m_lightColourNow.lightness() > 128 ? "black" : "white"));
@@ -5355,6 +5372,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.panelLines = m_panelLines->currentData().toString();
 	m_plan.ceilingLights = m_ceilingLights->currentData().toString();
 	m_plan.lightColour = m_lightColourNow;
+	m_plan.lightStrength = m_lightStrength->value();
+	m_plan.lightRoomsDim = m_lightRoomsDim->isChecked();
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));

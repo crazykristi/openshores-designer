@@ -30,6 +30,7 @@ struct CeilingLightsResult
 	int			bulbs = 0;			// Light bulb parts (the game's lights).
 	int			rooms = 0;			// Rooms with at least one fitting.
 	int			skipped = 0;		// Fitting spots given up: something reaches the ceiling there.
+	int			dimmed = 0;			// Rooms whose own light starts dimmed (TriPlan::lightRoomsDim).
 	QStringList	notes;
 	QStringList	warnings;
 };

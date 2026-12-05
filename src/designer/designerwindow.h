@@ -480,6 +480,8 @@ private:
 	QComboBox*	m_ceilingLights = nullptr;
 	QPushButton*	m_lightColour = nullptr;		// The plan's light colour.
 	QColor		m_lightColourNow = QColor(255, 244, 228);
+	QDoubleSpinBox*	m_lightStrength = nullptr;
+	QCheckBox*	m_lightRoomsDim = nullptr;
 	QCheckBox*	m_deckPlans = nullptr;
 	QComboBox*	m_holoDisplays = nullptr;
 	QDoubleSpinBox*	m_deskHeight = 0;

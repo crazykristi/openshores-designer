@@ -3292,7 +3292,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	# Ceiling lights: light strips in the rooms' ceilings, facing down to be
 	# seen, with the game's lights among them; a room's own colour kept.
 	cp "$WORK/way/vg.json" "$WORK/way/lights.json"
-	"$SHIPGEN" plan-tool "$WORK/way/lights.json" set_settings '{"ceilingLights":"strips","lightColour":"#fff0dc"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/lights.json" set_settings '{"ceilingLights":"strips","lightColour":"#fff0dc","lightStrength":0.2,"lightRoomsDim":true}' > /dev/null 2>&1
 	"$SHIPGEN" plan-tool "$WORK/way/lights.json" edit_room '{"room":"Bridge 1","lightColour":"#a8d4ff"}' > "$WORK/way/lights-edit.txt" 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/lights.json" --out "$WORK/way/lights.SoH" > "$WORK/way/lights-build.txt" 2>&1
 	"$SHIPGEN" parts "$WORK/way/lights.SoH" > "$WORK/way/lights-parts.txt" 2>&1
@@ -3302,10 +3302,12 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	if grep -q '"ceilingLights": "strips"' "$WORK/way/lights.json" && grep -q '"lightColour": "#a8d4ff"' "$WORK/way/lights.json" &&
 			grep -qE 'Ceiling lights: [0-9]+ light strip\(s\) in [0-9]+ room\(s\)' "$WORK/way/lights-build.txt" &&
 			grep -q 'Errors (0)' "$WORK/way/lights-build.txt" && [ "${lenses:-0}" -gt 20 ] && [ "${bulbs:-0}" -gt 5 ] &&
-			grep -q 'Light Lens  \[Bridge 1\]' "$WORK/way/lights-parts.txt" &&
+			grep -q 'Light Lens  \[Bridge 1\].*glow #222a33' "$WORK/way/lights-parts.txt" &&
+			grep -q 'Room  \[Bridge 1\].*light dim, sunlit' "$WORK/way/lights-parts.txt" &&
+			grep -qE 'Strength 0\.20\.' "$WORK/way/lights-build.txt" &&
 			! grep -q 'Light Lens.*seen from the back' "$WORK/way/lights-facing.txt"; then
 		pass=$((pass+1))
-		echo "  ok    ceiling lights: $lenses light strips with $bulbs of the game's lights, a room's own colour kept"
+		echo "  ok    ceiling lights: $lenses light strips with $bulbs of the game's lights, turned down, a room's own colour kept, rooms dimmed"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  ceiling lights"

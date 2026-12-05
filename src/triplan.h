@@ -638,6 +638,11 @@ public:
 	// lights among them, in this colour unless a room has its own.
 	QString	ceilingLights = "none";
 	QColor	lightColour = QColor(255, 244, 228);
+	// How strongly they light, 0.05 to 1: the game's lights and the
+	// fittings' glow get the colour turned down this far.
+	double	lightStrength = .35;
+	// The rooms with fittings start with their own light dimmed.
+	bool	lightRoomsDim = false;
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

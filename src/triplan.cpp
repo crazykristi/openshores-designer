@@ -2314,6 +2314,10 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["ceilingLights"] = ceilingLights;
 	if(lightColour != QColor(255, 244, 228))
 		root["lightColour"] = ColourName(lightColour);
+	if(std::fabs(lightStrength - .35) > 1e-9)
+		root["lightStrength"] = lightStrength;
+	if(lightRoomsDim)
+		root["lightRoomsDim"] = true;
 	if(textureCompression != "auto")
 		root["textureCompression"] = textureCompression;
 	if(textureMaxSide != 256)
@@ -2870,6 +2874,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		const QColor c(root["lightColour"].toString("#fff4e4"));
 		plan.lightColour = c.isValid() ? c : QColor(255, 244, 228);
 	}
+	plan.lightStrength = qBound(.05, root["lightStrength"].toDouble(.35), 1.0);
+	plan.lightRoomsDim = root["lightRoomsDim"].toBool(false);
 	if(plan.panelLines != "decks" && plan.panelLines != "grid")
 		plan.panelLines = "none";
 	if(plan.holoDisplays != "few" && plan.holoDisplays != "many")

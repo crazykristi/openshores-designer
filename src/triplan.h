@@ -86,6 +86,9 @@ struct PlanRoom
 	// Who may be in it, as the game's PERSONNEL_ACCESS bits: 1 officers
 	// (captain and officers), 2 crew, 4 passengers, 8 troops; 15 everyone.
 	int		access = 15;
+	// Its ceiling lights' colour (TriPlan::ceilingLights); invalid for the
+	// plan's own (TriPlan::lightColour).
+	QColor	lightColour;
 };
 
 // A door on the edge of a cell. The edge is the one triangle 'side' of the
@@ -630,6 +633,11 @@ public:
 	// "none", "decks" (round the hull at every deck line) or "grid" (and
 	// across it every 20 ft along its length).
 	QString	panelLines = "none";
+	// Light fittings on the rooms' ceilings (lights.h): "none", "bulbs"
+	// (round lamps) or "strips" (rectangular light strips), with the game's
+	// lights among them, in this colour unless a room has its own.
+	QString	ceilingLights = "none";
+	QColor	lightColour = QColor(255, 244, 228);
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

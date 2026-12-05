@@ -10,6 +10,7 @@
 #include "proctex.h"
 #include "paint.h"
 #include "decal.h"
+#include "lights.h"
 #include "windowleak.h"
 #include "sohfile.h"
 #include <atomic>
@@ -8498,6 +8499,16 @@ static int FreeTextureSlot(AuDesign& design, const TriPlan& plan)
 	return -1;
 }
 
+// Ceiling lights (lights.h), after the signs and displays so that the
+// fittings keep clear of them.
+static void AddPlanLights(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
+		PlanBuildReport& report)
+{
+	const CeilingLightsResult lights = AddCeilingLights(design, plan, turn, shift);
+	report.notes << lights.notes;
+	report.warnings << lights.warnings;
+}
+
 // Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
 // their pictures in a slot of their own.
 static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
@@ -11801,6 +11812,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			AuMatrix4x4 noTurn;
 			noTurn.LoadIdentity();
 			AddPlanWayfinding(*building, plan, noTurn, buildingMove, report);
+			AddPlanLights(*building, plan, noTurn, buildingMove, report);
 			if(plan.windowLining)
 				report.windowLining = SealWindowLeaks(*building, report.notes, report.canopyRooms);
 			ApplyPlanTexturePaint(*building, plan, buildingShift, report);
@@ -12072,6 +12084,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 
 	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs.
 	AddPlanWayfinding(*design, plan, QuarterTurnToFore(), originShift, report);
+	AddPlanLights(*design, plan, QuarterTurnToFore(), originShift, report);
 
 	// The cuts for doors and windows add faces to the hull.
 	report.hullFaces = 0;

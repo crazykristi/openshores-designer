@@ -137,6 +137,7 @@ private slots:
 	void	OnAboutToChange();
 	void	RefillWeaponStations();	// The weapon tool's list of fire control stations.
 	void	OnPlanChanged(bool hullChanged);
+	void	ShowRoomLight(int row);		// The room editor's light colour button.
 	void	OnStepChanged(int step);
 	void	OnDeckChanged(int deck);
 	void	OnAddDeckAbove();
@@ -322,6 +323,7 @@ private:
 	QDoubleSpinBox*	m_carHeight = 0;		// A turbolift's car; shown for lifts only.
 	QWidget*		m_carHeightLabel = 0;
 	QCheckBox*		m_access[4] = {};		// Who may be in the room: officers, crew, passengers, troops.
+	QPushButton*	m_roomLight = nullptr;		// The room's light colour; the plan's when not set.
 	QComboBox*		m_doorTex = 0;
 	QComboBox*		m_doorExit = 0;
 	QDoubleSpinBox*	m_doorRampRun = 0;
@@ -475,6 +477,9 @@ private:
 	QCheckBox*	m_directionSigns = nullptr;
 	QCheckBox*	m_volumeGrid = nullptr;
 	QComboBox*	m_panelLines = nullptr;
+	QComboBox*	m_ceilingLights = nullptr;
+	QPushButton*	m_lightColour = nullptr;		// The plan's light colour.
+	QColor		m_lightColourNow = QColor(255, 244, 228);
 	QCheckBox*	m_deckPlans = nullptr;
 	QComboBox*	m_holoDisplays = nullptr;
 	QDoubleSpinBox*	m_deskHeight = 0;

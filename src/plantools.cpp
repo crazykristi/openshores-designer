@@ -266,6 +266,10 @@ QJsonArray PlanToolDefinitions()
 				"pictures in the console style.");
 		p["volumeGrid"] = Prop("boolean", "Ships: move the hull up to half a meter fore and aft and up and down (never "
 				"sideways) to where the game's hull volume, counted on a whole-meter grid, comes out highest.");
+		p["ceilingLights"] = Prop("string", "Light fittings on the rooms' ceilings: none, bulbs (round lamps) or strips "
+				"(rectangular light strips), a few of them with the game's lights; in lightColour unless a room has its "
+				"own (edit_room lightColour).");
+		p["lightColour"] = Prop("string", "The ceiling lights' colour, as #rrggbb (a warm white, #fff4e4, if never set).");
 		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
 				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
 				"faces, no image memory.");
@@ -404,7 +408,9 @@ QJsonArray PlanToolDefinitions()
 			access["items"] = Choice({ "officers", "crew", "passengers", "troops" }, "Who may be in the room.");
 			p["access"] = access;
 		}
-		tools << Tool("edit_room", "Renames a room, or changes its type or who may be in it.", p, { "room" });
+		p["lightColour"] = Prop("string", "Its ceiling lights' colour, as #rrggbb, or an empty string for the plan's "
+				"(set_settings lightColour).");
+		tools << Tool("edit_room", "Renames a room, or changes its type, who may be in it or its lights' colour.", p, { "room" });
 	}
 	{
 		QJsonObject p;
@@ -3018,6 +3024,20 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.deckPlans = BoolArg(args, "deckPlans", plan.deckPlans);
 		else if(key == "volumeGrid")
 			plan.volumeGrid = BoolArg(args, "volumeGrid", plan.volumeGrid);
+		else if(key == "ceilingLights")
+		{
+			const QString l = args["ceilingLights"].toString();
+			if(l != "none" && l != "bulbs" && l != "strips")
+				throw Fail{ QString("ceilingLights is none, bulbs or strips, not '%1'").arg(l) };
+			plan.ceilingLights = l;
+		}
+		else if(key == "lightColour")
+		{
+			const QColor c(args["lightColour"].toString());
+			if(!c.isValid())
+				throw Fail{ QString("lightColour is a colour such as #fff4e4, not '%1'").arg(args["lightColour"].toString()) };
+			plan.lightColour = c;
+		}
 		else if(key == "panelLines")
 		{
 			const QString l = args["panelLines"].toString();
@@ -3261,8 +3281,17 @@ PlanToolResult EditRoom(TriPlan& plan, const QJsonObject& args)
 		plan.rooms[room].access = bits ? bits : 15;
 		done << "set who may be in it";
 	}
+	if(Has(args, "lightColour"))
+	{
+		const QString name = StrArg(args, "lightColour");
+		const QColor c(name);
+		if(!name.isEmpty() && !c.isValid())
+			throw Fail{ QString("lightColour is a colour such as #fff4e4, or empty for the plan's, not '%1'").arg(name) };
+		plan.rooms[room].lightColour = name.isEmpty() ? QColor() : c;
+		done << (name.isEmpty() ? QString("gave it the plan's light colour") : "set its light colour to " + c.name());
+	}
 	if(done.isEmpty())
-		throw Fail{ "Nothing to change: give label, type or access." };
+		throw Fail{ "Nothing to change: give label, type, access or lightColour." };
 	PlanToolResult res;
 	res.changed = true;
 	res.text = QString("%1: %2.").arg(StrArg(args, "room"), done.join(", "));

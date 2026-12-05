@@ -3289,6 +3289,28 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  signs and displays facing"
 		grep -hE 'seen from the back' "$WORK/way/holo-facing.txt" "$WORK/way/lines-facing.txt" | head -5
 	fi
+	# Ceiling lights: light strips in the rooms' ceilings, facing down to be
+	# seen, with the game's lights among them; a room's own colour kept.
+	cp "$WORK/way/vg.json" "$WORK/way/lights.json"
+	"$SHIPGEN" plan-tool "$WORK/way/lights.json" set_settings '{"ceilingLights":"strips","lightColour":"#fff0dc"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/lights.json" edit_room '{"room":"Bridge 1","lightColour":"#a8d4ff"}' > "$WORK/way/lights-edit.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/lights.json" --out "$WORK/way/lights.SoH" > "$WORK/way/lights-build.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/way/lights.SoH" > "$WORK/way/lights-parts.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/way/lights.SoH" > "$WORK/way/lights-facing.txt" 2>&1
+	lenses=$(grep -c 'Light Lens  \[' "$WORK/way/lights-parts.txt")
+	bulbs=$(grep -c 'Light Bulb  \[' "$WORK/way/lights-parts.txt")
+	if grep -q '"ceilingLights": "strips"' "$WORK/way/lights.json" && grep -q '"lightColour": "#a8d4ff"' "$WORK/way/lights.json" &&
+			grep -qE 'Ceiling lights: [0-9]+ light strip\(s\) in [0-9]+ room\(s\)' "$WORK/way/lights-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/lights-build.txt" && [ "${lenses:-0}" -gt 20 ] && [ "${bulbs:-0}" -gt 5 ] &&
+			grep -q 'Light Lens  \[Bridge 1\]' "$WORK/way/lights-parts.txt" &&
+			! grep -q 'Light Lens.*seen from the back' "$WORK/way/lights-facing.txt"; then
+		pass=$((pass+1))
+		echo "  ok    ceiling lights: $lenses light strips with $bulbs of the game's lights, a room's own colour kept"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  ceiling lights"
+		cat "$WORK/way/lights-edit.txt"; grep -hE 'Ceiling|Errors' "$WORK/way/lights-build.txt" | head -3; echo "lenses $lenses bulbs $bulbs"
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

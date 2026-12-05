@@ -2310,6 +2310,10 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["volumeGrid"] = true;
 	if(panelLines != "none")
 		root["panelLines"] = panelLines;
+	if(ceilingLights != "none")
+		root["ceilingLights"] = ceilingLights;
+	if(lightColour != QColor(255, 244, 228))
+		root["lightColour"] = ColourName(lightColour);
 	if(textureCompression != "auto")
 		root["textureCompression"] = textureCompression;
 	if(textureMaxSide != 256)
@@ -2350,6 +2354,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["ceilingTexture"] = r.ceilingTex;
 		if(r.carFeet > 0)
 			o["carHeight"] = r.carFeet;
+		if(r.lightColour.isValid())
+			o["lightColour"] = ColourName(r.lightColour);
 		if((r.access & 15) != 15)
 		{
 			QJsonArray who;
@@ -2857,6 +2863,13 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.holoDisplays = root["holoDisplays"].toString("none");
 	plan.volumeGrid = root["volumeGrid"].toBool(false);
 	plan.panelLines = root["panelLines"].toString("none");
+	plan.ceilingLights = root["ceilingLights"].toString("none");
+	if(plan.ceilingLights != "bulbs" && plan.ceilingLights != "strips")
+		plan.ceilingLights = "none";
+	{
+		const QColor c(root["lightColour"].toString("#fff4e4"));
+		plan.lightColour = c.isValid() ? c : QColor(255, 244, 228);
+	}
 	if(plan.panelLines != "decks" && plan.panelLines != "grid")
 		plan.panelLines = "none";
 	if(plan.holoDisplays != "few" && plan.holoDisplays != "many")
@@ -2900,6 +2913,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		r.floorTex = o["floorTexture"].toInt(-1);
 		r.ceilingTex = o["ceilingTexture"].toInt(-1);
 		r.carFeet = qMax(0.0, o["carHeight"].toDouble(0));
+		if(o.contains("lightColour"))
+			r.lightColour = QColor(o["lightColour"].toString());
 		if(o.contains("access"))
 		{
 			r.access = 0;

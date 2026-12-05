@@ -1503,6 +1503,33 @@ QWidget* DesignerWindow::MakeRoomPage()
 		lay->addStretch();
 		form->addRow("Who may enter", row);
 	}
+	m_roomLight = new QPushButton("The plan's");
+	m_roomLight->setToolTip("This room's ceiling lights' colour (Build page: Ceiling lights). Click to pick one; "
+							"right-click to go back to the plan's.");
+	m_roomLight->setContextMenuPolicy(Qt::CustomContextMenu);
+	form->addRow("Light colour", m_roomLight);
+	connect(m_roomLight, &QPushButton::clicked, this, [this]() {
+		const int row = m_rooms->currentRow();
+		if(row < 0 || row >= m_plan.rooms.size())
+			return;
+		const QColor now = m_plan.rooms.at(row).lightColour.isValid() ? m_plan.rooms.at(row).lightColour : m_plan.lightColour;
+		const QColor c = QColorDialog::getColor(now, this, "This room's light colour");
+		if(!c.isValid())
+			return;
+		OnAboutToChange();
+		m_plan.rooms[row].lightColour = c;
+		ShowRoomLight(row);
+		OnPlanChanged(false);
+	});
+	connect(m_roomLight, &QPushButton::customContextMenuRequested, this, [this]() {
+		const int row = m_rooms->currentRow();
+		if(row < 0 || row >= m_plan.rooms.size() || !m_plan.rooms.at(row).lightColour.isValid())
+			return;
+		OnAboutToChange();
+		m_plan.rooms[row].lightColour = QColor();
+		ShowRoomLight(row);
+		OnPlanChanged(false);
+	});
 	m_roomLabel = new QLineEdit;
 	m_roomLabel->setToolTip("The name of the room picked in the list, as the blueprint has it. Every room needs "
 							"its own.");
@@ -2838,6 +2865,33 @@ QWidget* DesignerWindow::MakeBuildPage()
 		layout->addLayout(row);
 		connect(m_panelLines, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	}
+	{
+		QHBoxLayout* row = new QHBoxLayout;
+		row->addWidget(new QLabel("Ceiling lights:"));
+		m_ceilingLights = new QComboBox;
+		m_ceilingLights->addItem("None", "none");
+		m_ceilingLights->addItem("Round lamps", "bulbs");
+		m_ceilingLights->addItem("Light strips", "strips");
+		m_ceilingLights->setToolTip("Light fittings on the rooms' ceilings, every other cell, kept clear of what already "
+				"reaches up there; a few of them in each room carry the game's own lights. The fittings glow in the "
+				"light's colour and cost no texture. A room can have its own colour (Rooms page).");
+		row->addWidget(m_ceilingLights);
+		m_lightColour = new QPushButton;
+		m_lightColour->setToolTip("The ceiling lights' colour, for every room without one of its own.");
+		row->addWidget(m_lightColour);
+		row->addStretch(1);
+		layout->addLayout(row);
+		connect(m_ceilingLights, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+		connect(m_lightColour, &QPushButton::clicked, this, [this]() {
+			const QColor c = QColorDialog::getColor(m_lightColourNow, this, "The ceiling lights' colour");
+			if(!c.isValid())
+				return;
+			m_lightColourNow = c;
+			m_lightColour->setText(c.name());
+			m_lightColour->setStyleSheet(QString("background-color: %1; color: %2").arg(c.name(), c.lightness() > 128 ? "black" : "white"));
+			OnSettingsChanged();
+		});
+	}
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3526,6 +3580,11 @@ void DesignerWindow::RefreshAll()
 	m_directionSigns->setChecked(m_plan.directionSigns);
 	m_volumeGrid->setChecked(m_plan.volumeGrid);
 	m_panelLines->setCurrentIndex(qMax(0, m_panelLines->findData(m_plan.panelLines)));
+	m_ceilingLights->setCurrentIndex(qMax(0, m_ceilingLights->findData(m_plan.ceilingLights)));
+	m_lightColourNow = m_plan.lightColour;
+	m_lightColour->setText(m_lightColourNow.name());
+	m_lightColour->setStyleSheet(QString("background-color: %1; color: %2").arg(m_lightColourNow.name(),
+			m_lightColourNow.lightness() > 128 ? "black" : "white"));
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
@@ -5294,6 +5353,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.directionSigns = m_directionSigns->isChecked();
 	m_plan.volumeGrid = m_volumeGrid->isChecked();
 	m_plan.panelLines = m_panelLines->currentData().toString();
+	m_plan.ceilingLights = m_ceilingLights->currentData().toString();
+	m_plan.lightColour = m_lightColourNow;
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
@@ -5429,8 +5490,17 @@ void DesignerWindow::OnRoomSelected(int row)
 	m_carHeight->setValue(Shown(m_plan.rooms.at(row).carFeet));
 	for(int i = 0; i < 4; ++i)
 		m_access[i]->setChecked(m_plan.rooms.at(row).access & (1 << i));
+	ShowRoomLight(row);
 	m_updating = was;
 	m_view->SetRoom(row);
+}
+
+void DesignerWindow::ShowRoomLight(int row)
+{
+	const QColor c = row >= 0 && row < m_plan.rooms.size() ? m_plan.rooms.at(row).lightColour : QColor();
+	m_roomLight->setText(c.isValid() ? c.name() : QString("The plan's"));
+	m_roomLight->setStyleSheet(c.isValid() ? QString("background-color: %1; color: %2").arg(c.name(),
+			c.lightness() > 128 ? "black" : "white") : QString());
 }
 
 void DesignerWindow::OnRoomEdited()

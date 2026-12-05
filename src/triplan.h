@@ -626,6 +626,10 @@ public:
 	// volume measure, which counts whole-meter grid points inside the hull,
 	// comes out highest. Off in plans saved before it existed.
 	bool	volumeGrid = false;
+	// Ships: thin strips a shade darker than the hull just off its skin:
+	// "none", "decks" (round the hull at every deck line) or "grid" (and
+	// across it every 20 ft along its length).
+	QString	panelLines = "none";
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

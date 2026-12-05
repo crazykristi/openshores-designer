@@ -266,6 +266,9 @@ QJsonArray PlanToolDefinitions()
 				"pictures in the console style.");
 		p["volumeGrid"] = Prop("boolean", "Ships: move the hull up to half a meter fore and aft and up and down (never "
 				"sideways) to where the game's hull volume, counted on a whole-meter grid, comes out highest.");
+		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
+				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
+				"faces, no image memory.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
@@ -3015,6 +3018,13 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.deckPlans = BoolArg(args, "deckPlans", plan.deckPlans);
 		else if(key == "volumeGrid")
 			plan.volumeGrid = BoolArg(args, "volumeGrid", plan.volumeGrid);
+		else if(key == "panelLines")
+		{
+			const QString l = args["panelLines"].toString();
+			if(l != "none" && l != "decks" && l != "grid")
+				throw Fail{ QString("panelLines is none, decks or grid, not '%1'").arg(l) };
+			plan.panelLines = l;
+		}
 		else if(key == "holoDisplays")
 		{
 			const QString h = args["holoDisplays"].toString();

@@ -3256,6 +3256,23 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  hall void pieces"
 		grep -h 'pieces\|Errors' "$WORK/way/ring-build.txt" | head -2; head -1 "$WORK/way/ring-paths.txt"
 	fi
+	# Panel lines: strips round the hull at the deck lines (and across it
+	# with "grid"), decal parts that leave the hull's volume as it was.
+	sed -e 's|^{|{"panelLines": "grid", |' "$WORK/way/vg.json" > "$WORK/way/lines.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/way/lines.json" --out "$WORK/way/lines.SoH" > "$WORK/way/lines-build.txt" 2>&1
+	"$SHIPGEN" inspect "$WORK/way/lines.SoH" > "$WORK/way/lines-inspect.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/way/lines.SoH" > "$WORK/way/lines-parts.txt" 2>&1
+	lines_vol=$(awk '/^Hull volume/ { print $4 }' "$WORK/way/lines-inspect.txt")
+	if grep -qE 'Panel lines: [1-9][0-9]* faces \(at the deck lines and across' "$WORK/way/lines-build.txt" &&
+			grep -q 'Errors (0)' "$WORK/way/lines-build.txt" && grep -q 'Decal  \[Panel Line deck 2\]' "$WORK/way/lines-parts.txt" &&
+			grep -q 'Decal  \[Panel Line 1\]' "$WORK/way/lines-parts.txt" && [ -n "$lines_vol" ] && [ "$lines_vol" = "$vg_on" ]; then
+		pass=$((pass+1))
+		echo "  ok    panel lines at the deck lines and across the hull, as decals that leave its volume as it was"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  panel lines"
+		grep -h 'Panel lines\|Errors' "$WORK/way/lines-build.txt" | head -2; echo "volume $lines_vol (without: $vg_on)"
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

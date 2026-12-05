@@ -8121,6 +8121,143 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 					.arg(bySlot.value(rit.key())->name).arg(rit.value().height, 0, 'f', 1);
 }
 
+// Panel lines (TriPlan::panelLines): thin strips a shade darker than the
+// hull, just off its skin, where a plane cuts each hull face: round the hull
+// at every deck line ("decks"), and with "grid" also across it every 20 ft
+// along its length. As in the Rio Grande's hull, overlay strips instead of
+// painted textures: they cost no image memory. Decal parts, so they add no
+// volume and stop no one. Where the hull has a door or a window there is no
+// face, so no strip. Returns the faces added.
+static int AddPanelLines(AuDesign& design, const TriPlan& plan, double zShift, PlanBuildReport& report)
+{
+	if(plan.panelLines != "decks" && plan.panelLines != "grid")
+		return 0;
+	const double width = .2, lift = .04;
+	struct Cut { AuPoint normal; double at; QString name; };
+	QList<Cut> cuts;
+	for(int d = 1; d < plan.Decks(); ++d)
+		cuts << Cut{ AuPoint(0, 0, 1), plan.DeckFloor(d) + zShift, QString("Panel Line deck %1").arg(d + 1) };
+
+	// The hull's faces, each with its outward normal.
+	struct HullFace { AuPoint v[3]; AuPoint n; QColor paint; bool theme; };
+	QVector<HullFace> faces;
+	AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
+	const SolidMesh solid = HullSolidOf(design.Parts());
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		const AuScPart* part = it.value();
+		if(!part || !part->IsHullMesh() || part->IsOmitted() || part->GroupName() == "Frame")
+			continue;
+		AuScFaceList list;
+		part->Faces(list);
+		for(int i = 0; i < list.size(); ++i)
+		{
+			const AuScFace* f = list.at(i);
+			for(int k = 1; k + 1 < f->VertexCount(); ++k)
+			{
+				HullFace h;
+				h.v[0] = f->Vertex(0);
+				h.v[1] = f->Vertex(k);
+				h.v[2] = f->Vertex(k + 1);
+				AuPoint n = (h.v[1] - h.v[0]).Cross(h.v[2] - h.v[0]);
+				const double len = n.Length();
+				if(len < 1e-9)
+					continue;
+				n = n / len;
+				const AuPoint mid = (h.v[0] + h.v[1] + h.v[2]) / 3.0;
+				bool on = false;
+				if(solid.HasInside() && solid.Contains(mid + n * .3, &on) && !on)
+					n = n * -1.0;
+				h.n = n;
+				h.theme = f->ColorTheme() < AuScFace::THEME_Count;
+				h.paint = f->Paint();
+				faces << h;
+				for(const AuPoint& p : h.v)
+				{
+					mn = mn.Min(p);
+					mx = mx.Max(p);
+				}
+			}
+		}
+	}
+	if(faces.isEmpty())
+		return 0;
+	if(plan.panelLines == "grid")
+	{
+		// Across the length (the game's fore is +y), from the middle out.
+		const double spacing = 20, mid = (mn.y + mx.y) / 2;
+		int n = 0;
+		for(double y = mid; y > mn.y + spacing / 2; y -= spacing)
+			cuts << Cut{ AuPoint(0, 1, 0), y, QString("Panel Line %1").arg(++n) };
+		for(double y = mid + spacing; y < mx.y - spacing / 2; y += spacing)
+			cuts << Cut{ AuPoint(0, 1, 0), y, QString("Panel Line %1").arg(++n) };
+	}
+
+	int added = 0;
+	for(const Cut& cut : cuts)
+	{
+		AuScFaceList strips;
+		for(const HullFace& h : faces)
+		{
+			// Faces lying along the plane would give no clean line.
+			if(std::fabs(h.n.Dot(cut.normal)) > .9)
+				continue;
+			double s[3];
+			for(int k = 0; k < 3; ++k)
+				s[k] = h.v[k].Dot(cut.normal) - cut.at;
+			QList<AuPoint> ends;
+			for(int k = 0; k < 3; ++k)
+			{
+				const double a = s[k], b = s[(k + 1) % 3];
+				if((a < 0 && b > 0) || (a > 0 && b < 0))
+					ends << h.v[k] + (h.v[(k + 1) % 3] - h.v[k]) * (a / (a - b));
+			}
+			if(ends.size() != 2)
+				continue;
+			AuPoint along = ends.at(1) - ends.at(0);
+			const double length = along.Length();
+			if(length < .05)
+				continue;
+			along = along / length;
+			// Across the line, in the face.
+			AuPoint across = h.n.Cross(along);
+			if(across.Length() < 1e-9)
+				continue;
+			across = across / across.Length();
+			const AuPoint out = h.n * lift, half = across * (width / 2);
+			const AuPoint a = ends.at(0) - half + out, b = ends.at(1) - half + out;
+			const AuPoint c = ends.at(1) + half + out, d = ends.at(0) + half + out;
+			const QColor colour = h.theme || h.paint.alpha() == 0 ? QColor(40, 42, 46)
+					: QColor(h.paint.red(), h.paint.green(), h.paint.blue()).darker(170);
+			// Facing out: a, b, c anticlockwise seen from outside, or turned.
+			const bool flip = (b - a).Cross(c - a).Dot(h.n) < 0;
+			AuScFaceTri t1(AuScPoint(a, 0.f, 0.f, h.n), AuScPoint(flip ? c : b, 0.f, 0.f, h.n), AuScPoint(flip ? b : c, 0.f, 0.f, h.n));
+			AuScFaceTri t2(AuScPoint(a, 0.f, 0.f, h.n), AuScPoint(flip ? d : c, 0.f, 0.f, h.n), AuScPoint(flip ? c : d, 0.f, 0.f, h.n));
+			for(AuScFaceTri* t : { &t1, &t2 })
+			{
+				t->SetPaint(colour);
+				strips.AddFace(*t);
+			}
+		}
+		if(strips.isEmpty())
+			continue;
+		AuScDecal part;
+		part.AddFaces(strips);
+		part.SetGroupName(cut.name);
+		if(part.IsValid() && design.Parts().AddPart(part))
+			added += strips.size();
+	}
+	if(added)
+	{
+		report.notes << QString("Panel lines: %1 faces (%2).").arg(added)
+				.arg(plan.panelLines == "grid" ? "at the deck lines and across every 20 ft" : "at the deck lines");
+		if(plan.maxFaces > 0 && report.hullFaces + added > plan.maxFaces)
+			report.warnings << QString("The panel lines add %1 faces; with the hull's %2 that is over the face budget of %3.")
+					.arg(added).arg(report.hullFaces).arg(plan.maxFaces);
+	}
+	return added;
+}
+
 static void ApplyPlanDecals(AuDesign& design, const TriPlan& plan, PlanBuildReport& report)
 {
 	if(!plan.buildLeaveOut.contains("decals"))
@@ -11952,6 +12089,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 
 	// Decals, last, so that they lie on the finished hull.
 	ApplyPlanTexturePaint(*design, plan, originShift.z, report);
+	report.panelLineFaces = AddPanelLines(*design, plan, originShift.z, report);
 	ApplyPlanDecals(*design, plan, report);
 
 	// The game's outlines of each part (what stops people walking, the hull's

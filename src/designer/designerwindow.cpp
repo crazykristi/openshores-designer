@@ -2824,6 +2824,20 @@ QWidget* DesignerWindow::MakeBuildPage()
 			"were put.");
 	layout->addWidget(m_volumeGrid);
 	connect(m_volumeGrid, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	{
+		QHBoxLayout* row = new QHBoxLayout;
+		row->addWidget(new QLabel("Panel lines on the hull:"));
+		m_panelLines = new QComboBox;
+		m_panelLines->addItem("None", "none");
+		m_panelLines->addItem("At the deck lines", "decks");
+		m_panelLines->addItem("Deck lines and across every 20 ft", "grid");
+		m_panelLines->setToolTip("Ships: thin strips a shade darker than the hull, just off its skin. They cost faces "
+				"but no image memory, add no volume and stop no one. Doors and windows break them.");
+		row->addWidget(m_panelLines);
+		row->addStretch(1);
+		layout->addLayout(row);
+		connect(m_panelLines, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+	}
 	layout->addWidget(MakeDecalBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
@@ -3511,6 +3525,7 @@ void DesignerWindow::RefreshAll()
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_directionSigns->setChecked(m_plan.directionSigns);
 	m_volumeGrid->setChecked(m_plan.volumeGrid);
+	m_panelLines->setCurrentIndex(qMax(0, m_panelLines->findData(m_plan.panelLines)));
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
@@ -5278,6 +5293,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_plan.directionSigns = m_directionSigns->isChecked();
 	m_plan.volumeGrid = m_volumeGrid->isChecked();
+	m_plan.panelLines = m_panelLines->currentData().toString();
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));

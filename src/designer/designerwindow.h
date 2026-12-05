@@ -474,6 +474,7 @@ private:
 	QCheckBox*		m_statusDisplays = 0;
 	QCheckBox*	m_directionSigns = nullptr;
 	QCheckBox*	m_volumeGrid = nullptr;
+	QComboBox*	m_panelLines = nullptr;
 	QCheckBox*	m_deckPlans = nullptr;
 	QComboBox*	m_holoDisplays = nullptr;
 	QDoubleSpinBox*	m_deskHeight = 0;

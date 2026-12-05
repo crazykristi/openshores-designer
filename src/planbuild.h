@@ -100,6 +100,7 @@ struct PlanBuildReport
 	// feet; decal aims are kept as if it had not, and get it added.
 	double			volumeShiftX = 0, volumeShiftY = 0, volumeShiftZ = 0;
 	int				rooms = 0;
+	int				panelLineFaces = 0;		// TriPlan::panelLines.
 	int				splitVoids = 0;			// Halls whose void is in pieces (one a block of cells).
 	int				voidPieces = 0;			// The pieces.
 	int				doors = 0;

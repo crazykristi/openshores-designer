@@ -2203,6 +2203,7 @@ static void PlaceWallScreens(AuScDesign& design, const LayoutOptions& opts, Layo
 									{
 										f->SetTextureIndex(0);
 										f->SetPaint(ws.frameColour);
+										f->FlattenVertexNormals();		// Lit as they face, after OrientAsHull.
 									}
 									AuScMesh mesh;
 									mesh.AddFaces(frame);

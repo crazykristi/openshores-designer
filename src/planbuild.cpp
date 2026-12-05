@@ -8229,8 +8229,9 @@ static int AddPanelLines(AuDesign& design, const TriPlan& plan, double zShift, P
 			const AuPoint c = ends.at(1) + half + out, d = ends.at(0) + half + out;
 			const QColor colour = h.theme || h.paint.alpha() == 0 ? QColor(40, 42, 46)
 					: QColor(h.paint.red(), h.paint.green(), h.paint.blue()).darker(170);
-			// Facing out: a, b, c anticlockwise seen from outside, or turned.
-			const bool flip = (b - a).Cross(c - a).Dot(h.n) < 0;
+			// Facing out: the game sees a triangle from the side its corners
+			// go round clockwise ((V2 - V0) x (V1 - V0)).
+			const bool flip = (c - a).Cross(b - a).Dot(h.n) < 0;
 			AuScFaceTri t1(AuScPoint(a, 0.f, 0.f, h.n), AuScPoint(flip ? c : b, 0.f, 0.f, h.n), AuScPoint(flip ? b : c, 0.f, 0.f, h.n));
 			AuScFaceTri t2(AuScPoint(a, 0.f, 0.f, h.n), AuScPoint(flip ? d : c, 0.f, 0.f, h.n), AuScPoint(flip ? c : d, 0.f, 0.f, h.n));
 			for(AuScFaceTri* t : { &t1, &t2 })

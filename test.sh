@@ -3273,6 +3273,22 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  panel lines"
 		grep -h 'Panel lines\|Errors' "$WORK/way/lines-build.txt" | head -2; echo "volume $lines_vol (without: $vg_on)"
 	fi
+	# Which way they face by the game's rule (it sees a triangle from the side
+	# its corners go round clockwise; our 3D view shows both sides, the game
+	# not): signs, deck plans, holographic displays, their emitters and
+	# panel lines all seen from the front.
+	"$SHIPGEN" facing-check "$WORK/way/holo.SoH" > "$WORK/way/holo-facing.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/way/lines.SoH" > "$WORK/way/lines-facing.txt" 2>&1
+	if grep -q '^Other meshes and decals' "$WORK/way/holo-facing.txt" && grep -q '^Other meshes and decals' "$WORK/way/lines-facing.txt" &&
+			! grep -qE '\[(Deck Sign|Hall Sign|Deck Plan|Holo Display|Holo Emitter|Panel Line)[^]]*\]: [0-9]+ triangle\(s\) seen from the back' \
+				"$WORK/way/holo-facing.txt" "$WORK/way/lines-facing.txt"; then
+		pass=$((pass+1))
+		echo "  ok    signs, deck plans, holographic displays and panel lines face the way the game shows them"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  signs and displays facing"
+		grep -hE 'seen from the back' "$WORK/way/holo-facing.txt" "$WORK/way/lines-facing.txt" | head -5
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

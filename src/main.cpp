@@ -2563,7 +2563,7 @@ int cmdFacingCheck(const QStringList& args)
 {
 	if(args.isEmpty())
 	{
-		err() << "usage: shipgen facing-check <design.SoH>\n";
+		err() << "usage: shipgen facing-check <design.SoH> [--where]\n";
 		return 2;
 	}
 	AuDesign* design = LoadForTool(args.first());
@@ -2671,6 +2671,41 @@ int cmdFacingCheck(const QStringList& args)
 		totalIn += in_;
 	}
 	out() << QString("%1 hull triangles, %2 facing into the solid by the game's rule\n").arg(total).arg(totalIn);
+
+	// Open pieces (signs, displays, strips, decals): no inside to test, so
+	// each triangle's game normal against the vertex normals it was given,
+	// which say which way it is meant to be seen. Group by group.
+	QMap<QString, QPair<int, int> > shown;		// Group: with, against.
+	for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
+	{
+		const AuScPart* part = it.value();
+		if(!part || part->IsOmitted() || part->IsHullMesh() || part->IsRoomVoid() || part->IsRoomMesh())
+			continue;
+		// The game's own screens and markers are left to it.
+		if(part->Type() != AuScPart::Part_Mesh && part->Type() != AuScPart::Part_Decal)
+			continue;
+		AuScFaceList faces;
+		part->Faces(faces);
+		AuScTriList tris;
+		faces.Triangles(tris);
+		QPair<int, int>& c = shown[args.contains("--where") ? QString("part %1 %2 [%3]").arg(it.key()).arg(part->TypeName(), part->GroupName())
+				: QString("%1 [%2]").arg(part->TypeName(), part->GroupName())];
+		for(const AuScTri& tri : tris)
+		{
+			const AuPoint n = tri.Normal(), vn = tri.V0().m_N + tri.V1().m_N + tri.V2().m_N;
+			if(n.IsZero() || vn.IsZero())
+				continue;
+			++(n.Dot(vn) >= 0 ? c.first : c.second);
+		}
+	}
+	int against = 0;
+	for(auto s = shown.constBegin(); s != shown.constEnd(); ++s)
+		if(s.value().second)
+		{
+			against += s.value().second;
+			out() << QString("  %1: %2 triangle(s) seen from the back (%3 the right way)\n").arg(s.key()).arg(s.value().second).arg(s.value().first);
+		}
+	out() << QString("Other meshes and decals: %1 triangle(s) seen from the back by the game's rule\n").arg(against);
 	return 0;
 }
 
@@ -3483,7 +3518,8 @@ void usage()
 	out() << "  shipgen audit     <design.SoH>    rooms against the hull triangles\n";
 	out() << "  shipgen path-check <design.SoH>  the walk paths as networks: how many, how big, which rooms\n";
 	out() << "  shipgen tris     <design.SoH> <part> [state] [--uv]  every triangle of one part (a door: closed, or the state given); --uv: faces with texture slots and coordinates\n"
-		"  shipgen facing-check <design.SoH>  which way the hull triangles face, by the game's clockwise rule\n";
+		"  shipgen facing-check <design.SoH> [--where]  which way the hull triangles face, by the game's clockwise rule;\n"
+		"                    and signs, displays, strips and decals seen from the back\n";
 	out() << "  shipgen parts     <design.SoH> [<type>]  every part: type, group, door tie, module, bounds\n";
 	out() << "  shipgen kit       list | <key> | all  [--out <dir>]  the Aether kit: high-tech and magic blueprints\n";
 	out() << "  shipgen faces     <design.SoH> [<part>] [--where] [--save <dir>]  how the faces look: texture slot, paint, opacity, glow,\n"

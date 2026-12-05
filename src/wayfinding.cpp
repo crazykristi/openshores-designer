@@ -1574,8 +1574,12 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		auto quad = [&](const AuPoint& a, const AuPoint& b, const AuPoint& c, const AuPoint& d, const AuPoint& normal,
 				const QPointF& ua, const QPointF& ub, const QPointF& uc, const QPointF& ud, bool pictured, float opacity,
 				float glow) {
-			AuScFaceTri t1(AuScPoint(a, ua, normal), AuScPoint(b, ub, normal), AuScPoint(c, uc, normal));
-			AuScFaceTri t2(AuScPoint(a, ua, normal), AuScPoint(c, uc, normal), AuScPoint(d, ud, normal));
+			// The game sees a triangle from the side its corners go round
+			// clockwise (its normal is (V2 - V0) x (V1 - V0)): wound so that
+			// side is 'normal', whichever way round the corners came.
+			const bool turn = (c - a).Cross(b - a).Dot(normal) < 0;
+			AuScFaceTri t1(AuScPoint(a, ua, normal), AuScPoint(turn ? c : b, turn ? uc : ub, normal), AuScPoint(turn ? b : c, turn ? ub : uc, normal));
+			AuScFaceTri t2(AuScPoint(a, ua, normal), AuScPoint(turn ? d : c, turn ? ud : uc, normal), AuScPoint(turn ? c : d, turn ? uc : ud, normal));
 			for(AuScFaceTri* t : { &t1, &t2 })
 			{
 				if(pictured)

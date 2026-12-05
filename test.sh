@@ -3241,6 +3241,21 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  volume grid fit"
 		echo "on $vg_on off $vg_off x $vg_x_on / $vg_x_off"; grep -h 'Volume grid\|Errors' "$WORK/way/vg-build.txt" | head -2
 	fi
+	# A ring's corridor void in pieces (one a block of cells), so the game
+	# tests fewer faces each step; the crew still walk the whole ship.
+	"$SHIPGEN" generate-plan "$WORK/way/ring.json" --kind ship --style ring --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/ring.json" --out "$WORK/way/ring.SoH" > "$WORK/way/ring-build.txt" 2>&1
+	"$SHIPGEN" path-check "$WORK/way/ring.SoH" > "$WORK/way/ring-paths.txt" 2>&1
+	ring_halls=$("$SHIPGEN" parts "$WORK/way/ring.SoH" 2>/dev/null | grep -c 'Room Void  \[Hall 1\]')
+	if grep -qE 'hall\(s\) have their void in [0-9]+ pieces' "$WORK/way/ring-build.txt" && grep -q 'Errors (0)' "$WORK/way/ring-build.txt" &&
+			grep -q 'in 1 network(s)' "$WORK/way/ring-paths.txt" && [ "${ring_halls:-0}" -gt 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    a long hall's void in pieces ($ring_halls for a ring's corridor), the crew's walk still one network"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  hall void pieces"
+		grep -h 'pieces\|Errors' "$WORK/way/ring-build.txt" | head -2; head -1 "$WORK/way/ring-paths.txt"
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

@@ -36,6 +36,7 @@
 
 class AuDesign;
 class AuScPart;
+class AuScRoomVoid;
 
 // How far a doorway void reaches into the room on each side of the wall.
 // How far above a floor a ladder path begins and ends. A climber has reached
@@ -282,6 +283,9 @@ int GiveCargoAccess(AuDesign& design, const QList<QPair<quint16, QString> >& roo
 // Who may be in a room: PERSONNEL_ACCESS bits (PlanRoom::access); the game
 // keeps it on the room's void.
 bool SetRoomAccess(AuDesign& design, quint16 voidId, int access);
+// A room void's name, gravity (natural, or the ship's own, down -z), hold
+// and who may enter, as every room's void starts.
+void SetUpRoomVoid(AuScRoomVoid& roomVoid, const QString& groupName, bool naturalGravity);
 // Sets the gravity of a room void (G_Zero for a zero-G shaft).
 bool SetVoidGravity(AuDesign& design, quint16 voidId, GRAVITY gravity);
 

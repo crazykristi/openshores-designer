@@ -8645,6 +8645,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	for(const QString& problem : plan.LiftProblems())
 		report.warnings << problem + " The car is built in the shape of its lowest deck.";
 	QList<DeckRoom> deckRooms;
+	QList<QPair<quint16, QString> > extraVoids;		// The pieces of a hall's void after its first.
 	QHash<qint64, int> deckRoomIndex;		// (room, deck) -> index in deckRooms
 	for(int r = 0; r < plan.rooms.size(); ++r)
 	{
@@ -8708,11 +8709,16 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			if(isLift && room.carFeet > 0)
 				z1 = z0 + room.carFeet;
 
-			IndexedMesh mesh = BuildPrisms(plan,
-					[&plan, r, d](const TriRef& t) { return t.deck == d && plan.Room(t) == r; },
-					[&plan, d, z0, z1](int level) { return level == d ? z0 : z1; }, 1, false, true,
-					[](const TriRef&) { return 0; });
-			CollapseFlat(mesh, 0.0, 0.0, true);
+			// The room's mesh, or (with 'chunk') the part of it in one block of
+			// cells, its corners out of the hull moved in.
+			int pulled = 0;
+			auto roomMesh = [&](const QRect& chunk) {
+				IndexedMesh mesh = BuildPrisms(plan,
+						[&plan, r, d, chunk](const TriRef& t) {
+							return t.deck == d && plan.Room(t) == r && (chunk.isNull() || chunk.contains(t.cx, t.cy)); },
+						[&plan, d, z0, z1](int level) { return level == d ? z0 : z1; }, 1, false, true,
+						[](const TriRef&) { return 0; });
+				CollapseFlat(mesh, 0.0, 0.0, true);
 			// Corners out of the hull are moved in, sideways only so that the
 			// floor and the ceiling stay level: where a model's hull narrows
 			// (a fighter's cockpit under its canopy) the walls lean in with
@@ -8720,7 +8726,6 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			if(hullSolid.HasInside())
 			{
 				const QPointF mid(sx / qMax(1, count), sy / qMax(1, count));
-				int pulled = 0;
 				for(AuPoint& p : mesh.v)
 				{
 					bool on = false;
@@ -8732,18 +8737,21 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 						continue;
 					toMid /= len;
 					const QList<AuPoint> dirs { toMid, AuPoint(1, 0, 0), AuPoint(-1, 0, 0), AuPoint(0, 1, 0), AuPoint(0, -1, 0) };
-					if(PullPointInside(hullSolid, p, dirs, qMin(4.0, len * .5), qMin(.3, plan.skinFeet)))
+					if(PullPointInside(hullSolid, p, dirs, qMin(4.0, len * .5), qMin(.3, plan.skinFeet)) && chunk.isNull())
 						++pulled;
 				}
-				if(pulled)
-					report.notes << QString("'%1': %2 corner(s) of the room were moved in to stay inside the hull.")
-							.arg(dr.group).arg(pulled);
 			}
-			AuScFaceList faces;
-			for(int fi = 0; fi < mesh.Faces(); ++fi)
-				faces.AddFace(AuScFaceTri(AuScPoint(mesh.v[mesh.f[fi*3]], 0.f, 0.f, AuPoint(0, 0, 1)),
-						AuScPoint(mesh.v[mesh.f[fi*3 + 1]], 0.f, 0.f, AuPoint(0, 0, 1)),
-						AuScPoint(mesh.v[mesh.f[fi*3 + 2]], 0.f, 0.f, AuPoint(0, 0, 1))));
+				AuScFaceList faces;
+				for(int fi = 0; fi < mesh.Faces(); ++fi)
+					faces.AddFace(AuScFaceTri(AuScPoint(mesh.v[mesh.f[fi*3]], 0.f, 0.f, AuPoint(0, 0, 1)),
+							AuScPoint(mesh.v[mesh.f[fi*3 + 1]], 0.f, 0.f, AuPoint(0, 0, 1)),
+							AuScPoint(mesh.v[mesh.f[fi*3 + 2]], 0.f, 0.f, AuPoint(0, 0, 1))));
+				return faces;
+			};
+			const AuScFaceList faces = roomMesh(QRect());
+			if(pulled)
+				report.notes << QString("'%1': %2 corner(s) of the room were moved in to stay inside the hull.")
+						.arg(dr.group).arg(pulled);
 			// The walls in a light shade of the room's colour in the plan.
 			const QColor c = room.colour;
 			const QColor tint(c.red() + (255 - c.red()) * 6 / 10, c.green() + (255 - c.green()) * 6 / 10,
@@ -8758,16 +8766,84 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				dr.lift = true;
 				liftBase = deckRooms.size();
 			}
+			// A long or winding hall's void in pieces, one per block of cells
+			// (Rio Grande, high-fidelity designs): whenever someone moves, the
+			// game asks every void whether they are in it, and a void whose box
+			// holds the point goes through all its faces (AuScFaceList::
+			// TestInside). A ring's corridor has a box round the whole ring.
+			// The pieces meet on cell edges, where the game counts a point as
+			// in both, so people walk on from one to the next; the room's mesh
+			// stays whole. Only halls: a room with stations is one void.
+			QList<quint16> pieces;
+			pieces << dr.voidId;
+			const bool hall = room.type.compare("Hall", Qt::CaseInsensitive) == 0
+					|| room.type.contains("Corridor", Qt::CaseInsensitive) || room.type.contains("Hallway", Qt::CaseInsensitive);
+			if(hall && !isLift && faces.size() > 48)
+			{
+				AuPoint mn, mx;
+				faces.Extents(mn, mx);
+				const double boxFeet3 = (mx.x - mn.x) * (mx.y - mn.y) * (mx.z - mn.z);
+				const double hallFeet3 = count * plan.cellFeet * plan.cellFeet / 4 * (z1 - z0);
+				if(boxFeet3 > hallFeet3 * 3)
+				{
+					const int block = 8;		// Cells a side.
+					QList<AuScFaceList> parts;
+					for(int by = 0; by < plan.Depth(); by += block)
+						for(int bx = 0; bx < plan.Width(); bx += block)
+						{
+							const AuScFaceList part = roomMesh(QRect(bx, by, block, block));
+							if(!part.isEmpty())
+								parts << part;
+						}
+					// All or nothing: the whole void stays if a piece is not taken.
+					QList<quint16> added;
+					bool all = parts.size() > 1;
+					for(int i = 0; all && i < parts.size(); ++i)
+					{
+						AuScFaceList voidFaces = parts.at(i);
+						OrientAsVoid(voidFaces);
+						AuScRoomVoid piece;
+						piece.AddFaces(voidFaces);
+						SetUpRoomVoid(piece, dr.group, false);
+						const quint16 id = piece.IsValid() ? design->Parts().AddPart(piece) : 0;
+						all = id != 0;
+						if(id)
+							added << id;
+					}
+					if(all)
+					{
+						{
+							AuScParts deleted;
+							design->Parts().DeletePart(dr.voidId, deleted);
+						}
+						dr.voidId = added.first();
+						pieces = added;
+						report.voidPieces += added.size();
+						++report.splitVoids;
+					}
+					else
+						for(quint16 id : added)
+						{
+							AuScParts deleted;
+							design->Parts().DeletePart(id, deleted);
+						}
+				}
+			}
 			// A building's rooms all reach the hold, as the generator's do and
 			// the game's own buildings (natural gravity, too).
-			if(plan.IsBuilding())
-				SetVoidGravity(*design, dr.voidId, G_Natural);
-			else
-				SetRoomUse(*design, dr.voidId, room.type);
-			if((room.access & 15) != 15)
-				SetRoomAccess(*design, dr.voidId, room.access);
-			if(IsZeroGRoomType(room.type) && !SetVoidGravity(*design, dr.voidId, G_Zero))
-				report.warnings << QString("'%1' could not be made zero-G.").arg(dr.group);
+			for(const quint16 piece : pieces)
+			{
+				if(plan.IsBuilding())
+					SetVoidGravity(*design, piece, G_Natural);
+				else
+					SetRoomUse(*design, piece, room.type);
+				if((room.access & 15) != 15)
+					SetRoomAccess(*design, piece, room.access);
+				if(IsZeroGRoomType(room.type) && !SetVoidGravity(*design, piece, G_Zero))
+					report.warnings << QString("'%1' could not be made zero-G.").arg(dr.group);
+			}
+			for(int i = 1; i < pieces.size(); ++i)
+				extraVoids << qMakePair(pieces.at(i), room.type);
 
 			// The anchor: the room triangle nearest its middle.
 			const QPointF mid(sx / count, sy / count);
@@ -8801,10 +8877,14 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 	}
 	report.rooms = deckRooms.size();
+	if(report.splitVoids)
+		report.notes << QString("%1 long or winding hall(s) have their void in %2 pieces, one per block of 8 by 8 cells, "
+				"so the game tests fewer faces each time someone moves.").arg(report.splitVoids).arg(report.voidPieces);
 	{
 		QList<QPair<quint16, QString> > voids;
 		for(const DeckRoom& dr : deckRooms)
 			voids << qMakePair(dr.voidId, dr.type);
+		voids << extraVoids;			// The other pieces of halls in pieces.
 		if(const int given = GiveCargoAccess(*design, voids))
 			report.notes << QString("No room is a hold, so the cargo is loaded and unloaded in the %1 room(s) "
 					"that have no other use (halls, corridors). Add a Hold or Store room to choose where.").arg(given);

@@ -765,7 +765,7 @@ void StyleDoor(AuScPart* part, bool hullDoor)
 	door->SetState(was);
 }
 
-static void SetUpRoomVoid(AuScRoomVoid& roomVoid, const QString& groupName, bool naturalGravity)
+void SetUpRoomVoid(AuScRoomVoid& roomVoid, const QString& groupName, bool naturalGravity)
 {
 	roomVoid.SetGroupName(groupName);
 	roomVoid.SetGravity(naturalGravity ? G_Natural : G_Artificial, AuPoint(0, 0, 1));

@@ -640,7 +640,7 @@ public:
 	QColor	lightColour = QColor(255, 244, 228);
 	// How strongly they light, 0.05 to 1: the game's lights and the
 	// fittings' glow get the colour turned down this far.
-	double	lightStrength = .35;
+	double	lightStrength = .10;
 	// The rooms with fittings start with their own light dimmed.
 	bool	lightRoomsDim = false;
 	// How the design's own texture images are stored (#26, texcompress.h):

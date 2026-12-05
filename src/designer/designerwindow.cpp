@@ -2884,7 +2884,7 @@ QWidget* DesignerWindow::MakeBuildPage()
 		m_lightStrength->setRange(.05, 1);
 		m_lightStrength->setSingleStep(.05);
 		m_lightStrength->setDecimals(2);
-		m_lightStrength->setValue(.35);
+		m_lightStrength->setValue(.10);
 		m_lightStrength->setToolTip("How strongly the ceiling lights light: the game's lights and the fittings' glow get "
 				"their colour turned down this far. At 1 a few of them wash a room out white.");
 		row->addWidget(m_lightStrength);

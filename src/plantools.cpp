@@ -270,7 +270,7 @@ QJsonArray PlanToolDefinitions()
 				"(rectangular light strips), a few of them with the game's lights; in lightColour unless a room has its "
 				"own (edit_room lightColour).");
 		p["lightColour"] = Prop("string", "The ceiling lights' colour, as #rrggbb (a warm white, #fff4e4, if never set).");
-		p["lightStrength"] = Prop("number", "How strongly the ceiling lights light, 0.05 to 1 (0.35 if never set): the "
+		p["lightStrength"] = Prop("number", "How strongly the ceiling lights light, 0.05 to 1 (0.10 if never set): the "
 				"game's lights and the fittings' glow get their colour turned down this far.");
 		p["lightRoomsDim"] = Prop("boolean", "Rooms with ceiling lights start with their own light dimmed, for the "
 				"fittings to light them.");

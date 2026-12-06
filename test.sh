@@ -797,6 +797,29 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 	check "the example plan" "$WORK/plan/example.SoH"
 	check_interior "the example plan" "$WORK/plan/example.SoH"
 	check_audit "the example plan" "$WORK/plan/example.SoH"
+	# A saved plan holds every setting, also those at their usual value (a
+	# later version with other defaults builds it the same), and saving it
+	# again changes nothing.
+	cp "$WORK/plan/example.json" "$WORK/plan/saved1.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/saved1.json" set_settings '{"name":"Example"}' > /dev/null 2>&1
+	cp "$WORK/plan/saved1.json" "$WORK/plan/saved2.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/saved2.json" set_settings '{"name":"Example"}' > /dev/null 2>&1
+	missing=$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+keys = ("maneuverDrive station fireControlModule maxFaces windowSill windowTop joinWindows wallTexture floorTexture "
+        "ceilingTexture doorTexture flatWindows windowStyle hullWindowGlass windowLining roofsWalkable bridgeStyle "
+        "deskStanding consoleHolo statusDisplays directionSigns deckPlans holoDisplays volumeGrid panelLines "
+        "ceilingLights lightColour lightStrength lightRoomsDim interiorStyle textureCompression textureMaxSide "
+        "deskHeight handModules statsQuality hullDoorExit hullStyle slopedDecks smoothing panels").split()
+print(" ".join(k for k in keys if k not in d))' "$WORK/plan/saved1.json" 2>&1)
+	if [ -z "$missing" ] && cmp -s "$WORK/plan/saved1.json" "$WORK/plan/saved2.json"; then
+		pass=$((pass+1))
+		echo "  ok    a saved plan holds every setting, and saving it again changes nothing"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a saved plan leaves out settings ($missing) or changes when saved again"
+	fi
 	# The same plan builds to the same file, every time, from the command line
 	# or the designer. A window or door in the plan makes the engine's cuts
 	# matter, which is where the order of its parts shows.
@@ -3149,7 +3172,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	# ladders of a generated ship, their pictures in one slot.
 	mkdir -p "$WORK/way"
 	"$SHIPGEN" generate-plan "$WORK/way/ship.json" --kind ship --seed 5 --tries 1 --builds 0 --console lcars > /dev/null 2>&1
-	sed -e 's|^{|{"directionSigns": true, "deckPlans": true, |' "$WORK/way/ship.json" > "$WORK/way/signs.json" 2>/dev/null
+	python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d.update(directionSigns=True, deckPlans=True); json.dump(d, open(sys.argv[2], "w"))' "$WORK/way/ship.json" "$WORK/way/signs.json" 2>/dev/null
 	"$SHIPGEN" build-plan "$WORK/way/signs.json" --out "$WORK/way/signs.SoH" > "$WORK/way/build.txt" 2>&1
 	"$SHIPGEN" faces "$WORK/way/signs.SoH" > "$WORK/way/faces.txt" 2>&1
 	if grep -qE 'Wayfinding \(texture slot [0-9]+\): [1-9][0-9]* direction sign\(s\), [1-9][0-9]* deck plan\(s\)' "$WORK/way/build.txt" &&
@@ -3172,7 +3195,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	if grep -qE 'Wayfinding \(texture slot [0-9]+\): [1-9][0-9]* direction sign' "$WORK/way/bld-build.txt" &&
 			grep -q 'Errors (0)' "$WORK/way/bld-build.txt" && grep -q '\[Hall Sign ' "$WORK/way/ship-faces.txt" &&
 			grep -q 'hanging sign(s) where halls branch' "$WORK/way/ship-build.txt" && test -s "$WORK/way/ship-atlas.png" &&
-			test -s "$WORK/way/none.json" && ! grep -q '"directionSigns"' "$WORK/way/none.json"; then
+			test -s "$WORK/way/none.json" && grep -q '"directionSigns": false' "$WORK/way/none.json"; then
 		pass=$((pass+1))
 		echo "  ok    generated plans get signs (buildings too, hanging ones where halls branch); --no-signs leaves them out"
 	else
@@ -3258,7 +3281,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	fi
 	# Panel lines: strips round the hull at the deck lines (and across it
 	# with "grid"), decal parts that leave the hull's volume as it was.
-	sed -e 's|^{|{"panelLines": "grid", |' "$WORK/way/vg.json" > "$WORK/way/lines.json" 2>/dev/null
+	python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d["panelLines"] = "grid"; json.dump(d, open(sys.argv[2], "w"))' "$WORK/way/vg.json" "$WORK/way/lines.json" 2>/dev/null
 	"$SHIPGEN" build-plan "$WORK/way/lines.json" --out "$WORK/way/lines.SoH" > "$WORK/way/lines-build.txt" 2>&1
 	"$SHIPGEN" inspect "$WORK/way/lines.SoH" > "$WORK/way/lines-inspect.txt" 2>&1
 	"$SHIPGEN" parts "$WORK/way/lines.SoH" > "$WORK/way/lines-parts.txt" 2>&1

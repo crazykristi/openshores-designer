@@ -2290,17 +2290,16 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 	root["name"] = name;
 	root["template"] = templateKey;
 	root["ftl"] = ftlDrive;
-	if(maneuverDrive == "rocket")
-		root["maneuverDrive"] = maneuverDrive;
-	if(station)
-		root["station"] = true;
+	// Every setting is written, also when it has its usual value: the plan
+	// then builds the same in a later version whose defaults have changed.
+	root["maneuverDrive"] = maneuverDrive;
+	root["station"] = station;
 	if(!mode.isEmpty())
 		root["mode"] = mode;
 	if(IsBuilding())
 		root["building"] = BuildingBriefToJson(building);
 	root["leaveOut"] = QJsonArray::fromStringList(leaveOut);
-	if(fireControlModule != 252)
-		root["fireControlModule"] = fireControlModule;
+	root["fireControlModule"] = fireControlModule;
 	root["cellFeet"] = cellFeet;
 	root["deckFeet"] = deckFeet;
 	root["floorFeet"] = floorFeet;
@@ -2335,72 +2334,41 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 	root["windowSill"] = windowSillFeet;
 	root["windowTop"] = windowTopFeet;
 	root["joinWindows"] = joinWindows;
-	if(wallTex >= 0)
-		root["wallTexture"] = wallTex;
-	if(floorTex >= 0)
-		root["floorTexture"] = floorTex;
-	if(ceilingTex >= 0)
-		root["ceilingTexture"] = ceilingTex;
-	if(doorTex != -1)		// -2: plain doors, not the door pictures.
-		root["doorTexture"] = doorTex;
-	if(!flatWindows)
-		root["flatWindows"] = false;
-	if(!windowStyle.isEmpty())
-		root["windowStyle"] = windowStyle;
-	if(hullWindowGlass != "pane")
-		root["hullWindowGlass"] = hullWindowGlass;
-	if(!windowLining)
-		root["windowLining"] = false;
-	if(!roofsWalkable)
-		root["roofsWalkable"] = false;
-	if(bridgeStyle != "hazeron")
-		root["bridgeStyle"] = bridgeStyle;
-	if(deskStanding)
-		root["deskStanding"] = true;
-	if(consoleHolo)
-		root["consoleHolo"] = true;
-	if(!statusDisplays)
-		root["statusDisplays"] = false;
-	if(directionSigns)
-		root["directionSigns"] = true;
-	if(deckPlans)
-		root["deckPlans"] = true;
-	if(holoDisplays != "none")
-		root["holoDisplays"] = holoDisplays;
-	if(volumeGrid)
-		root["volumeGrid"] = true;
-	if(panelLines != "none")
-		root["panelLines"] = panelLines;
-	if(ceilingLights != "none")
-		root["ceilingLights"] = ceilingLights;
-	if(lightColour != QColor(255, 244, 228))
-		root["lightColour"] = ColourName(lightColour);
-	if(std::fabs(lightStrength - .10) > 1e-9)
-		root["lightStrength"] = lightStrength;
-	if(lightRoomsDim)
-		root["lightRoomsDim"] = true;
-	if(!interiorStyle.isEmpty())
-		root["interiorStyle"] = interiorStyle;
-	if(textureCompression != "auto")
-		root["textureCompression"] = textureCompression;
-	if(textureMaxSide != 256)
-		root["textureMaxSide"] = textureMaxSide;
-	if(deskHeightFeet > 0)
-		root["deskHeight"] = deskHeightFeet;
+	root["wallTexture"] = wallTex;
+	root["floorTexture"] = floorTex;
+	root["ceilingTexture"] = ceilingTex;
+	root["doorTexture"] = doorTex;
+	root["flatWindows"] = flatWindows;
+	root["windowStyle"] = windowStyle.isEmpty() ? QString("flat") : windowStyle;
+	root["hullWindowGlass"] = hullWindowGlass;
+	root["windowLining"] = windowLining;
+	root["roofsWalkable"] = roofsWalkable;
+	root["bridgeStyle"] = bridgeStyle;
+	root["deskStanding"] = deskStanding;
+	root["consoleHolo"] = consoleHolo;
+	root["statusDisplays"] = statusDisplays;
+	root["directionSigns"] = directionSigns;
+	root["deckPlans"] = deckPlans;
+	root["holoDisplays"] = holoDisplays;
+	root["volumeGrid"] = volumeGrid;
+	root["panelLines"] = panelLines;
+	root["ceilingLights"] = ceilingLights;
+	root["lightColour"] = ColourName(lightColour);
+	root["lightStrength"] = lightStrength;
+	root["lightRoomsDim"] = lightRoomsDim;
+	root["interiorStyle"] = interiorStyle.isEmpty() ? QString("none") : interiorStyle;
+	root["textureCompression"] = textureCompression;
+	root["textureMaxSide"] = textureMaxSide;
+	root["deskHeight"] = deskHeightFeet;
 	{
 		QJsonObject hand;
 		for(const HandModuleKey& k : HandModuleKeys())
-			if(handModules.*k.field)
-				hand[k.key] = double(handModules.*k.field);
-		if(!hand.isEmpty())
-			root["handModules"] = hand;
+			hand[k.key] = double(handModules.*k.field);
+		root["handModules"] = hand;
 	}
-	if(statsQuality != 100)
-		root["statsQuality"] = statsQuality;
-	if(hullDoorExit != "auto")
-		root["hullDoorExit"] = hullDoorExit;
-	if(hullStyle != "smooth")
-		root["hullStyle"] = hullStyle;
+	root["statsQuality"] = statsQuality;
+	root["hullDoorExit"] = hullDoorExit;
+	root["hullStyle"] = hullStyle;
 	root["slopedDecks"] = slopedDecks;
 	root["width"] = m_width;
 	root["depth"] = m_depth;

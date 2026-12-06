@@ -833,6 +833,16 @@ public:
 	void	SetHull(const TriRef& t, bool on);
 	void	SetRoom(const TriRef& t, int room);
 	void	SetPaint(const TriRef& t, int paint);
+	// Paints the triangles of decks 'to' (from 0) as deck 'from' is painted,
+	// all but its base coat: each painted triangle of 'from' paints the same
+	// triangle of the other decks where that is hull, and is left out where
+	// it is not. Returns how many triangles changed colour.
+	int		CopyPaint(int from, const QList<int>& to);
+	// Decks from 1 as the user writes them, "6-12" or "6-11, 14-21" (or one
+	// deck, "7"), as indices from 0, in order and each once. False with
+	// 'error' when the text is not like that or names a deck the plan does
+	// not have.
+	static bool	ParseDeckRanges(const QString& text, int decks, QList<int>& out, QString& error);
 
 	// Where things are, in feet. The grid is centred on the origin.
 	QPointF	Corner(int ix, int iy) const;			// Grid corner (0..Width, 0..Depth).

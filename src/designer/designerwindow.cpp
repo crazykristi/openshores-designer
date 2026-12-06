@@ -2162,6 +2162,55 @@ QWidget* DesignerWindow::MakePaintPage()
 		OnPlanChanged(true);
 		m_view->update();
 	});
+	QPushButton* copyPaint = new QPushButton("Copy this deck's paint to other decks...");
+	copyPaint->setToolTip("Paints other decks as the deck shown is painted, all but its base coat: each painted "
+						  "triangle paints the same triangle of the other decks where that is hull, and is left out "
+						  "where it is not. Write the decks as 6-12, or 6-11, 14-21.");
+	layout->addWidget(copyPaint);
+	connect(copyPaint, &QPushButton::clicked, this, [this]() {
+		const int deck = m_view->Deck();
+		if(deck < 0 || deck >= m_plan.Decks())
+			return;
+		QString text = m_copyPaintDecks;
+		for(;;)
+		{
+			bool ok = false;
+			text = QInputDialog::getText(this, "Copy the paint", QString("Copy the paint of deck %1 (all but the base "
+					"coat) to decks:\n(a range as 6-12, or several as 6-11, 14-21; the plan has decks 1 to %2)")
+					.arg(deck + 1).arg(m_plan.Decks()), QLineEdit::Normal, text, &ok).trimmed();
+			if(!ok || text.isEmpty())
+				return;
+			QList<int> to;
+			QString error;
+			if(!TriPlan::ParseDeckRanges(text, m_plan.Decks(), to, error))
+			{
+				QMessageBox::warning(this, "Copy the paint", error);
+				continue;
+			}
+			to.removeAll(deck);
+			if(to.isEmpty())
+			{
+				QMessageBox::warning(this, "Copy the paint", QString("Those are only deck %1 itself.").arg(deck + 1));
+				continue;
+			}
+			m_copyPaintDecks = text;
+			TriPlan before = m_plan;
+			if(before.CopyPaint(deck, to) == 0)
+			{
+				QMessageBox::information(this, "Copy the paint", "Nothing changed: those decks are already painted "
+						"so where deck " + QString::number(deck + 1) + " has more than its base coat, or have no "
+						"hull there.");
+				return;
+			}
+			OnAboutToChange();
+			const int changed = m_plan.CopyPaint(deck, to);
+			OnPlanChanged(true);
+			m_view->update();
+			statusBar()->showMessage(QString("Copied the paint of deck %1 to %2 deck(s): %3 triangle(s) took a new "
+					"colour.").arg(deck + 1).arg(to.size()).arg(changed), 8000);
+			return;
+		}
+	});
 	QPushButton* style = new QPushButton("Apply a style...");
 	style->setToolTip("Adds the palette of a style (cozy neon, brutalist, art deco and more) to this one: the base "
 					  "coat and the colours to paint bands, trim, windows and neon with, most of them textures made "

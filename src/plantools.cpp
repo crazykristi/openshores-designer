@@ -623,6 +623,15 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
+		p["deck"] = DeckProp("The deck whose paint is copied, from 1 at the bottom.");
+		p["toDecks"] = Prop("string", "The decks to paint, from 1: a range as \"6-12\", or several as \"6-11, 14-21\".");
+		tools << Tool("copy_paint", "Paints other decks as one deck is painted: each triangle painted on 'deck' in "
+					  "anything but the base coat paints the same triangle of the other decks, where that is hull "
+					  "(where it is not, it is left out). The base coat is not copied, so what is painted on the other "
+					  "decks already stays where 'deck' has only the base coat.", p, { "deck", "toDecks" });
+	}
+	{
+		QJsonObject p;
 		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "parking",
 						   "weapons" }, "What to take away.");
 		p["room"] = Prop("string", "Only those in or on the walls of this room.");
@@ -3636,6 +3645,22 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = SetPaint(plan, args);
 		else if(name == "paint_hull")
 			res = PaintHull(plan, args);
+		else if(name == "copy_paint")
+		{
+			const int deck = DeckArg(plan, args);
+			QList<int> to;
+			QString error;
+			if(!TriPlan::ParseDeckRanges(StrArg(args, "toDecks"), plan.Decks(), to, error))
+				throw Fail{ error };
+			to.removeAll(deck);
+			if(to.isEmpty())
+				throw Fail{ QString("toDecks names only deck %1 itself.").arg(deck + 1) };
+			const int changed = plan.CopyPaint(deck, to);
+			res.changed = changed > 0;
+			res.deck = deck + 1;
+			res.text = QString("Copied the paint of deck %1 to %2 deck(s) (%3): %4 triangle(s) took a new colour.")
+					.arg(deck + 1).arg(to.size()).arg(StrArg(args, "toDecks").trimmed()).arg(changed);
+		}
 		else if(name == "add_parking")
 			res = AddParking(plan, args);
 		else if(name == "add_weapon")

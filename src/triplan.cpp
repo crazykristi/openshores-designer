@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStringList>
+#include <algorithm>
 #include <cmath>
 
 const QList<HandModuleKey>& HandModuleKeys()
@@ -647,6 +648,65 @@ void TriPlan::SetPaint(const TriRef& t, int paint)
 	if(!Valid(t))
 		return;
 	m_paint[t.deck][Index(t.cx, t.cy, t.k)] = quint8(qBound(0, paint, 255));
+}
+
+int TriPlan::CopyPaint(int from, const QList<int>& to)
+{
+	if(from < 0 || from >= m_decks)
+		return 0;
+	int changed = 0;
+	for(int deck : to)
+	{
+		if(deck == from || deck < 0 || deck >= m_decks)
+			continue;
+		for(int i = 0; i < m_paint[from].size(); ++i)
+		{
+			const quint8 paint = m_paint[from][i];
+			if(paint == 0 || !m_hull[deck][i] || m_paint[deck][i] == paint)
+				continue;
+			m_paint[deck][i] = paint;
+			++changed;
+		}
+	}
+	return changed;
+}
+
+bool TriPlan::ParseDeckRanges(const QString& text, int decks, QList<int>& out, QString& error)
+{
+	out.clear();
+	QSet<int> seen;
+	const QRegularExpression part("^\\s*(\\d+)\\s*(?:-\\s*(\\d+)\\s*)?$");
+	const QStringList parts = text.split(',');
+	for(const QString& piece : parts)
+	{
+		if(piece.trimmed().isEmpty() && parts.size() > 1)
+			continue;
+		const QRegularExpressionMatch m = part.match(piece);
+		if(!m.hasMatch())
+		{
+			error = QString("\"%1\" is not a deck or a range of decks (write them as 6-12, or 6-11, 14-21).")
+					.arg(piece.trimmed());
+			return false;
+		}
+		int a = m.captured(1).toInt(), b = m.captured(2).isEmpty() ? a : m.captured(2).toInt();
+		if(b < a)
+			std::swap(a, b);
+		if(a < 1 || b > decks)
+		{
+			error = QString("There is no deck %1: the plan has decks 1 to %2.").arg(a < 1 ? a : b).arg(decks);
+			return false;
+		}
+		for(int d = a; d <= b; ++d)
+			seen.insert(d - 1);
+	}
+	if(seen.isEmpty())
+	{
+		error = "No decks given (write them as 6-12, or 6-11, 14-21).";
+		return false;
+	}
+	out = seen.values();
+	std::sort(out.begin(), out.end());
+	return true;
 }
 
 int TriPlan::DeckAt(double z) const

@@ -3313,6 +3313,52 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  ceiling lights"
 		cat "$WORK/way/lights-edit.txt"; grep -hE 'Ceiling|Errors' "$WORK/way/lights-build.txt" | head -3; echo "lenses $lenses bulbs $bulbs"
 	fi
+	# Copying a deck's paint: every painted triangle of deck 1 but the base
+	# coat paints the same triangle of decks 2 and 3 where that is hull; the
+	# rest of those decks keeps its paint; a second copy changes nothing;
+	# wrong deck ranges are refused.
+	cp "$WORK/way/vg.json" "$WORK/way/copypaint.json"
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" set_paint '{"colour":"#ff0000","name":"Red"}' > /dev/null 2>&1
+	red=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['palette']) - 1)" "$WORK/way/copypaint.json")
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" paint_hull '{"paint":1,"deck":2,"toDeck":3}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" paint_hull "{\"paint\":$red,\"deck\":1,\"x\":10,\"sizeX\":6}" > /dev/null 2>&1
+	cp "$WORK/way/copypaint.json" "$WORK/way/copypaint-before.json"
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" copy_paint '{"deck":1,"toDecks":"2-3"}' > "$WORK/way/copypaint.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" copy_paint '{"deck":1,"toDecks":"2-3"}' > "$WORK/way/copypaint-again.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" copy_paint '{"deck":1,"toDecks":"2-99"}' > "$WORK/way/copypaint-bad.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/copypaint.json" copy_paint '{"deck":1,"toDecks":"two"}' >> "$WORK/way/copypaint-bad.txt" 2>&1
+	copied=$(python3 - "$WORK/way/copypaint-before.json" "$WORK/way/copypaint.json" <<'EOF'
+import json, sys
+def layer(text):
+	out = []
+	for run in text.split(','):
+		n, v = run.split('*')
+		out += [int(v)] * int(n)
+	return out
+a = json.load(open(sys.argv[1]))['layers']
+b = json.load(open(sys.argv[2]))['layers']
+src = layer(a[0]['paint'])
+bad = took = 0
+for d in (1, 2):
+	hull, old, new = layer(a[d]['hull']), layer(a[d]['paint']), layer(b[d]['paint'])
+	for i in range(len(src)):
+		want = src[i] if src[i] and hull[i] else old[i]
+		bad += new[i] != want
+		took += new[i] != old[i]
+print("bad" if bad or not took else took)
+EOF
+)
+	if [ "$copied" != bad ] && grep -q "triangle(s) took a new colour" "$WORK/way/copypaint.txt" &&
+			grep -q ": $copied triangle(s)" "$WORK/way/copypaint.txt" && grep -q ": 0 triangle(s)" "$WORK/way/copypaint-again.txt" &&
+			grep -q "There is no deck 99" "$WORK/way/copypaint-bad.txt" &&
+			grep -q '"two" is not a deck or a range of decks' "$WORK/way/copypaint-bad.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a deck's paint copied to decks 2-3: $copied triangles, the base coat and cells without hull left out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  copying a deck's paint ($copied)"
+		cat "$WORK/way/copypaint.txt" "$WORK/way/copypaint-again.txt" "$WORK/way/copypaint-bad.txt"
+	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches
 	# warp 1, and the build says how big the capacitor has to be; a Warp 9

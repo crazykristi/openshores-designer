@@ -87,6 +87,50 @@ QVector<HullTri> HullTriangles(const AuDesign& design, AuPoint& mn, AuPoint& mx)
 	return out;
 }
 
+// The rooms' visible meshes' triangles, with normals that point into the
+// rooms (the side seen from inside), for decals inside.
+QVector<HullTri> RoomTriangles(const AuDesign& design)
+{
+	QVector<HullTri> out;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		const AuScPart* part = it.value();
+		if(!part || !part->IsRoomMesh() || part->IsOmitted())
+			continue;
+		AuScFaceList faces;
+		part->Faces(faces);
+		// As the hull's (HullTriangles), but into the room: its inside.
+		const double inSign = SignedVolume(faces) > 0 ? -1.0 : 1.0;
+		for(const AuScFace* face : faces)
+		{
+			AuScTriList tris;
+			face->Triangles(tris);
+			for(const AuScTri& t : tris)
+			{
+				HullTri h;
+				h.v[0] = t.V0();
+				h.v[1] = t.V1();
+				h.v[2] = t.V2();
+				const AuPoint g = (h.v[1] - h.v[0]).Cross(h.v[2] - h.v[0]);
+				if(g.Length() < 1e-9)
+					continue;
+				h.fn = Unit(g * inSign);
+				for(int k = 0; k < 3; ++k)
+					h.n[k] = h.fn;
+				h.face = face;
+				out.append(h);
+			}
+		}
+	}
+	return out;
+}
+
+// How far in front of an inside surface its decal's ray starts, and how far
+// either side of it along the projection the surface may be to take the
+// image: enough for a wall that bends a little, not the next room's wall.
+const double	kInsideStart = 1.5;
+const double	kInsideWindow = 0.75;
+
 // Moller-Trumbore, both sides. True with the distance along 'dir' when hit.
 bool RayHits(const AuPoint& o, const AuPoint& dir, const HullTri& t, double& dist)
 {
@@ -119,6 +163,7 @@ struct Frame
 	AuPoint		axisPt, A, rho, T;	// Wrap: a point on the axis, the axis, out from it at C, and round it.
 	double		R = 0;			// Wrap: the hull's radius at C.
 	double		W = 1, H = 1;	// The image's size in feet, padding included.
+	double		window = 0;		// Inside: how far along d from C the surface may be; 0 for anywhere.
 
 	// Feet right and up from the centre, measured over the surface for wrap.
 	void Local(const AuPoint& p, double& x, double& y, double* angle = 0) const
@@ -232,7 +277,7 @@ struct Builder
 			if(&h == &src)
 				continue;
 			double dist;
-			if(RayHits(o, dir, h, dist) && dist > 1e-3)
+			if(RayHits(o, dir, h, dist) && dist > 1e-3 && (f.window <= 0 || dist < f.window * 2))
 				return false;
 		}
 		return true;
@@ -330,6 +375,14 @@ struct Builder
 			const AuPoint mid = (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3);
 			if(t.fn.Dot(f.Toward(mid)) < kFacing)
 				continue;	// Turned away from the projector.
+			if(f.window > 0)
+			{
+				bool inWindow = false;
+				for(int k = 0; k < 3 && !inWindow; ++k)
+					inWindow = qAbs((t.v[k] - f.C).Dot(f.d)) <= f.window;
+				if(!inWindow)
+					continue;	// Another room's wall, behind or in front of this one.
+			}
 			QVector<PV> poly;
 			bool seam = false;
 			for(int k = 0; k < 3; ++k)
@@ -403,7 +456,23 @@ bool BuildDecal(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint& 
 	f.W = opts.width * imageW;
 	f.H = opts.width * imageH;
 
-	if(opts.projection == DecalProjection::Wrap)
+	if(opts.inside)
+	{
+		if(opts.projection == DecalProjection::Wrap || !opts.haveAim)
+		{
+			error = !opts.haveAim ? "a decal inside needs a point aimed at (click a wall in the 3D view)"
+					: "a decal inside is flat, not wrapped";
+			return false;
+		}
+		f.d = -from;
+		f.window = kInsideWindow;
+		if(!FirstHit(hull, aim - f.d * kInsideStart, f.d, f.C))
+		{
+			error = "there is no wall, floor or ceiling inside where the decal is aimed";
+			return false;
+		}
+	}
+	else if(opts.projection == DecalProjection::Wrap)
 	{
 		// The axis runs along the hull's longer level side.
 		f.A = (mx.y - mn.y) >= (mx.x - mn.x) ? AuPoint(0, 1, 0) : AuPoint(1, 0, 0);
@@ -496,9 +565,17 @@ bool BuildMarking(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint
 	const double w = opts.width, h = w * (opts.marking >= 2 ? .25 : 2. / 3.);
 	Frame f;
 	f.d = -from;
-	if(!FirstHit(hull, aim - f.d * reach, f.d, f.C))
+	// Inside, the rays start just in front of the surface aimed at.
+	const double out0 = opts.inside ? kInsideStart : reach;
+	if(opts.inside && !opts.haveAim)
 	{
-		error = "the marking's projection does not meet the hull";
+		error = "a marking inside needs a point aimed at (click a wall in the 3D view)";
+		return false;
+	}
+	if(!FirstHit(hull, aim - f.d * out0, f.d, f.C))
+	{
+		error = opts.inside ? "there is no wall, floor or ceiling inside where the marking is aimed"
+				: "the marking's projection does not meet the hull";
 		return false;
 	}
 	ImageAxes(f, opts.rotate, false);
@@ -514,7 +591,7 @@ bool BuildMarking(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint
 			for(const HullTri& t : hull)
 			{
 				double dist;
-				if(RayHits(p - f.d * reach, f.d, t, dist) && dist < best)
+				if(RayHits(p - f.d * out0, f.d, t, dist) && dist < best)
 				{
 					best = dist;
 					met = &t;
@@ -536,9 +613,9 @@ bool BuildMarking(const QVector<HullTri>& hull, const AuPoint& mn, const AuPoint
 			for(const HullTri& t : hull)
 			{
 				double dist;
-				if(RayHits(p + n * reach, -n, t, dist))
+				if(RayHits(p + n * out0, -n, t, dist))
 				{
-					const double out = reach - dist;
+					const double out = out0 - dist;
 					if(out > lift && out < qMax(w, h) * .5 + 2.0)
 						lift = out;
 				}
@@ -565,9 +642,11 @@ bool AddMarking(AuDesign& design, const DecalOptions& opts, DecalResult& result,
 	}
 	AuPoint mn, mx;
 	QVector<HullTri> hull = HullTriangles(design, mn, mx);
+	if(opts.inside)
+		hull = RoomTriangles(design);
 	if(hull.isEmpty())
 	{
-		error = "the design has no hull to put a marking on";
+		error = opts.inside ? "the design has no rooms to put a marking in" : "the design has no hull to put a marking on";
 		return false;
 	}
 	QList<DecalOptions> sides;
@@ -750,6 +829,8 @@ QJsonObject DecalOptions::ToJson() const
 	o["from"] = QJsonArray{ fromX, fromY, fromZ };
 	if(haveAim)
 		o["aim"] = QJsonArray{ aimX, aimY, aimZ };
+	if(inside)
+		o["inside"] = true;
 	o["width"] = width;
 	if(rotate != 0)
 		o["rotate"] = rotate;
@@ -787,6 +868,7 @@ DecalOptions DecalOptions::FromJson(const QJsonObject& o)
 		d.aimY = aim.at(1).toDouble();
 		d.aimZ = aim.at(2).toDouble();
 	}
+	d.inside = o.value("inside").toBool(false);
 	d.width = o.value("width").toDouble(20);
 	d.rotate = o.value("rotate").toDouble(0);
 	d.mirror = o.value("mirror").toBool(false);
@@ -898,6 +980,15 @@ bool AddDecal(AuDesign& design, const DecalOptions& opts, DecalResult& result, Q
 	for(int i = 0; i < SCTEXI_Count && slot < 0; ++i)
 		if(!palette[i].Image().isNull() && palette[i].Image() == padded)
 			slot = i;
+	// The build's own pictures stay: a door lists only the faces of the state
+	// it is in, so the door pictures' slot can look unused.
+	for(int i = 0; i < SCTEXI_Count; ++i)
+	{
+		const QString name = palette[i].ImageName();
+		if(!palette[i].Image().isNull() && (name.startsWith("doors-") || name.startsWith("wayfinding-")
+				|| name.startsWith("consoles-") || name.startsWith("interior-")))
+			used.insert(i);
+	}
 	for(int i = SCTEXI_Count - 1; i >= 0 && slot < 0; --i)
 		if(i != SCTEXI_Material && !used.contains(i))
 			slot = i;
@@ -909,9 +1000,11 @@ bool AddDecal(AuDesign& design, const DecalOptions& opts, DecalResult& result, Q
 
 	AuPoint mn, mx;
 	QVector<HullTri> hull = HullTriangles(design, mn, mx);
+	if(opts.inside)
+		hull = RoomTriangles(design);
 	if(hull.isEmpty())
 	{
-		error = "the design has no hull to put a decal on";
+		error = opts.inside ? "the design has no rooms to put a decal in" : "the design has no hull to put a decal on";
 		return false;
 	}
 

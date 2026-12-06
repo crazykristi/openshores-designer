@@ -40,6 +40,13 @@ const Kind kKinds[] = {
 	{ "camo", "Camouflage: blotches in three colours; colour the ground, colour2 the large dark blotches (on top), "
 			  "colour3 the smaller light ones. density: more (smaller) blotches.", "#5b6142", "#3b3227", "#a39a73" },
 	{ "hazard", "Diagonal warning stripes; colour and colour2 the stripes.", "#e2b41c", "#1d1d1d", "#000000" },
+	// Interiors (#25).
+	{ "carpet", "Carpet with a small repeating figure; colour the carpet, colour2 the figure. density: more (smaller) "
+				"figures.", "#3b4a63", "#2b364a", "#000000" },
+	{ "deck_plate", "Deck plates with a raised tread and seams; colour the plate, colour2 the seams.", "#5d6166",
+					"#2c2f33", "#000000" },
+	{ "light_panels", "Wall panels with a lit groove up between each pair (use a self-lit paint for the glow); colour "
+					  "the panels, colour2 the grooves, colour3 the light.", "#5d6166", "#25272a", "#e8f0ff" },
 };
 
 const Kind* FindKind(const QString& key)
@@ -412,6 +419,61 @@ QImage MakeProcTex(const ProcTex& tex, int size)
 				c = Mix(Mix(tex.colour, tex.colour3, light), tex.colour2, dark);
 				c = Shade(c, 1 + grain * .08);
 			}
+			else if(k == "carpet")
+			{
+				const int n = Count(8, tex.density);
+				const double fx = u * n - std::floor(u * n), fy = v * n - std::floor(v * n);
+				// Pile: a fine, even grain, a little cloudy.
+				const double pile = (Rand(quint32(px), quint32(py), seed) - .5) * .1 + (Fbm(u, v, 48, 2, seed + 7) - .5) * .12;
+				const double figure = std::fabs(fx - .5) + std::fabs(fy - .5);
+				if(figure < .16)
+					c = Shade(tex.colour2, 1 + pile);
+				else if(figure > .16 && figure < .2)
+					c = Mix(tex.colour, tex.colour2, .45);
+				else
+					c = Shade(tex.colour, 1 + pile);
+			}
+			else if(k == "deck_plate")
+			{
+				const int plates = Count(2, tex.density), treads = Count(16, tex.density);
+				const double px1 = u * plates - std::floor(u * plates), py1 = v * plates - std::floor(v * plates);
+				if(NearEdge(px1, .01) || NearEdge(py1, .01))
+					c = tex.colour2;
+				else
+				{
+					const double x = u * treads, y = v * treads;
+					const int i = int(x), j = int(y);
+					const double fx = x - i - .5, fy = y - j - .5;
+					// Lozenges along one diagonal or the other, turn about.
+					const double along = ((i + j) % 2) ? (fx + fy) : (fx - fy);
+					const double across = ((i + j) % 2) ? (fx - fy) : (fx + fy);
+					double tone = .92 + grain * .12 + Rand(quint32(u * plates), quint32(v * plates), seed) * .06;
+					if(std::fabs(across) < .1 && std::fabs(along) < .55)
+						tone *= across > 0 ? 1.22 : 1.12;		// Lit on one side.
+					c = Shade(tex.colour, tone);
+				}
+			}
+			else if(k == "light_panels")
+			{
+				const int n = Count(4, tex.density);
+				const double x = u * n;
+				const double fx = x - std::floor(x);
+				const double d = qMin(fx, 1 - fx);		// From the groove, in panel widths.
+				const double groove = .07, core = .018;
+				if(d < core)
+					c = Mix(tex.colour3, Qt::white, .2);
+				else if(d < groove)
+					c = Mix(tex.colour2, tex.colour3, std::pow(1 - (d - core) / (groove - core), 2.5) * .8);
+				else
+				{
+					// A soft sheen across each panel, and a fine seam across.
+					const double fy = v * 2 - std::floor(v * 2);
+					double tone = .92 + std::sin((fx - groove) / (1 - 2 * groove) * M_PI) * .08 + grain * .08;
+					if(NearEdge(fy, .006))
+						tone *= .7;
+					c = Shade(tex.colour, tone);
+				}
+			}
 			else		// hazard
 			{
 				const int n = Count(4, tex.density);
@@ -554,12 +616,12 @@ const char* DoorPictureImageName()
 	return "doors-1.png";
 }
 
-QImage MakeDoorPictures()
+QImage MakeDoorPictures(const DoorColours& colours)
 {
 	const int size = 256;
 	QImage image(size, size, QImage::Format_RGB32);
-	const QColor frameDark(58, 63, 69), steel(124, 130, 137), light(184, 190, 196), glass(26, 44, 54);
-	const QColor teal(52, 178, 196), amber(232, 176, 36), black(28, 28, 28), green(90, 230, 120);
+	const QColor frameDark = colours.frame, steel = colours.steel, light = colours.leaf, glass = colours.glass;
+	const QColor teal = colours.accent, amber = colours.warn, black = colours.dark, green = colours.lamp;
 	image.fill(frameDark);
 	QPainter p(&image);
 	p.setRenderHint(QPainter::Antialiasing, true);

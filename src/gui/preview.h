@@ -83,6 +83,11 @@ public:
 	// instead of only turning the view. The cursor becomes a cross.
 	void	SetPicking(bool on);
 	bool	Picking() const { return m_picking; }
+	// Picking also meets the rooms' walls, floors and ceilings (for decals
+	// inside); LastPickInside says whether the last pick met one of those
+	// before the hull.
+	void	SetPickRooms(bool on) { m_pickRooms = on; }
+	bool	LastPickInside() const { return m_lastPickInside; }
 	// Free flight through the model: W A S D (or the arrow keys) move, Q and
 	// E go down and up, Shift goes faster, a drag looks round, the wheel sets
 	// the speed and Esc leaves. It starts from where the orbiting view
@@ -217,7 +222,10 @@ private:
 
 	// The hull's triangles for picking, made when first needed.
 	mutable AuScTriList	m_pickTris;
+	mutable QVector<bool>	m_pickTriInside;	// Per m_pickTris: a room's, not the hull's.
 	mutable bool		m_pickValid = false;
+	bool				m_pickRooms = false;
+	mutable bool		m_lastPickInside = false;
 
 	// The surface effects: what the design does with them, the situation
 	// shown, the frames (one layer per picture of the engine's effect

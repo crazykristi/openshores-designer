@@ -89,6 +89,9 @@ struct PlanRoom
 	// Its ceiling lights' colour (TriPlan::ceilingLights); invalid for the
 	// plan's own (TriPlan::lightColour).
 	QColor	lightColour;
+	// Its interior style (#25, interiorstyle.h): "" the plan's, "none" no
+	// style (the usual look), or a style's key.
+	QString	interiorStyle;
 };
 
 // A door on the edge of a cell. The edge is the one triangle 'side' of the
@@ -643,6 +646,9 @@ public:
 	double	lightStrength = .10;
 	// The rooms with fittings start with their own light dimmed.
 	bool	lightRoomsDim = false;
+	// The rooms' look (#25, interiorstyle.h): walls, floors, ceilings, door
+	// pictures and the light colour of a style; "" for none.
+	QString	interiorStyle;
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.

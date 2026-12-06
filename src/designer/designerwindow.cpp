@@ -5,6 +5,7 @@
 #include <memory>
 #include "mesh.h"
 #include "designerwindow.h"
+#include "interiorstyle.h"
 #include "effects.h"
 #include "folders.h"
 #include "texturepreview.h"
@@ -1474,7 +1475,18 @@ QWidget* DesignerWindow::MakeRoomPage()
 	form->addRow("Walls", m_roomWallTex);
 	form->addRow("Floor", m_roomFloorTex);
 	form->addRow("Ceiling", m_roomCeilingTex);
-	for(QComboBox* box : { m_roomWallTex, m_roomFloorTex, m_roomCeilingTex })
+	m_roomInteriorStyle = new QComboBox;
+	m_roomInteriorStyle->addItem("Same as the ship", QString());
+	m_roomInteriorStyle->addItem("None (the usual look)", QString("none"));
+	for(const InteriorStyle& s : InteriorStyles())
+	{
+		m_roomInteriorStyle->addItem(s.label, s.key);
+		m_roomInteriorStyle->setItemData(m_roomInteriorStyle->count() - 1, s.help, Qt::ToolTipRole);
+	}
+	m_roomInteriorStyle->setToolTip("This room's interior style: drawn walls, floor and ceiling, and its ceiling "
+			"lights' colour. A texture picked above for a surface comes first.");
+	form->addRow("Style", m_roomInteriorStyle);
+	for(QComboBox* box : { m_roomWallTex, m_roomFloorTex, m_roomCeilingTex, m_roomInteriorStyle })
 		connect(box, QOverload<int>::of(&QComboBox::activated), this, &DesignerWindow::OnRoomEdited);
 	m_carHeight = new QDoubleSpinBox;
 	m_carHeight->setRange(0, 60);
@@ -1733,6 +1745,19 @@ QWidget* DesignerWindow::MakeRoomPage()
 			"long hatch in floors and ceilings), all in one texture slot. Plain: the old tinted metal.",
 			"Pictures (door of its kind)");
 	m_shipDoorTex->insertItem(1, "Plain (tinted metal)", -2);
+	m_shipInteriorStyle = new QComboBox;
+	m_shipInteriorStyle->addItem("None (the usual look)", QString());
+	for(const InteriorStyle& s : InteriorStyles())
+	{
+		m_shipInteriorStyle->addItem(s.label, s.key);
+		m_shipInteriorStyle->setItemData(m_shipInteriorStyle->count() - 1, s.help, Qt::ToolTipRole);
+	}
+	m_shipInteriorStyle->setToolTip("A look for every room: walls, floors and ceilings in drawn textures, door "
+			"pictures in its colours, and the ceiling lights' colour (unless you pick one). Each style takes three "
+			"texture slots. A texture from the game's library picked below, or for a room, comes first; a room can "
+			"have a style of its own on the Rooms page.");
+	connect(m_shipInteriorStyle, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
+	shipTexForm->addRow("Interior style", m_shipInteriorStyle);
 	shipTexForm->addRow("Walls", m_shipWallTex);
 	shipTexForm->addRow("Floors", m_shipFloorTex);
 	shipTexForm->addRow("Ceilings", m_shipCeilingTex);
@@ -3158,7 +3183,8 @@ QWidget* DesignerWindow::MakeDecalBox()
 	m_decalPlace = new QPushButton("Place: click the 3D view");
 	m_decalPlace->setCheckable(true);
 	m_decalPlace->setToolTip("While this is down, a click on the hull in the 3D view puts the decal's centre "
-			"there. Dragging still turns the view.");
+			"there. Dragging still turns the view. Inside the design (View, Fly through the 3D view), a click on a "
+			"wall, floor or ceiling puts the decal on it, projected flat.");
 	form->addRow(m_decalPlace);
 	m_decalProjection = new QComboBox;
 	m_decalProjection->addItem("Wrap round the hull", "wrap");
@@ -3245,6 +3271,9 @@ QWidget* DesignerWindow::MakeDecalBox()
 			return;
 		}
 		m_preview->SetPicking(on);
+		// Inside the design (flying through it), a click meets the rooms'
+		// walls before the hull: the decal goes on the wall clicked.
+		m_preview->SetPickRooms(on);
 	});
 	connect(m_preview, &DesignPreview::HullPicked, this, &DesignerWindow::OnDecalPicked);
 	auto changed = [this]() {
@@ -3457,6 +3486,11 @@ void DesignerWindow::OnDecalPicked(const QVector3D& point, const QVector3D& norm
 	d.aimX = point.x() - m_report.volumeShiftX;
 	d.aimY = point.y() - m_report.volumeShiftY;
 	d.aimZ = point.z() - m_report.volumeShiftZ;
+	// On a room's wall, floor or ceiling (inside), or on the hull. Inside, the
+	// image is projected flat onto the surface clicked.
+	d.inside = m_preview->LastPickInside();
+	if(d.inside && d.projection == DecalProjection::Wrap)
+		d.projection = DecalProjection::Flat;
 	if(m_decalFrom->currentIndex() == kDecalSideCount)
 	{
 		// Square to the surface.
@@ -3640,6 +3674,7 @@ void DesignerWindow::RefreshAll()
 	m_shipFloorTex->setCurrentIndex(qMax(0, m_shipFloorTex->findData(m_plan.floorTex)));
 	m_shipCeilingTex->setCurrentIndex(qMax(0, m_shipCeilingTex->findData(m_plan.ceilingTex)));
 	m_shipDoorTex->setCurrentIndex(qMax(0, m_shipDoorTex->findData(m_plan.doorTex)));
+	m_shipInteriorStyle->setCurrentIndex(qMax(0, m_shipInteriorStyle->findData(m_plan.interiorStyle)));
 	m_flatWindows->setChecked(m_plan.flatWindows);
 	m_hullWindows->setChecked(m_plan.windowStyle == "hull");
 	m_hullWindowGlass->setCurrentIndex(qMax(0, m_hullWindowGlass->findData(m_plan.hullWindowGlass)));
@@ -5411,6 +5446,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.floorTex = m_shipFloorTex->currentData().toInt();
 	m_plan.ceilingTex = m_shipCeilingTex->currentData().toInt();
 	m_plan.doorTex = m_shipDoorTex->currentData().toInt();
+	m_plan.interiorStyle = m_shipInteriorStyle->currentData().toString();
 	m_plan.flatWindows = m_flatWindows->isChecked();
 	m_plan.windowStyle = m_hullWindows->isChecked() ? QString("hull") : QString();
 	m_plan.hullWindowGlass = m_hullWindowGlass->currentData().toString();
@@ -5557,6 +5593,7 @@ void DesignerWindow::OnRoomSelected(int row)
 	pickTexture(m_roomWallTex, m_plan.rooms.at(row).wallTex);
 	pickTexture(m_roomFloorTex, m_plan.rooms.at(row).floorTex);
 	pickTexture(m_roomCeilingTex, m_plan.rooms.at(row).ceilingTex);
+	m_roomInteriorStyle->setCurrentIndex(qMax(0, m_roomInteriorStyle->findData(m_plan.rooms.at(row).interiorStyle)));
 	const bool lift = IsLiftRoomType(m_plan.rooms.at(row).type);
 	m_carHeight->setVisible(lift);
 	m_carHeightLabel->setVisible(lift);
@@ -5619,6 +5656,8 @@ void DesignerWindow::OnRoomEdited()
 		room.floorTex = m_roomFloorTex->currentData().toInt();
 	if(changed(m_roomCeilingTex))
 		room.ceilingTex = m_roomCeilingTex->currentData().toInt();
+	if(changed(m_roomInteriorStyle))
+		room.interiorStyle = m_roomInteriorStyle->currentData().toString();
 	if(changed(m_carHeight))
 		room.carFeet = m_metric ? m_carHeight->value() / 0.3048 : m_carHeight->value();
 	if(accessChanged)

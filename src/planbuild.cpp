@@ -11,6 +11,7 @@
 #include "paint.h"
 #include "decal.h"
 #include "lights.h"
+#include "interiorstyle.h"
 #include "windowleak.h"
 #include "sohfile.h"
 #include <atomic>
@@ -8593,6 +8594,15 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 	building->SetArchitectName("shipgen");
 	building->SetName(plan.name);
 	building->Parts() = design->Parts();
+	// The palette goes with the parts: the door pictures, the rooms'
+	// textures and interior styles are in it, and their faces point at its
+	// slots. Without it those slots looked free, and the signs' picture went
+	// into the doors' slot (the user, 6 December 2026).
+	{
+		AuDesignTex palette[SCTEXI_Count];
+		design->TexturePalette(palette);
+		building->SetTexturePalette(palette);
+	}
 	delete design;
 
 	BuildingBrief brief = plan.building;
@@ -11343,14 +11353,55 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			full = true;
 			return -1;
 		};
+		// An interior style's image for a surface (#25): one slot per style
+		// and surface, shared by every room in it.
+		QHash<QString, int> styleSlots;
+		QMap<QString, int> styleRooms;
+		auto styleSlot = [&](const InteriorStyle& style, int surface) {
+			const char* names[3] = { "wall", "floor", "ceiling" };
+			const QString name = QString("interior-%1-%2.png").arg(style.key, names[surface]);
+			if(styleSlots.contains(name))
+				return styleSlots.value(name);
+			int slot = -1;
+			for(int i = 0; i < SCTEXI_Count && slot < 0; ++i)
+				if(!busy.contains(i))
+					slot = i;
+			if(slot < 0)
+			{
+				full = true;
+				return -1;
+			}
+			busy << slot;
+			const ProcTex& tex = surface == 0 ? style.wall : surface == 1 ? style.floor : style.ceiling;
+			palette[slot].SetImage(name, MakeProcTex(tex, 256));
+			changedPalette = true;
+			styleSlots.insert(name, slot);
+			return slot;
+		};
 		for(const DeckRoom& dr : deckRooms)
 		{
 			const PlanRoom& room = plan.rooms.at(dr.room);
 			RoomLook look;
-			// The room's own, or else the ship's.
-			look.wallSlot = slotFor(room.wallTex >= 0 ? room.wallTex : plan.wallTex);
-			look.floorSlot = slotFor(room.floorTex >= 0 ? room.floorTex : plan.floorTex);
-			look.ceilingSlot = slotFor(room.ceilingTex >= 0 ? room.ceilingTex : plan.ceilingTex);
+			// The room's own texture; else its own style; else the ship's
+			// texture; else the ship's style.
+			InteriorStyle style;
+			const bool styled = !IsLiftRoomType(room.type) && FindInteriorStyle(RoomInteriorStyle(plan, room), style);
+			const bool ownStyle = styled && !room.interiorStyle.isEmpty();
+			auto pick = [&](int roomTex, int shipTex, int surface, double feet, double& lookFeet) {
+				if(roomTex >= 0)
+					return slotFor(roomTex);
+				if(styled && (ownStyle || shipTex < 0))
+				{
+					lookFeet = feet;
+					return styleSlot(style, surface);
+				}
+				return slotFor(shipTex);
+			};
+			look.wallSlot = pick(room.wallTex, plan.wallTex, 0, style.wallFeet, look.wallFeet);
+			look.floorSlot = pick(room.floorTex, plan.floorTex, 1, style.floorFeet, look.floorFeet);
+			look.ceilingSlot = pick(room.ceilingTex, plan.ceilingTex, 2, style.ceilingFeet, look.ceilingFeet);
+			if(styled)
+				++styleRooms[style.key];
 			const QColor c = room.colour;
 			look.wallTint = QColor(c.red() + (255 - c.red()) * 6 / 10, c.green() + (255 - c.green()) * 6 / 10,
 					c.blue() + (255 - c.blue()) * 6 / 10);
@@ -11386,7 +11437,12 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				else
 				{
 					busy << slot;
-					palette[slot].SetImage(DoorPictureImageName(), MakeDoorPictures());
+					// In the plan's interior style's colours, when it has one.
+					InteriorStyle style;
+					if(FindInteriorStyle(plan.interiorStyle, style))
+						palette[slot].SetImage(QString("doors-%1.png").arg(style.key), MakeDoorPictures(style.doors));
+					else
+						palette[slot].SetImage(DoorPictureImageName(), MakeDoorPictures());
 					changedPalette = true;
 					int kinds[DOORPIC_Count] = { 0 };
 					for(quint16 id : doors)
@@ -11406,6 +11462,18 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 						report.notes << QString("Door pictures (texture slot %1): %2.").arg(slot).arg(what.join(", "));
 				}
 			}
+		}
+		for(auto it = styleRooms.constBegin(); it != styleRooms.constEnd(); ++it)
+		{
+			QStringList inSlots;
+			for(const char* surface : { "wall", "floor", "ceiling" })
+			{
+				const QString name = QString("interior-%1-%2.png").arg(it.key(), surface);
+				if(styleSlots.contains(name))
+					inSlots << QString("%1s %2").arg(surface).arg(styleSlots.value(name));
+			}
+			report.notes << QString("Interior style %1: %2 room(s) on a deck%3.").arg(it.key()).arg(it.value())
+					.arg(inSlots.isEmpty() ? QString(" (each with textures of its own)") : QString(", texture slots: ") + inSlots.join(", "));
 		}
 		if(changedPalette)
 			design->SetTexturePalette(palette);

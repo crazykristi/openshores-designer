@@ -65,6 +65,11 @@ struct DecalOptions
 	// middle of the hull is aimed at.
 	bool				haveAim = false;
 	double				aimX = 0, aimY = 0, aimZ = 0;
+	// On a wall, floor or ceiling inside (a room's mesh) instead of the hull:
+	// the aim is a point on that surface (a click in the 3D view inside the
+	// design), the projection flat, and only the surface there, a foot or so
+	// either side of the aim, takes the image.
+	bool				inside = false;
 
 	double				width = 20.0;		// Feet across the image.
 	double				rotate = 0.0;		// Degrees, anticlockwise as seen by the projector.

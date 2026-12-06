@@ -3313,6 +3313,22 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  ceiling lights"
 		cat "$WORK/way/lights-edit.txt"; grep -hE 'Ceiling|Errors' "$WORK/way/lights-build.txt" | head -3; echo "lenses $lenses bulbs $bulbs"
 	fi
+	# No ceiling light on a hatch, a ladder's opening or a flight's: hatches
+	# over a hall's whole ceiling leave it without fittings.
+	cp "$WORK/way/vg.json" "$WORK/way/hatchlights.json"
+	"$SHIPGEN" plan-tool "$WORK/way/hatchlights.json" set_settings '{"ceilingLights":"strips"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/hatchlights.json" --out "$WORK/way/hatchlights0.SoH" > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/hatchlights.json" add_hatch '{"deck":2,"x":7,"y":13,"sizeX":22,"sizeY":2,"through":"ceiling"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/hatchlights.json" --out "$WORK/way/hatchlights.SoH" > "$WORK/way/hatchlights.txt" 2>&1
+	before=$("$SHIPGEN" parts "$WORK/way/hatchlights0.SoH" 2>/dev/null | grep -c 'Light Lens  \[Hall 2\]')
+	after=$("$SHIPGEN" parts "$WORK/way/hatchlights.SoH" 2>/dev/null | grep -c 'Light Lens  \[Hall 2\]')
+	if [ "${before:-0}" -gt 0 ] && [ "${after:-1}" = 0 ] && grep -q 'Errors (0)' "$WORK/way/hatchlights.txt"; then
+		pass=$((pass+1))
+		echo "  ok    no ceiling lights on hatches: a hall's $before fittings gone under hatches over its ceiling"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  ceiling lights on hatches ($before before, $after with hatches)"
+	fi
 	# Copying a deck's paint: every painted triangle of deck 1 but the base
 	# coat paints the same triangle of decks 2 and 3 where that is hull; the
 	# rest of those decks keeps its paint; a second copy changes nothing;
@@ -3358,6 +3374,76 @@ EOF
 		fail=$((fail+1))
 		echo "  FAIL  copying a deck's paint ($copied)"
 		cat "$WORK/way/copypaint.txt" "$WORK/way/copypaint-again.txt" "$WORK/way/copypaint-bad.txt"
+	fi
+	# A building keeps its palette: the door pictures in their own slot, the
+	# signs' picture in another (it went into the doors' slot, as the
+	# building's palette was left behind with the ship design it was made from).
+	"$SHIPGEN" generate-plan "$WORK/way/bdoors.json" --kind building --style modern --seed 2 --tries 1 --builds 0 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/bdoors.json" --out "$WORK/way/bdoors.SoH" > "$WORK/way/bdoors.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/bdoors.SoH" > "$WORK/way/bdoors-faces.txt" 2>&1
+	doorSlot=$(sed -n 's/.*Door pictures (texture slot \([0-9]*\)).*/\1/p' "$WORK/way/bdoors.txt")
+	waySlot=$(sed -n 's/.*Wayfinding (texture slot \([0-9]*\)).*/\1/p' "$WORK/way/bdoors.txt")
+	if [ -n "$doorSlot" ] && [ -n "$waySlot" ] && [ "$doorSlot" != "$waySlot" ] &&
+			grep -q "slot $doorSlot: .*doors-1\.png" "$WORK/way/bdoors-faces.txt" &&
+			grep -q "slot $waySlot: .*wayfinding-1\.png" "$WORK/way/bdoors-faces.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a building keeps its door pictures (slot $doorSlot) apart from its signs (slot $waySlot)"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  building door pictures and signs share a slot (doors $doorSlot, signs $waySlot)"
+	fi
+	# A decal inside: on the engine room's aft wall where it is aimed, facing
+	# into the room; the same decal outside goes on the hull, at the bow.
+	cp "$WORK/way/vg.json" "$WORK/way/indecal.json"
+	"$SHIPGEN" plan-tool "$WORK/way/indecal.json" set_settings '{"volumeGrid":false}' > /dev/null 2>&1
+	python3 - "$WORK/way/indecal.json" "$HERE/packaging/shipgen-designer.png" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+one = {"image": sys.argv[2], "projection": "flat", "from": [0, 1, 0], "aim": [2.5, -67.5, 5], "width": 4}
+d['decals'] = [dict(one, inside=True), one]
+json.dump(d, open(sys.argv[1], 'w'), indent=1)
+EOF
+	"$SHIPGEN" build-plan "$WORK/way/indecal.json" --out "$WORK/way/indecal.SoH" > "$WORK/way/indecal.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/way/indecal.SoH" > "$WORK/way/indecal-facing.txt" 2>&1
+	if grep -q 'Errors (0)' "$WORK/way/indecal.txt" && grep -q 'centre 2.5, -67.5, 5.0 ft' "$WORK/way/indecal.txt" &&
+			grep -qE 'centre 2.5, (8|9)[0-9]\.[0-9], 5.0 ft' "$WORK/way/indecal.txt" &&
+			grep -q "Other meshes and decals: 0 triangle" "$WORK/way/indecal-facing.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a decal inside on the wall aimed at, facing into the room; outside it stays on the hull"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  decal inside"
+		grep -hE 'decal|Errors' "$WORK/way/indecal.txt" | head -4; tail -1 "$WORK/way/indecal-facing.txt"
+	fi
+	# Interior styles (#25): the ship imperial, the bridge federation; each
+	# style's walls, floors and ceilings in slots of their own and on the
+	# rooms' faces, the door pictures in the ship's style, the ceiling
+	# lights in each style's light; a style there is not is refused.
+	cp "$WORK/way/vg.json" "$WORK/way/style.json"
+	"$SHIPGEN" plan-tool "$WORK/way/style.json" set_settings '{"interiorStyle":"imperial","ceilingLights":"strips"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/style.json" edit_room '{"room":"Bridge 1","interiorStyle":"federation"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/style.json" set_settings '{"interiorStyle":"gothic"}' > "$WORK/way/style-bad.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/style.json" --out "$WORK/way/style.SoH" > "$WORK/way/style-build.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/style.SoH" > "$WORK/way/style-faces.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/way/style.SoH" > "$WORK/way/style-parts.txt" 2>&1
+	styleImages=$(grep -cE 'image 256x256 interior-(imperial|federation)-(wall|floor|ceiling)\.png' "$WORK/way/style-faces.txt")
+	imperialWall=$(sed -n 's/.*slot \([0-9]*\): .*interior-imperial-wall\.png.*/\1/p' "$WORK/way/style-faces.txt")
+	if grep -q '"interiorStyle": "imperial"' "$WORK/way/style.json" && grep -q '"interiorStyle": "federation"' "$WORK/way/style.json" &&
+			grep -q 'Errors (0)' "$WORK/way/style-build.txt" && [ "$styleImages" = 6 ] &&
+			grep -qE 'Interior style imperial: [0-9]+ room\(s\)' "$WORK/way/style-build.txt" &&
+			grep -qE 'Interior style federation: [0-9]+ room\(s\)' "$WORK/way/style-build.txt" &&
+			grep -q 'image 256x256 doors-imperial\.png' "$WORK/way/style-faces.txt" &&
+			[ -n "$imperialWall" ] && grep -qE "x  slot $imperialWall  .*paint none" "$WORK/way/style-faces.txt" &&
+			grep -q 'Light Lens  \[Bridge 1\].*glow #1a1816' "$WORK/way/style-parts.txt" &&
+			grep -q 'Light Lens  \[Engine Room 1\].*glow #18191a' "$WORK/way/style-parts.txt" &&
+			grep -q "not 'gothic'" "$WORK/way/style-bad.txt"; then
+		pass=$((pass+1))
+		echo "  ok    interior styles: imperial with a federation bridge, their textures, door pictures and lights"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  interior styles ($styleImages images, wall slot $imperialWall)"
+		grep -hE 'Interior style|Errors|palette holds' "$WORK/way/style-build.txt" | head -5
+		grep -E 'Light Lens  \[(Bridge|Engine Room) 1\]' "$WORK/way/style-parts.txt" | head -2
 	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches

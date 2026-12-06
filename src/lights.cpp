@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "lights.h"
+#include "interiorstyle.h"
 #include "triplan.h"
 #include "names.h"
 #include "audit.h"
@@ -125,6 +126,7 @@ struct Spot
 	int		cx = 0, cy = 0;
 	bool	alongX = true;		// Strips: which way it runs.
 	double	ceiling = 0;		// Feet over the deck's floor.
+	int		top = 0;			// The deck whose ceiling it is on.
 };
 
 }	// namespace
@@ -140,6 +142,30 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 	};
 	const double clear = plan.deckFeet - plan.floorFeet;
 	QList<Obstacle> obstacles = Obstacles(design);
+	// The cells whose ceiling opens (a hatch, a ladder up, a flight's opening
+	// in the floor above, a ceiling window), deck by deck: a fitting there
+	// would be on the hatch or in the hole (the user saw a strip on a hatch,
+	// 6 December 2026). Doors in the ceiling are parts too, but a closed hatch
+	// sits above the fitting's box, so the plan says where they are.
+	QSet<qint64> opening;
+	auto cellKey = [](int deck, int cx, int cy) { return (qint64(deck) << 40) | (qint64(cx) << 20) | qint64(cy); };
+	for(const PlanHatch& h : plan.hatches)
+		if(!h.skip)
+			opening << cellKey(h.deck, h.cx, h.cy);
+	for(const PlanLadder& l : plan.ladders)
+		if(!l.skip)
+			opening << cellKey(l.deck, l.cx, l.cy);
+	for(const PlanSkylight& w : plan.skylights)
+		if(!w.skip && !w.floor)
+			opening << cellKey(w.deck, w.cx, w.cy);
+	for(int d = 0; d + 1 < plan.Decks(); ++d)
+		for(int cy = 0; cy < plan.Depth(); ++cy)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+			{
+				const int f = plan.StairAt(d, cx, cy);
+				if(f >= 0 && !plan.stairs.at(f).skip)
+					opening << cellKey(d, cx, cy);
+			}
 	const int kMostBulbs = 160;
 	bool cappedBulbs = false;
 
@@ -148,7 +174,13 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 		const PlanRoom& r = plan.rooms.at(room);
 		if(IsLiftRoomType(r.type))
 			continue;
-		const QColor colour = r.lightColour.isValid() ? r.lightColour : plan.lightColour;
+		// The room's own colour; else the plan's, unless it is still the
+		// usual one and the room is in an interior style: then the style's.
+		QColor colour = r.lightColour.isValid() ? r.lightColour : plan.lightColour;
+		InteriorStyle style;
+		if(!r.lightColour.isValid() && plan.lightColour == QColor(255, 244, 228)
+				&& FindInteriorStyle(RoomInteriorStyle(plan, r), style))
+			colour = style.light;
 		// What the game lights with: the colour turned down to the strength.
 		// A light at its full colour adds the whole colour to what the room
 		// has already, and a few of them together wash the room out white
@@ -202,6 +234,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 				while(deck + up + 1 < plan.Decks() && plan.CellRoom(deck + up + 1, cx, cy) == room)
 					++up;
 				s.ceiling = clear + up * plan.deckFeet;
+				s.top = deck + up;
 				const int alongX = int(in(cx - 1, cy)) + int(in(cx + 1, cy));
 				const int alongY = int(in(cx, cy - 1)) + int(in(cx, cy + 1));
 				s.alongX = alongX != alongY ? alongX > alongY : (maxX - minX) >= (maxY - minY);
@@ -235,6 +268,11 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 			QList<AuPoint> placed;
 			for(const Spot& s : spots)
 			{
+				if(opening.contains(cellKey(s.top, s.cx, s.cy)))
+				{
+					++result.skipped;
+					continue;
+				}
 				const QPointF c = plan.CellCentre(s.cx, s.cy);
 				const double depth = strips ? .08 : .12, top = s.ceiling - .01, bottom = top - depth;
 				QList<QPointF> outline;

@@ -5,6 +5,7 @@
 
 #include "triplan.h"
 #include "texcompress.h"
+#include "interiorstyle.h"
 
 #include <QSet>
 #include <QMap>
@@ -2378,6 +2379,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		root["lightStrength"] = lightStrength;
 	if(lightRoomsDim)
 		root["lightRoomsDim"] = true;
+	if(!interiorStyle.isEmpty())
+		root["interiorStyle"] = interiorStyle;
 	if(textureCompression != "auto")
 		root["textureCompression"] = textureCompression;
 	if(textureMaxSide != 256)
@@ -2420,6 +2423,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["carHeight"] = r.carFeet;
 		if(r.lightColour.isValid())
 			o["lightColour"] = ColourName(r.lightColour);
+		if(!r.interiorStyle.isEmpty())
+			o["interiorStyle"] = r.interiorStyle;
 		if((r.access & 15) != 15)
 		{
 			QJsonArray who;
@@ -2936,6 +2941,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	}
 	plan.lightStrength = qBound(.05, root["lightStrength"].toDouble(.10), 1.0);
 	plan.lightRoomsDim = root["lightRoomsDim"].toBool(false);
+	plan.interiorStyle = root["interiorStyle"].toString();
+	if(!InteriorStyleKeys().contains(plan.interiorStyle))
+		plan.interiorStyle.clear();
 	if(plan.panelLines != "decks" && plan.panelLines != "grid")
 		plan.panelLines = "none";
 	if(plan.holoDisplays != "few" && plan.holoDisplays != "many")
@@ -2981,6 +2989,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		r.carFeet = qMax(0.0, o["carHeight"].toDouble(0));
 		if(o.contains("lightColour"))
 			r.lightColour = QColor(o["lightColour"].toString());
+		r.interiorStyle = o["interiorStyle"].toString();
+		if(r.interiorStyle != "none" && !InteriorStyleKeys().contains(r.interiorStyle))
+			r.interiorStyle.clear();
 		if(o.contains("access"))
 		{
 			r.access = 0;

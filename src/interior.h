@@ -137,6 +137,11 @@ struct RoomLook
 	int		floorSlot = -1;
 	int		ceilingSlot = -1;
 	QColor	wallTint;
+	// One repeat of a given slot's texture, in feet; 0 for the usual (floors
+	// 6 ft, walls and ceilings 8 ft).
+	double	wallFeet = 0;
+	double	floorFeet = 0;
+	double	ceilingFeet = 0;
 };
 void RestyleRoom(AuDesign& design, quint16 meshId, const RoomLook& look);
 

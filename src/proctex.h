@@ -64,8 +64,21 @@ enum DoorPicture
 	DOORPIC_Edge,			// Plain metal, for the edges.
 	DOORPIC_Count
 };
+// The door pictures' colours: the usual metal ones, or an interior style's.
+struct DoorColours
+{
+	QColor	frame = QColor(58, 63, 69);		// Frames, rivets.
+	QColor	steel = QColor(124, 130, 137);	// Hull doors, hatches, the edges.
+	QColor	leaf = QColor(184, 190, 196);	// The leaves of doors between rooms.
+	QColor	glass = QColor(26, 44, 54);
+	QColor	accent = QColor(52, 178, 196);	// The lit strips of doors between rooms.
+	QColor	warn = QColor(232, 176, 36);	// Warning stripes and hull door lamps.
+	QColor	dark = QColor(28, 28, 28);		// Seams, the other warning stripe.
+	QColor	lamp = QColor(90, 230, 120);	// The lamps of doors between rooms.
+};
+
 const char*	DoorPictureImageName();			// "doors-1.png": the name the blueprint keeps.
-QImage		MakeDoorPictures();				// 256 by 256, the game's largest.
+QImage		MakeDoorPictures(const DoorColours& colours = DoorColours());	// 256 by 256, the game's largest.
 // Where a picture is on that image, in texture coordinates as the game takes
 // them (v up from the bottom row): u0, v0 at its bottom left, u1, v1 top right.
 void		DoorPictureArea(DoorPicture which, double& u0, double& v0, double& u1, double& v1);

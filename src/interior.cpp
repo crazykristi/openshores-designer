@@ -454,9 +454,9 @@ void RestyleRoom(AuDesign& design, quint16 meshId, const RoomLook& look)
 	}
 	struct Part { AuScSelectInfo* sel; int slot, usual; double feet; QColor paint; };
 	const Part kinds[] = {
-		{ &floors, look.floorSlot, kSlotFloor, 6.0, QColor(150, 152, 158) },
-		{ &walls, look.wallSlot, kSlotWall, 8.0, look.wallTint },
-		{ &ceilings, look.ceilingSlot, kSlotCeiling, 8.0, QColor(225, 228, 232) },
+		{ &floors, look.floorSlot, kSlotFloor, look.floorFeet > 0 ? look.floorFeet : 6.0, QColor(150, 152, 158) },
+		{ &walls, look.wallSlot, kSlotWall, look.wallFeet > 0 ? look.wallFeet : 8.0, look.wallTint },
+		{ &ceilings, look.ceilingSlot, kSlotCeiling, look.ceilingFeet > 0 ? look.ceilingFeet : 8.0, QColor(225, 228, 232) },
 	};
 	bool changed = false;
 	for(const Part& kind : kinds)

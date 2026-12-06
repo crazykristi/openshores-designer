@@ -1376,24 +1376,32 @@ bool DesignPreview::PickHull(const QPoint& pixel, QVector3D& point, QVector3D& n
 	if(!m_pickValid)
 	{
 		m_pickTris.clear();
+		m_pickTriInside.clear();
 		for(AuScParts::const_iterator it = m_design->Parts().constBegin(); it != m_design->Parts().constEnd(); ++it)
 		{
 			const AuScPart* part = it.value();
-			if(!part || !part->IsHullMesh() || part->IsOmitted())
+			if(!part || !(part->IsHullMesh() || part->IsRoomMesh()) || part->IsOmitted())
 				continue;
 			AuScFaceList faces;
 			part->Faces(faces);
 			AuScTriList tris;
 			faces.Triangles(tris);
 			for(const AuScTri& t : tris)
+			{
 				m_pickTris.append(t);
+				m_pickTriInside.append(part->IsRoomMesh());
+			}
 		}
 		m_pickValid = true;
 	}
 	double best = 1e30;
+	m_lastPickInside = false;
 	{
-		for(const AuScTri& t : m_pickTris)
+		for(int ti = 0; ti < m_pickTris.size(); ++ti)
 		{
+			if(m_pickTriInside.at(ti) && !m_pickRooms)
+				continue;
+			const AuScTri& t = m_pickTris.at(ti);
 			// Moller-Trumbore, both sides.
 			const QVector3D v0(t.V0().x, t.V0().y, t.V0().z), v1(t.V1().x, t.V1().y, t.V1().z), v2(t.V2().x, t.V2().y, t.V2().z);
 			const QVector3D e1 = v1 - v0, e2 = v2 - v0;
@@ -1414,6 +1422,7 @@ bool DesignPreview::PickHull(const QPoint& pixel, QVector3D& point, QVector3D& n
 			if(dist <= 0 || dist >= best)
 				continue;
 			best = dist;
+			m_lastPickInside = m_pickTriInside.at(ti);
 			point = nearP + dir * dist;
 			normal = QVector3D::crossProduct(e1, e2).normalized();
 			if(QVector3D::dotProduct(normal, dir) > 0)

@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "plantools.h"
+#include "interiorstyle.h"
 #include "texcompress.h"
 #include "plangen.h"
 #include "styleguide.h"
@@ -274,6 +275,15 @@ QJsonArray PlanToolDefinitions()
 				"game's lights and the fittings' glow get their colour turned down this far.");
 		p["lightRoomsDim"] = Prop("boolean", "Rooms with ceiling lights start with their own light dimmed, for the "
 				"fittings to light them.");
+		{
+			QStringList styles;
+			for(const InteriorStyle& s : InteriorStyles())
+				styles << s.key + " (" + s.help + ")";
+			p["interiorStyle"] = Prop("string", "The rooms' look: walls, floors and ceilings in drawn textures, door "
+					"pictures to match, and the ceiling lights' colour (unless lightColour is set): an empty string "
+					"for none, or " + styles.join("; ") + ". A room may have its own (edit_room interiorStyle), and a "
+					"texture from the game's library set for the ship or a room comes first.");
+		}
 		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
 				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
 				"faces, no image memory.");
@@ -414,7 +424,10 @@ QJsonArray PlanToolDefinitions()
 		}
 		p["lightColour"] = Prop("string", "Its ceiling lights' colour, as #rrggbb, or an empty string for the plan's "
 				"(set_settings lightColour).");
-		tools << Tool("edit_room", "Renames a room, or changes its type, who may be in it or its lights' colour.", p, { "room" });
+		p["interiorStyle"] = Prop("string", "Its interior style: an empty string for the plan's (set_settings "
+				"interiorStyle), none for the usual look, or one of " + InteriorStyleKeys().join(", ") + ".");
+		tools << Tool("edit_room", "Renames a room, or changes its type, who may be in it, its lights' colour or its "
+				"interior style.", p, { "room" });
 	}
 	{
 		QJsonObject p;
@@ -1065,6 +1078,8 @@ QString PlanSummary(const TriPlan& plan)
 			.arg(plan.Width()).arg(plan.Depth()).arg(plan.cellFeet).arg(plan.Width() * plan.cellFeet)
 			.arg(plan.Depth() * plan.cellFeet).arg(plan.Width() - 1).arg(plan.Depth() - 1);
 	out << QString("Decks: %1, %2 ft apart. Hull style %3.").arg(plan.Decks()).arg(plan.deckFeet).arg(plan.hullStyle);
+	if(!plan.interiorStyle.isEmpty())
+		out << QString("Interior style %1.").arg(plan.interiorStyle);
 	for(int d = 0; d < plan.Decks(); ++d)
 	{
 		int hull = 0, x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
@@ -1093,7 +1108,8 @@ QString PlanSummary(const TriPlan& plan)
 			if(e.Any())
 				where << QString("deck %1: %2 cells, x %3-%4, y %5-%6").arg(d + 1).arg(e.cells).arg(e.x0).arg(e.x1).arg(e.y0).arg(e.y1);
 		}
-		out << QString("  %1 [%2]: %3").arg(r.label, r.type, where.isEmpty() ? QString("no cells drawn") : where.join("; "));
+		out << QString("  %1 [%2]: %3%4").arg(r.label, r.type, where.isEmpty() ? QString("no cells drawn") : where.join("; "),
+				r.interiorStyle.isEmpty() ? QString() : QString(" (interior style %1)").arg(r.interiorStyle));
 	}
 	int hullDoors = 0;
 	for(const PlanDoor& d : plan.doors)
@@ -3060,6 +3076,13 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 		}
 		else if(key == "lightRoomsDim")
 			plan.lightRoomsDim = BoolArg(args, "lightRoomsDim", plan.lightRoomsDim);
+		else if(key == "interiorStyle")
+		{
+			const QString st = args["interiorStyle"].toString();
+			if(!st.isEmpty() && !InteriorStyleKeys().contains(st))
+				throw Fail{ QString("interiorStyle is empty (none) or one of %1, not '%2'").arg(InteriorStyleKeys().join(", "), st) };
+			plan.interiorStyle = st;
+		}
 		else if(key == "panelLines")
 		{
 			const QString l = args["panelLines"].toString();
@@ -3312,8 +3335,18 @@ PlanToolResult EditRoom(TriPlan& plan, const QJsonObject& args)
 		plan.rooms[room].lightColour = name.isEmpty() ? QColor() : c;
 		done << (name.isEmpty() ? QString("gave it the plan's light colour") : "set its light colour to " + c.name());
 	}
+	if(Has(args, "interiorStyle"))
+	{
+		const QString st = StrArg(args, "interiorStyle");
+		if(!st.isEmpty() && st != "none" && !InteriorStyleKeys().contains(st))
+			throw Fail{ QString("interiorStyle is empty (the plan's), none or one of %1, not '%2'")
+					.arg(InteriorStyleKeys().join(", "), st) };
+		plan.rooms[room].interiorStyle = st;
+		done << (st.isEmpty() ? QString("gave it the plan's interior style") : st == "none" ? QString("gave it no interior style")
+				: "set its interior style to " + st);
+	}
 	if(done.isEmpty())
-		throw Fail{ "Nothing to change: give label, type, access or lightColour." };
+		throw Fail{ "Nothing to change: give label, type, access, lightColour or interiorStyle." };
 	PlanToolResult res;
 	res.changed = true;
 	res.text = QString("%1: %2.").arg(StrArg(args, "room"), done.join(", "));

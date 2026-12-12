@@ -5982,8 +5982,29 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 					const QPointF c = plan.TriCentre(t);
 					if(only)
 						byHand[((d * D + cy) * W + cx) * 4 + k] = only->at(((d * D + cy) * W + cx) * 4 + k) == 1;
-					else if(!solid.Inside(AuPoint(c.x(), c.y(), (d + .5) * plan.deckFeet)))
-						byHand[((d * D + cy) * W + cx) * 4 + k] = 1;
+					else
+					{
+						// Drawn by hand only where no part of its prism is in the
+						// model: a plan made from a model has triangles where the
+						// model's sloping or thin sides pass through only a part of
+						// the deck, and those stood out as walls a deck high (a
+						// destroyer's sides, a flat crab's every edge).
+						QPointF corners[3];
+						plan.TriCorners(t, corners);
+						bool touches = false;
+						for(int level = 0; level < 5 && !touches; ++level)
+						{
+							const double z = (d + (level + .5) / 5) * plan.deckFeet;
+							touches = solid.Inside(AuPoint(c.x(), c.y(), z));
+							for(int i = 0; i < 3 && !touches; ++i)
+							{
+								const QPointF q = c + (corners[i] - c) * .9;
+								touches = solid.Inside(AuPoint(q.x(), q.y(), z));
+							}
+						}
+						if(!touches)
+							byHand[((d * D + cy) * W + cx) * 4 + k] = 1;
+					}
 				}
 	// A room: the plan triangle's prism between its deck's floor and ceiling;
 	// hull drawn by hand: the whole deck's height, so decks above join.

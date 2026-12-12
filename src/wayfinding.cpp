@@ -961,6 +961,17 @@ QList<QPair<AuPoint, AuPoint> > PartBoxes(const AuDesign& design)
 			mn = mn.Min(p);
 			mx = mx.Max(p);
 		}
+		// Flat parts (the game's screens, decals) given some depth: the
+		// clearance test keeps a small margin on every side, and a box with
+		// no depth slipped through it, so holographic displays and signs
+		// went up in front of the bridge's status displays.
+		for(double AuPoint::* axis : { &AuPoint::x, &AuPoint::y, &AuPoint::z })
+			if(mx.*axis - mn.*axis < .1)
+			{
+				const double mid = (mx.*axis + mn.*axis) / 2;
+				mn.*axis = mid - .08;
+				mx.*axis = mid + .08;
+			}
 		boxes << qMakePair(mn, mx);
 	}
 	return boxes;

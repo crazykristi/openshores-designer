@@ -898,6 +898,16 @@ QList<StickOut> AuditStickOut(const AuScParts& parts, double tolerance)
 			// hull door's opening.
 			if(InAnyBox(doors, p) || inside(p) || (len > 1e-9 && inside(p + toMiddle * qMin(tolerance, len))))
 				continue;
+			// Within the tolerance of the hull any way round: a corner at the
+			// rim of a window's recess sits a hair inside its mouth, and the
+			// walk to the part's middle ran the length of the tunnel.
+			bool atSurface = false;
+			for(const AuPoint& d : { AuPoint(1, 0, 0), AuPoint(-1, 0, 0), AuPoint(0, 1, 0), AuPoint(0, -1, 0),
+					AuPoint(0, 0, 1), AuPoint(0, 0, -1) })
+				if(!atSurface && inside(p + d * tolerance))
+					atSurface = true;
+			if(atSurface)
+				continue;
 			// How far: walk towards the middle until it is inside.
 			double past = len;
 			for(double d = tolerance; d < len; d += .25)

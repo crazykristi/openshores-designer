@@ -1262,7 +1262,11 @@ bool AddHullDoor(AuDesign& design, const AuPoint& slabMin, const AuPoint& slabMa
 	// height.
 	double reach = SHIPGEN_HULL_VOID_OUTSIDE;
 	{
-		design.RefreshObstructionsCache();
+		// Only the parts' own obstructions are asked here: not the hull's
+		// volume, which the game counts on a grid of 1 m cubes, so that
+		// working it out again at every door made a big ship's build take
+		// many minutes.
+		design.Parts().RefreshObstructionsCache();
 		QList<const AuScPart*> hulls;
 		for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
 			if(it.value() && it.value()->IsHullMesh())

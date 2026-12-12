@@ -9541,7 +9541,7 @@ static void CompressPlanTextures(AuDesign& design, const TriPlan& plan, PlanBuil
 	if(after < before)
 		report.notes << QString("Textures stored compressed: %1 KB instead of %2 KB.")
 				.arg(qRound(after / 1024.0)).arg(qRound(before / 1024.0));
-	const double limit = plan.IsBuilding() ? 14000000.0 : 28000000.0;
+	const double limit = plan.IsBuilding() ? 14000000.0 : 120000000.0;
 	if(double(design.MemoryUsage()) < limit * 0.9)
 		return;
 	before = after = 0;
@@ -9560,7 +9560,7 @@ static void CompressPlanTextures(AuDesign& design, const TriPlan& plan, PlanBuil
 // plain (a big stepped hull's roof walkways went over it unseen, 30 Nov 2026).
 static void WarnNearSizeLimit(const AuDesign& design, const TriPlan& plan, PlanBuildReport& report)
 {
-	const double limit = plan.IsBuilding() ? 14000000.0 : 28000000.0;
+	const double limit = plan.IsBuilding() ? 14000000.0 : 120000000.0;
 	const double used = double(design.MemoryUsage());
 	if(used < limit * 0.9)
 		return;

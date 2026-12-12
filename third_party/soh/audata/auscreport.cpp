@@ -348,7 +348,7 @@ unsigned int AuScReport::CompressedSizeLimitPerc()
 //static
 unsigned int AuScReport::SizeLimit()
 {
-	return 28000000;
+	return 120000000;	// OpenShores 2.0.9 (blueprints stored with zstd); was 28,000,000.
 }
 
 //static

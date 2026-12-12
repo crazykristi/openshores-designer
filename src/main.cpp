@@ -1946,7 +1946,7 @@ int cmdInspect(const QStringList& args)
 		for(int i = 0; i < qMin(12, heavy.size()); ++i)
 			out() << "  " << heavy.at(i).second << ": " << heavy.at(i).first << " bytes\n";
 	}
-	out() << "Blueprint memory: " << design->MemoryUsage() << " bytes (the game's limit is 28000000)\n";
+	out() << "Blueprint memory: " << design->MemoryUsage() << " bytes (the game's limit is 120000000 for ships, 14000000 for buildings)\n";
 
 	out() << "\nHull parts:\n";
 	int hullPartsSeen = 0;

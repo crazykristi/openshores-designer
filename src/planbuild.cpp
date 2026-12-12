@@ -2590,6 +2590,223 @@ static bool AddHullMarking(AuScDesign& design, const TriPlan& plan, const AuScTr
 	return added;
 }
 
+// The hull windows' cuts leave the big faces of a simple hull in pieces:
+// each window cuts the faces in front of it at its sill, its top and its
+// sides, and the faces round them are split to meet the cuts. Where the
+// pieces lie flat in one plane with one look, they are merged again
+// (CollapseFlat): the windows' rims, the hull's edges and its bends stay
+// where they are, and a part comes out no less closed than it went in.
+// Returns how many faces went.
+static int RemergeHullFaces(AuScDesign& design)
+{
+	auto pointKey = [](const AuPoint& p) {
+		return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
+	};
+	auto openEdges = [](const IndexedMesh& m) {
+		QHash<qint64, int> count;
+		for(int fi = 0; fi < m.Faces(); ++fi)
+			for(int j = 0; j < 3; ++j)
+			{
+				const int a = m.f[fi*3 + j], b = m.f[fi*3 + (j + 1) % 3];
+				count[qint64(qMin(a, b)) * 1000000007LL + qMax(a, b)]++;
+			}
+		int open = 0;
+		for(int c : count)
+			if(c != 2)
+				++open;
+		return open;
+	};
+	int gone = 0;
+	const QList<quint16> ids = design.Parts().keys();
+	for(quint16 id : ids)
+	{
+		AuScPart* part = design.Parts().value(id);
+		if(!part || !part->IsHullMesh() || part->GroupName() == "Frame")
+			continue;
+		AuScFaceList faces;
+		part->Faces(faces);
+		IndexedMesh mesh;
+		QHash<QString, int> index;
+		QHash<QString, AuScPoint> corner;
+		QList<const AuScFace*> looks;
+		auto vertexOf = [&](const AuScPoint& q) {
+			const QString k = pointKey(AuPoint(q));
+			auto it = index.constFind(k);
+			if(it != index.constEnd())
+				return it.value();
+			index.insert(k, mesh.v.size());
+			corner.insert(k, q);
+			mesh.v << AuPoint(q);
+			return int(mesh.v.size() - 1);
+		};
+		for(const AuScFace* f : faces)
+		{
+			int look = -1;
+			for(int i = 0; i < looks.size() && look < 0; ++i)
+				if(f->AuScFace::operator==(*looks[i]))
+					look = i;
+			if(look < 0)
+			{
+				look = looks.size();
+				looks << f;
+			}
+			const int a = vertexOf(f->Vertex(0));
+			for(int v = 1; v + 1 < f->VertexCount(); ++v)
+			{
+				const int b = vertexOf(f->Vertex(v)), c = vertexOf(f->Vertex(v + 1));
+				if(a == b || b == c || a == c)
+					continue;
+				mesh.f << a << b << c;
+				mesh.paint << look;
+			}
+		}
+		const int before = mesh.Faces(), openBefore = openEdges(mesh);
+		// Also along straight creases (where a cut crossed a fold of the
+		// hull): the paint is on the faces already, as their look.
+		CollapseFlat(mesh, 0.0, 0.0, true);
+		if(mesh.Faces() >= before || openEdges(mesh) > openBefore)
+			continue;
+		AuScFaceList out;
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+		{
+			const AuPoint n = mesh.Normal(fi);
+			if(n.Length() < .5)
+				continue;
+			AuScPoint q[3] = { corner.value(pointKey(mesh.v[mesh.f[fi*3]])), corner.value(pointKey(mesh.v[mesh.f[fi*3 + 1]])),
+					corner.value(pointKey(mesh.v[mesh.f[fi*3 + 2]])) };
+			AuScFaceTri tri(*looks[mesh.paint[fi]], q[0], q[1], q[2]);
+			for(int k = 0; k < 3; ++k)
+				tri.SetVertexNormal(k, n);
+			out.AddFace(tri);
+		}
+		gone += faces.size() - out.size();
+		part->SetFaces(out);
+	}
+	return gone;
+}
+
+// Where one face was cut and its neighbour was not, the cut's new corners
+// lie on the neighbour's edge (T-junctions), and the game shows a crack
+// there. Each face with such a corner on an edge is split: a fan from its
+// middle through its own corners and those. 'points' are the corners to
+// look for (the ones the cut made). The faces split.
+static int CloseTJunctions(AuScDesign& design, const QList<quint16>& ids, const QVector<AuPoint>& points)
+{
+	if(points.isEmpty())
+		return 0;
+	const double eps = 2e-3;
+	AuPoint lo = points.first(), hi = lo;
+	for(const AuPoint& p : points)
+	{
+		lo = lo.Min(p);
+		hi = hi.Max(p);
+	}
+	int split = 0;
+	for(quint16 id : ids)
+	{
+		AuScPart* part = design.Parts().value(id);
+		if(!part)
+			continue;
+		AuScFaceList faces, kept;
+		part->Faces(faces);
+		bool changed = false;
+		for(const AuScFace* f : faces)
+		{
+			const int n = f->VertexCount();
+			AuPoint fLo(f->Vertex(0)), fHi = fLo;
+			for(int v = 1; v < n; ++v)
+			{
+				fLo = fLo.Min(AuPoint(f->Vertex(v)));
+				fHi = fHi.Max(AuPoint(f->Vertex(v)));
+			}
+			if(fHi.x < lo.x - eps || fHi.y < lo.y - eps || fHi.z < lo.z - eps
+					|| fLo.x > hi.x + eps || fLo.y > hi.y + eps || fLo.z > hi.z + eps)
+			{
+				kept.AddFace(*f);
+				continue;
+			}
+			QVector<AuScPoint> ring;
+			QVector<int> cornerAt;		// Where each of the face's own corners is in the ring.
+			int edgesWith = 0, lastEdge = -1;
+			bool extra = false;
+			for(int v = 0; v < n; ++v)
+			{
+				const AuScPoint a = f->Vertex(v), b = f->Vertex((v + 1) % n);
+				cornerAt << ring.size();
+				ring << a;
+				const AuPoint ab = AuPoint(b) - AuPoint(a);
+				const double len = ab.Length();
+				if(len < eps * 2)
+					continue;
+				QMap<double, AuPoint> on;
+				for(const AuPoint& p : points)
+				{
+					const double t = (p - AuPoint(a)).Dot(ab) / (len * len);
+					if(t * len <= eps || (1 - t) * len <= eps)
+						continue;
+					if((AuPoint(a) + ab * t - p).Length() < eps)
+						on.insert(t, p);
+				}
+				if(!on.isEmpty())
+				{
+					++edgesWith;
+					lastEdge = v;
+				}
+				for(auto it = on.constBegin(); it != on.constEnd(); ++it)
+				{
+					AuScPoint q = a.LinearInterpolate(b, it.key());
+					q.x = it.value().x;
+					q.y = it.value().y;
+					q.z = it.value().z;
+					ring << q;
+					extra = true;
+				}
+			}
+			if(!extra)
+			{
+				kept.AddFace(*f);
+				continue;
+			}
+			if(n == 3 && edgesWith == 1)
+			{
+				// Corners on one edge only: a fan from the corner across from
+				// it, the fewest triangles.
+				const int from = cornerAt[(lastEdge + 2) % 3];
+				for(int i = 1; i + 1 < ring.size(); ++i)
+				{
+					const AuScPoint& a = ring[(from + i) % ring.size()];
+					const AuScPoint& b = ring[(from + i + 1) % ring.size()];
+					kept.AddFace(AuScFaceTri(*f, ring[from], a, b));
+				}
+				changed = true;
+				++split;
+				continue;
+			}
+			AuPoint centre(0, 0, 0);
+			for(const AuScPoint& q : ring)
+				centre = centre + AuPoint(q);
+			centre = centre * (1.0 / ring.size());
+			AuScPoint mid = ring[0].LinearInterpolate(ring[ring.size() / 2], .5);
+			mid.x = centre.x;
+			mid.y = centre.y;
+			mid.z = centre.z;
+			for(int i = 0; i < ring.size(); ++i)
+			{
+				const AuScPoint& a = ring[i];
+				const AuScPoint& b = ring[(i + 1) % ring.size()];
+				if((AuPoint(a) - AuPoint(b)).Cross(AuPoint(a) - centre).Length() < 1e-9)
+					continue;
+				kept.AddFace(AuScFaceTri(*f, mid, a, b));
+			}
+			changed = true;
+			++split;
+		}
+		if(changed)
+			part->SetFaces(kept);
+	}
+	return split;
+}
+
 // A window that follows the hull (PlanTri::windowStyle "hull"): the hull's
 // own faces the window looks out at, inside its outline, become the glass,
 // whole, so the window has the hull's shape and edges. 'mid' is the middle of
@@ -2599,12 +2816,12 @@ static bool AddHullMarking(AuScDesign& design, const TriPlan& plan, const AuScTr
 // caller cuts the window as usual then.
 static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& group, const QPointF& mid,
 		const QPointF& along, const QPointF& out, double width, double sill, double top,
-		const QString& glassMode = QString("faces"))
+		const QString& glassMode = QString("faces"), QString* madeAs = 0)
 {
 	double tol = .5;			// How far a face may stick out of the outline.
 	// "pane" and "slope": the hull in front of the window is pressed flat
 	// onto one plane (TriPlan::hullWindowGlass).
-	const bool flat = glassMode == "pane" || glassMode == "slope";
+	bool flat = glassMode == "pane" || glassMode == "slope";
 	const double half = width / 2;
 	AuScFaceList hullFaces;
 	QList<quint16> hullIds;
@@ -2763,6 +2980,24 @@ static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& gr
 		for(double z : { sill, top })
 			cutters << quad(world(-2, -half - wide, z), world(farOut, -half - wide, z), world(farOut, half + wide, z), world(-2, half + wide, z));
 		const double m = 2.0;
+		// The corners there are before the cut: the cut's new ones are
+		// put into the edges of the faces round it after.
+		auto pointKey = [](const AuPoint& p) {
+			return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
+		};
+		QList<quint16> sealIds = hullIds;
+		for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+			if(it.value() && it.value()->IsWindow())
+				sealIds << it.key();
+		QSet<QString> before;
+		for(quint16 id : sealIds)
+		{
+			AuScFaceList faces;
+			design.Parts().value(id)->Faces(faces);
+			for(const AuScFace* f : faces)
+				for(int v = 0; v < f->VertexCount(); ++v)
+					before.insert(pointKey(AuPoint(f->Vertex(v))));
+		}
 		for(quint16 id : hullIds)
 		{
 			AuScPart* part = design.Parts().value(id);
@@ -2787,11 +3022,44 @@ static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& gr
 			}
 			if(nearFaces.isEmpty())
 				continue;
-			for(const AuScFaceQuad& cutter : cutters)
-				nearFaces.Slice(cutter);
-			farFaces.AddFaces(nearFaces);
+			// The sill and the top first, then the sides only on what lies
+			// between them: cut right across, a big face of a simple hull
+			// was cut through the decks above and below as well, again for
+			// every window, into slivers (a ship of 500 faces had 2,066).
+			nearFaces.Slice(cutters[2]);
+			nearFaces.Slice(cutters[3]);
+			AuScFaceList band;
+			for(const AuScFace* f : nearFaces)
+			{
+				bool between = true;
+				for(int v = 0; v < f->VertexCount() && between; ++v)
+					between = f->Vertex(v).z >= sill - 1e-3 && f->Vertex(v).z <= top + 1e-3;
+				(between ? band : farFaces).AddFace(*f);
+			}
+			band.Slice(cutters[0]);
+			band.Slice(cutters[1]);
+			farFaces.AddFaces(band);
 			part->SetFaces(farFaces);
 		}
+		QVector<AuPoint> made;
+		QSet<QString> madeKeys;
+		for(quint16 id : hullIds)
+		{
+			AuScFaceList faces;
+			design.Parts().value(id)->Faces(faces);
+			for(const AuScFace* f : faces)
+				for(int v = 0; v < f->VertexCount(); ++v)
+				{
+					const AuPoint p(f->Vertex(v));
+					const QString k = pointKey(p);
+					if(!before.contains(k) && !madeKeys.contains(k))
+					{
+						madeKeys.insert(k);
+						made << p;
+					}
+				}
+		}
+		CloseTJunctions(design, sealIds, made);
 		hullFaces.Clear();
 		for(quint16 id : hullIds)
 		{
@@ -2884,234 +3152,435 @@ static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& gr
 			for(double z : { sill, top })
 				if(planeAt(c, z) < .3)
 					planeA += .3 - planeAt(c, z);
-		// How far out to press flat: the furthest point of any hull face
-		// inside the outline seen from the wall, also faces seen edge on
-		// (the sample rays miss the deep corners of a glancing hull, and
-		// the faces left stretched out to them became glass 44 ft long).
-		// Only the front of the hull is pressed: the faces seen from the
-		// wall inside the outline, also those seen edge on. Points of folds
-		// behind it pressed too landed on the same spots and stitched
-		// unrelated faces together.
-		double reachOut = furthest + .5;
-		auto key = [](const AuPoint& p) {
-			return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
-		};
-		QSet<QString> front;
-		for(const AuScFace* f : hullFaces)
+		// A pane in a recess (the user, 2026-12-06): no point of the hull
+		// moves. The hull in front of the window, inside its outline, is
+		// taken out; the glass stands just in front of the nearest point of
+		// it, and walls run from the glass back out to the edge of the hole
+		// (a tunnel through the hull). Pressing the hull onto the glass, as
+		// before, stretched the big faces of a simple hull round every
+		// window into blades: a bridge of 126 faces came out with 2,039.
+		// Every edge of the walls and the glass meets one of the hull's, the
+		// way round its faces went, so the hull stays closed.
+		bool recessed = false;
+		double frontDepth = 1e30;		// How far the hull in front reaches out past its nearest point.
+		if(glassMode == "pane")
 		{
-			bool inside = true;
-			double fa = 0, fMax = -1e30;
-			for(int v = 0; v < f->VertexCount() && inside; ++v)
-			{
-				const AuPoint p(f->Vertex(v));
-				double a, c;
-				local(p, a, c);
-				inside = a > -.3 && a < 80 && fabs(c) <= half + .05 && p.z >= sill - .05 && p.z <= top + .05;
-				fa += a;
-				fMax = qMax(fMax, a);
-			}
-			if(!inside)
-				continue;
-			const AuPoint centre = f->FaceLocation();
-			AuPoint toWall = centre - look * (fa / f->VertexCount() + .3);
-			if(hullFaces.Sight(centre - look * .05, toWall))
-				continue;
-			reachOut = qMax(reachOut, fMax + .05);
-			for(int v = 0; v < f->VertexCount(); ++v)
-				front.insert(key(AuPoint(f->Vertex(v))));
-		}
-		// The glass of windows already made moves with the hull where it
-		// meets this window (windows side by side share an edge), so that
-		// hull and glass still meet edge for edge.
-		QList<quint16> pressIds = hullIds;
-		for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
-			if(it.value() && it.value()->IsWindow())
-				pressIds << it.key();
-		for(quint16 id : pressIds)
-		{
-			AuScPart* part = design.Parts().value(id);
-			AuScFaceList faces, kept;
-			part->Faces(faces);
-			bool changed = false;
-			for(const AuScFace* f : faces)
-			{
-				QVector<AuScPoint> pts;
-				bool moved = false;
+			const double eps = 2e-3;
+			auto pointKey = [](const AuPoint& p) {
+				return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
+			};
+			auto edgeKey = [&](const AuPoint& a, const AuPoint& b) {
+				const QString ka = pointKey(a), kb = pointKey(b);
+				return ka < kb ? ka + "|" + kb : kb + "|" + ka;
+			};
+			QMap<quint16, AuScFaceList> pool;
+			for(quint16 id : hullIds)
+				design.Parts().value(id)->Faces(pool[id]);
+			// Inside the outline (seen along the window), and how far out.
+			auto span = [&](const AuScFace* f, double& a0, double& a1) {
+				a0 = 1e30;
+				a1 = -1e30;
 				for(int v = 0; v < f->VertexCount(); ++v)
 				{
-					AuScPoint p = f->Vertex(v);
+					const AuPoint q(f->Vertex(v));
 					double a, c;
-					local(p, a, c);
-					if(fabs(c) <= half + 1e-3 && p.z >= sill - 1e-3 && p.z <= top + 1e-3 && a > -.35 && a <= reachOut
-							&& front.contains(key(AuPoint(p))))
+					local(q, a, c);
+					if(fabs(c) > half + eps || q.z < sill - eps || q.z > top + eps || a < -.3)
+						return false;
+					a0 = qMin(a0, a);
+					a1 = qMax(a1, a);
+				}
+				return true;
+			};
+			double g = 1e30, reach = -1e30;
+			for(auto it = pool.constBegin(); it != pool.constEnd(); ++it)
+				for(const AuScFace* f : it.value())
+				{
+					double a0, a1;
+					if(!span(f, a0, a1))
+						continue;
+					// Turned towards the window: not seen edge on, such as
+					// the walls of the recess of a window round a corner.
+					AuPoint fn = f->FaceNormal();
+					if(fn.Length() < 1e-9)
+						continue;
+					fn.Unit();
+					if(fn.x * dir.x() + fn.y * dir.y() < .2)
+						continue;
+					// Right against the wall: not the hull, which keeps a wall
+					// round the rooms (half the skin, at least half a foot),
+					// but the recess of the window round the corner, whose
+					// outline reaches past it.
+					if(a0 < .6)
+						continue;
+					const AuPoint centre = f->FaceLocation();
+					AuPoint toWall = centre - look * ((a0 + a1) / 2 + .3);
+					if(hullFaces.Sight(centre - look * .05, toWall))
+						continue;		// Behind another face of the hull.
+					g = qMin(g, a0);
+					reach = qMax(reach, a1);
+				}
+			if(g < 1e29)
+				frontDepth = reach - g;
+			// A deep recess (the hull in front reaching far out, under the
+			// rim of a saucer, say) would run its walls through the rest of
+			// the hull: the faces glass then.
+			if(g < 1e29 && reach - g < 10)
+			{
+				g = qMax(.3, g - .05);
+				reach += .05;
+				QMap<quint16, QSet<int> > gone;
+				const AuScFace* lookFace = 0;
+				QHash<QString, int> keptEdges, goneEdges;
+				QList<QPair<AuPoint, AuPoint> > goneDirected;
+				for(auto it = pool.constBegin(); it != pool.constEnd(); ++it)
+					for(int i = 0; i < it.value().size(); ++i)
 					{
-						const AuPoint q = world(planeAt(c, p.z), c, p.z);
-						if((q - AuPoint(p)).Length() > 1e-6)
+						const AuScFace* f = it.value().at(i);
+						double a0, a1;
+						const bool out = span(f, a0, a1) && a0 >= g - eps && a1 <= reach;
+						if(out)
 						{
-							p.x = q.x;
-							p.y = q.y;
-							p.z = q.z;
-							moved = true;
+							gone[it.key()] << i;
+							if(!lookFace)
+								lookFace = f;
+						}
+						for(int v = 0; v < f->VertexCount(); ++v)
+						{
+							const AuPoint a(f->Vertex(v)), b(f->Vertex((v + 1) % f->VertexCount()));
+							if(out)
+							{
+								goneDirected << qMakePair(a, b);
+								goneEdges[edgeKey(a, b)]++;
+							}
+							else
+								keptEdges[edgeKey(a, b)]++;
 						}
 					}
-					pts << p;
-				}
-				if(!moved)
+				// The rim of the hole: the edges between what goes and what
+				// stays. Each must lie on a side of the outline, and they
+				// must make one ring, or the hull is not opened this way.
+				auto side = [&](const AuPoint& q) {
+					double a, c;
+					local(q, a, c);
+					return (fabs(c - half) < eps ? 1 : 0) | (fabs(c + half) < eps ? 2 : 0)
+							| (fabs(q.z - sill) < eps ? 4 : 0) | (fabs(q.z - top) < eps ? 8 : 0);
+				};
+				QList<QPair<AuPoint, AuPoint> > rim;
+				for(const QPair<AuPoint, AuPoint>& e : goneDirected)
 				{
-					kept.AddFace(*f);
-					continue;
+					const QString k = edgeKey(e.first, e.second);
+					if(keptEdges.value(k) == 1 && goneEdges.value(k) == 1)
+						rim << e;
 				}
-				changed = true;
-				for(int v = 1; v + 1 < pts.size(); ++v)
+				bool ok = lookFace && rim.size() >= 3;
+				QHash<QString, int> degree;
+				for(const QPair<AuPoint, AuPoint>& e : rim)
 				{
-					AuPoint n = (AuPoint(pts[v]) - AuPoint(pts[0])).Cross(AuPoint(pts[v + 1]) - AuPoint(pts[0]));
-					if(n.Length() < 1e-6)
-						continue;		// Pressed flat to nothing.
-					n.Unit();
-					AuScFaceTri tri(*f, pts[0], pts[v], pts[v + 1]);
-					for(int k = 0; k < 3; ++k)
-						tri.SetVertexNormal(k, n);
-					kept.AddFace(tri);
+					if(!(side(e.first) & side(e.second)))
+						ok = false;
+					degree[pointKey(e.first)]++;
+					degree[pointKey(e.second)]++;
+				}
+				for(int d : degree)
+					if(d != 2)
+						ok = false;
+				if(ok)
+				{
+					auto proj = [&](const AuPoint& q) {
+						double a, c;
+						local(q, a, c);
+						return world(g, c, q.z);
+					};
+					auto tri = [&](AuScFaceList& list, const AuPoint& a, const AuPoint& b, const AuPoint& c) {
+						AuPoint n = (b - a).Cross(c - a);
+						if(n.Length() < 1e-6)
+							return;
+						n.Unit();
+						list.AddFace(AuScFaceTri(*lookFace, AuScPoint(a, 0.f, 0.f, n), AuScPoint(b, 0.f, 0.f, n),
+								AuScPoint(c, 0.f, 0.f, n)));
+					};
+					AuScFaceList walls;
+					glass.Clear();
+					const AuPoint centre = world(g, 0, zMid);
+					for(const QPair<AuPoint, AuPoint>& e : rim)
+					{
+						const AuPoint pp = proj(e.first), pq = proj(e.second);
+						tri(walls, e.first, e.second, pq);
+						tri(walls, e.first, pq, pp);
+						tri(glass, centre, pp, pq);
+					}
+					bool wallsAdded = false;
+					for(auto it = gone.constBegin(); it != gone.constEnd(); ++it)
+					{
+						const AuScFaceList& faces = pool[it.key()];
+						AuScFaceList kept;
+						for(int i = 0; i < faces.size(); ++i)
+							if(!it.value().contains(i))
+								kept.AddFace(*faces.at(i));
+						if(!wallsAdded)
+						{
+							kept.AddFaces(walls);
+							wallsAdded = true;
+						}
+						design.Parts().value(it.key())->SetFaces(kept);
+					}
+					planeA = g;
+					planeB = planeC = 0;
+					take.clear();
+					covered = area;
+					recessed = true;
+					if(madeAs)
+						*madeAs = "recess";
 				}
 			}
-			if(changed)
-				part->SetFaces(kept);
 		}
-		hullFaces.Clear();
-		for(quint16 id : hullIds)
+		// No recess (round a corner, where the recess of the window beside
+		// it is in the way, or a fold of the hull): where the hull in front
+		// is nearly flat it is pressed onto the pane as before (a fighter's
+		// fine, smooth hull, whose faces stretch little); where it reaches
+		// further out, the hull's own faces in the outline are the glass, as
+		// "faces" makes it, and nothing moves.
+		if(!recessed && glassMode == "pane" && frontDepth > 1.5)
 		{
-			AuScFaceList partFaces;
-			design.Parts().value(id)->Faces(partFaces);
-			hullFaces.AddFaces(partFaces);
+			flat = false;
+			select();
+			if(madeAs)
+				*madeAs = "faces";
 		}
-		// What now lies on the plane inside the outline (folds of the hull
-		// pressed onto it too, some turned towards the room) gives way to
-		// one pane: the outline itself on the plane, two triangles.
-		AuScFace* look0 = 0;		// The look of the glass: a hull face it replaces.
-		// Which way round the faces it replaces go (seen along dir), and
-		// their normal: the pane goes the same way, or its edges fold
-		// against the hull's (the hull's faces go round the other way from
-		// what an outward normal would say).
-		double winding = 0;
-		AuPoint normalSum(0, 0, 0);
-		for(quint16 id : hullIds)
+		else if(!recessed)
 		{
-			AuScPart* part = design.Parts().value(id);
-			AuScFaceList faces, kept;
-			part->Faces(faces);
-			bool changed = false;
-			for(const AuScFace* f : faces)
+			if(madeAs && glassMode == "pane")
+				*madeAs = "pressed";
+			// How far out to press flat: the furthest point of any hull face
+			// inside the outline seen from the wall, also faces seen edge on
+			// (the sample rays miss the deep corners of a glancing hull, and
+			// the faces left stretched out to them became glass 44 ft long).
+			// Only the front of the hull is pressed: the faces seen from the
+			// wall inside the outline, also those seen edge on. Points of folds
+			// behind it pressed too landed on the same spots and stitched
+			// unrelated faces together.
+			double reachOut = furthest + .5;
+			auto key = [](const AuPoint& p) {
+				return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
+			};
+			QSet<QString> front;
+			for(const AuScFace* f : hullFaces)
 			{
-				bool onPlane = true;
-				for(int v = 0; v < f->VertexCount() && onPlane; ++v)
+				bool inside = true;
+				double fa = 0, fMax = -1e30;
+				for(int v = 0; v < f->VertexCount() && inside; ++v)
 				{
 					const AuPoint p(f->Vertex(v));
 					double a, c;
 					local(p, a, c);
-					onPlane = fabs(c) <= half + 1e-3 && p.z >= sill - 1e-3 && p.z <= top + 1e-3
-							&& fabs(a - planeAt(c, p.z)) < 2e-3;
+					inside = a > -.3 && a < 80 && fabs(c) <= half + .05 && p.z >= sill - .05 && p.z <= top + .05;
+					fa += a;
+					fMax = qMax(fMax, a);
 				}
-				if(!onPlane)
-				{
-					kept.AddFace(*f);
+				if(!inside)
 					continue;
-				}
-				if(!look0)
-					look0 = f->Clone();
-				for(int v = 1; v + 1 < f->VertexCount(); ++v)
-				{
-					const AuPoint w = (AuPoint(f->Vertex(v)) - AuPoint(f->Vertex(0))).Cross(AuPoint(f->Vertex(v + 1)) - AuPoint(f->Vertex(0)));
-					winding += w.x * dir.x() + w.y * dir.y();
-				}
-				normalSum += f->FaceNormal() * f->Area();
-				changed = true;
-			}
-			if(changed)
-				part->SetFaces(kept);
-		}
-		if(!look0)
-			return false;
-		// A fan from the pane's middle through every point of the hull on
-		// its edge, so that the glass meets the hull edge for edge and the
-		// hull stays a closed solid (a pane of two triangles left the
-		// points the hull has along the outline unmatched).
-		const AuPoint centre = world(planeAt(0, zMid), 0, zMid);
-		AuPoint n = world(planeAt(half, sill), half, sill) - world(planeAt(-half, sill), -half, sill);
-		n = n.Cross(world(planeAt(-half, top), -half, top) - world(planeAt(-half, sill), -half, sill));
-		n.Unit();
-		if(n.Dot(normalSum) < 0)
-			n = -n;			// The way the hull's own normals point.
-		QMap<double, AuPoint> rim;		// By the angle round the middle.
-		auto addRim = [&](const AuPoint& p, double c) {
-			const double angle = atan2((p.z - zMid) / qMax(.01, top - sill), c / qMax(.01, width));
-			rim.insert(qRound64(angle * 1e6) / 1e6, p);
-		};
-		for(double c : { -half, half })
-			for(double z : { sill, top })
-				addRim(world(planeAt(c, z), c, z), c);
-		for(quint16 id : pressIds)
-		{
-			AuScFaceList faces;
-			design.Parts().value(id)->Faces(faces);
-			for(const AuScFace* f : faces)
+				const AuPoint centre = f->FaceLocation();
+				AuPoint toWall = centre - look * (fa / f->VertexCount() + .3);
+				if(hullFaces.Sight(centre - look * .05, toWall))
+					continue;
+				reachOut = qMax(reachOut, fMax + .05);
 				for(int v = 0; v < f->VertexCount(); ++v)
+					front.insert(key(AuPoint(f->Vertex(v))));
+			}
+			// The glass of windows already made moves with the hull where it
+			// meets this window (windows side by side share an edge), so that
+			// hull and glass still meet edge for edge.
+			QList<quint16> pressIds = hullIds;
+			for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+				if(it.value() && it.value()->IsWindow())
+					pressIds << it.key();
+			for(quint16 id : pressIds)
+			{
+				AuScPart* part = design.Parts().value(id);
+				AuScFaceList faces, kept;
+				part->Faces(faces);
+				bool changed = false;
+				for(const AuScFace* f : faces)
 				{
-					const AuPoint p(f->Vertex(v));
-					double a, c;
-					local(p, a, c);
-					const bool onEdge = (fabs(fabs(c) - half) < 2e-3 && p.z > sill - 2e-3 && p.z < top + 2e-3)
-							|| ((fabs(p.z - sill) < 2e-3 || fabs(p.z - top) < 2e-3) && fabs(c) < half + 2e-3);
-					if(onEdge && fabs(a - planeAt(c, p.z)) < 2e-3)
-						addRim(p, c);
+					QVector<AuScPoint> pts;
+					bool moved = false;
+					for(int v = 0; v < f->VertexCount(); ++v)
+					{
+						AuScPoint p = f->Vertex(v);
+						double a, c;
+						local(p, a, c);
+						if(fabs(c) <= half + 1e-3 && p.z >= sill - 1e-3 && p.z <= top + 1e-3 && a > -.35 && a <= reachOut
+								&& front.contains(key(AuPoint(p))))
+						{
+							const AuPoint q = world(planeAt(c, p.z), c, p.z);
+							if((q - AuPoint(p)).Length() > 1e-6)
+							{
+								p.x = q.x;
+								p.y = q.y;
+								p.z = q.z;
+								moved = true;
+							}
+						}
+						pts << p;
+					}
+					if(!moved)
+					{
+						kept.AddFace(*f);
+						continue;
+					}
+					changed = true;
+					for(int v = 1; v + 1 < pts.size(); ++v)
+					{
+						AuPoint n = (AuPoint(pts[v]) - AuPoint(pts[0])).Cross(AuPoint(pts[v + 1]) - AuPoint(pts[0]));
+						if(n.Length() < 1e-6)
+							continue;		// Pressed flat to nothing.
+						n.Unit();
+						AuScFaceTri tri(*f, pts[0], pts[v], pts[v + 1]);
+						for(int k = 0; k < 3; ++k)
+							tri.SetVertexNormal(k, n);
+						kept.AddFace(tri);
+					}
 				}
-		}
-		glass.Clear();
-		const QList<AuPoint> ring = rim.values();
-		// Which way round: the hull's edges along the rim vote. A face next
-		// to the pane runs along a shared edge one way, so the pane runs the
-		// other; the faces it replaced decide only when no edge votes.
-		bool reverse = false;
-		{
-			QSet<QString> directed;
+				if(changed)
+					part->SetFaces(kept);
+			}
+			hullFaces.Clear();
+			for(quint16 id : hullIds)
+			{
+				AuScFaceList partFaces;
+				design.Parts().value(id)->Faces(partFaces);
+				hullFaces.AddFaces(partFaces);
+			}
+			// What now lies on the plane inside the outline (folds of the hull
+			// pressed onto it too, some turned towards the room) gives way to
+			// one pane: the outline itself on the plane, two triangles.
+			AuScFace* look0 = 0;		// The look of the glass: a hull face it replaces.
+			// Which way round the faces it replaces go (seen along dir), and
+			// their normal: the pane goes the same way, or its edges fold
+			// against the hull's (the hull's faces go round the other way from
+			// what an outward normal would say).
+			double winding = 0;
+			AuPoint normalSum(0, 0, 0);
+			for(quint16 id : hullIds)
+			{
+				AuScPart* part = design.Parts().value(id);
+				AuScFaceList faces, kept;
+				part->Faces(faces);
+				bool changed = false;
+				for(const AuScFace* f : faces)
+				{
+					bool onPlane = true;
+					for(int v = 0; v < f->VertexCount() && onPlane; ++v)
+					{
+						const AuPoint p(f->Vertex(v));
+						double a, c;
+						local(p, a, c);
+						onPlane = fabs(c) <= half + 1e-3 && p.z >= sill - 1e-3 && p.z <= top + 1e-3
+								&& fabs(a - planeAt(c, p.z)) < 2e-3;
+					}
+					if(!onPlane)
+					{
+						kept.AddFace(*f);
+						continue;
+					}
+					if(!look0)
+						look0 = f->Clone();
+					for(int v = 1; v + 1 < f->VertexCount(); ++v)
+					{
+						const AuPoint w = (AuPoint(f->Vertex(v)) - AuPoint(f->Vertex(0))).Cross(AuPoint(f->Vertex(v + 1)) - AuPoint(f->Vertex(0)));
+						winding += w.x * dir.x() + w.y * dir.y();
+					}
+					normalSum += f->FaceNormal() * f->Area();
+					changed = true;
+				}
+				if(changed)
+					part->SetFaces(kept);
+			}
+			if(!look0)
+				return false;
+			// A fan from the pane's middle through every point of the hull on
+			// its edge, so that the glass meets the hull edge for edge and the
+			// hull stays a closed solid (a pane of two triangles left the
+			// points the hull has along the outline unmatched).
+			const AuPoint centre = world(planeAt(0, zMid), 0, zMid);
+			AuPoint n = world(planeAt(half, sill), half, sill) - world(planeAt(-half, sill), -half, sill);
+			n = n.Cross(world(planeAt(-half, top), -half, top) - world(planeAt(-half, sill), -half, sill));
+			n.Unit();
+			if(n.Dot(normalSum) < 0)
+				n = -n;			// The way the hull's own normals point.
+			QMap<double, AuPoint> rim;		// By the angle round the middle.
+			auto addRim = [&](const AuPoint& p, double c) {
+				const double angle = atan2((p.z - zMid) / qMax(.01, top - sill), c / qMax(.01, width));
+				rim.insert(qRound64(angle * 1e6) / 1e6, p);
+			};
+			for(double c : { -half, half })
+				for(double z : { sill, top })
+					addRim(world(planeAt(c, z), c, z), c);
 			for(quint16 id : pressIds)
 			{
 				AuScFaceList faces;
 				design.Parts().value(id)->Faces(faces);
 				for(const AuScFace* f : faces)
 					for(int v = 0; v < f->VertexCount(); ++v)
-						directed.insert(key(AuPoint(f->Vertex(v))) + ">" + key(AuPoint(f->Vertex((v + 1) % f->VertexCount()))));
+					{
+						const AuPoint p(f->Vertex(v));
+						double a, c;
+						local(p, a, c);
+						const bool onEdge = (fabs(fabs(c) - half) < 2e-3 && p.z > sill - 2e-3 && p.z < top + 2e-3)
+								|| ((fabs(p.z - sill) < 2e-3 || fabs(p.z - top) < 2e-3) && fabs(c) < half + 2e-3);
+						if(onEdge && fabs(a - planeAt(c, p.z)) < 2e-3)
+							addRim(p, c);
+					}
 			}
-			int keep = 0, flip = 0;
+			glass.Clear();
+			const QList<AuPoint> ring = rim.values();
+			// Which way round: the hull's edges along the rim vote. A face next
+			// to the pane runs along a shared edge one way, so the pane runs the
+			// other; the faces it replaced decide only when no edge votes.
+			bool reverse = false;
+			{
+				QSet<QString> directed;
+				for(quint16 id : pressIds)
+				{
+					AuScFaceList faces;
+					design.Parts().value(id)->Faces(faces);
+					for(const AuScFace* f : faces)
+						for(int v = 0; v < f->VertexCount(); ++v)
+							directed.insert(key(AuPoint(f->Vertex(v))) + ">" + key(AuPoint(f->Vertex((v + 1) % f->VertexCount()))));
+				}
+				int keep = 0, flip = 0;
+				for(int i = 0; i < ring.size(); ++i)
+				{
+					const QString ka = key(ring[i]), kb = key(ring[(i + 1) % ring.size()]);
+					if(directed.contains(kb + ">" + ka))
+						++keep;		// The hull runs b to a: the pane a to b.
+					if(directed.contains(ka + ">" + kb))
+						++flip;
+				}
+				if(keep != flip)
+					reverse = flip > keep;
+				else
+				{
+					// The ring runs round the middle one way; compare with the
+					// replaced faces' way round.
+					const AuPoint tn = (ring.value(0) - centre).Cross(ring.value(1 % qMax(1, ring.size())) - centre);
+					reverse = (tn.x * dir.x() + tn.y * dir.y() < 0) != (winding < 0);
+				}
+			}
 			for(int i = 0; i < ring.size(); ++i)
 			{
-				const QString ka = key(ring[i]), kb = key(ring[(i + 1) % ring.size()]);
-				if(directed.contains(kb + ">" + ka))
-					++keep;		// The hull runs b to a: the pane a to b.
-				if(directed.contains(ka + ">" + kb))
-					++flip;
+				AuPoint a = ring[i], b = ring[(i + 1) % ring.size()];
+				if((a - b).Length() < 1e-6)
+					continue;
+				if(reverse)
+					std::swap(a, b);
+				glass.AddFace(AuScFaceTri(*look0, AuScPoint(centre, .5f, .5f, n), AuScPoint(a, 0.f, 0.f, n), AuScPoint(b, 1.f, 0.f, n)));
 			}
-			if(keep != flip)
-				reverse = flip > keep;
-			else
-			{
-				// The ring runs round the middle one way; compare with the
-				// replaced faces' way round.
-				const AuPoint tn = (ring.value(0) - centre).Cross(ring.value(1 % qMax(1, ring.size())) - centre);
-				reverse = (tn.x * dir.x() + tn.y * dir.y() < 0) != (winding < 0);
-			}
+			delete look0;
+			take.clear();
+			covered = area;
 		}
-		for(int i = 0; i < ring.size(); ++i)
-		{
-			AuPoint a = ring[i], b = ring[(i + 1) % ring.size()];
-			if((a - b).Length() < 1e-6)
-				continue;
-			if(reverse)
-				std::swap(a, b);
-			glass.AddFace(AuScFaceTri(*look0, AuScPoint(centre, .5f, .5f, n), AuScPoint(a, 0.f, 0.f, n), AuScPoint(b, 1.f, 0.f, n)));
-		}
-		delete look0;
-		take.clear();
-		covered = area;
 	}
 	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 		fprintf(stderr, "hull window at %.1f %.1f looking %.0f deg off the wall: %d faces, %.0f of %.0f sq ft covered, nearest %.1f ft (dropped: %d facing, %d hidden)\n",
@@ -9798,6 +10267,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// the line of sight and the panes fold round the hull.
 	QSet<int> flatRuns;
 	// Windows that follow the hull: its own faces become the glass.
+	int recessWindows = 0, paneAsFaces = 0, panePressed = 0;
 	for(int runIndex = 0; runIndex < windowRuns.size(); ++runIndex)
 		{
 			const WindowRun& run = windowRuns[runIndex];
@@ -9818,14 +10288,32 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				out = -out;
 			double sill, top;
 			windowHeights(window.deck, sill, top);
+			QString madeAs;
 			if(HullWindow(*design, run.room->meshId, run.room->group, mid, along, out, length - .7, sill, top,
-					plan.WindowGlass(window)))
+					plan.WindowGlass(window), &madeAs))
 			{
 				flatRuns << runIndex;
 				++report.windows;
 				++report.hullWindows;
+				if(madeAs == "recess")
+					++recessWindows;
+				else if(madeAs == "faces" && plan.WindowGlass(window) == "pane")
+					++paneAsFaces;
+				else if(madeAs == "pressed")
+					++panePressed;
 			}
 		}
+	if(recessWindows || paneAsFaces || panePressed)
+		report.notes << QString("Hull windows: %1 pane(s) in a recess in the hull; where no recess fits (round a corner, "
+				"or the hull too far out), %2 with the hull pressed flat onto the pane and %3 with the hull's own faces as "
+				"the glass.").arg(recessWindows).arg(panePressed).arg(paneAsFaces);
+	if(report.hullWindows)
+	{
+		const int gone = RemergeHullFaces(*design);
+		if(gone > 0)
+			report.notes << QString("Hull windows: %1 hull face(s) their cuts left in pieces were merged again where "
+					"they lie flat.").arg(gone);
+	}
 	if(plan.flatWindows)
 	{
 		QList<QList<int> > chains;

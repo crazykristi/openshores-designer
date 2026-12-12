@@ -3398,6 +3398,23 @@ EOF
 		echo "  FAIL  copying a deck's paint ($copied)"
 		cat "$WORK/way/copypaint.txt" "$WORK/way/copypaint-again.txt" "$WORK/way/copypaint-bad.txt"
 	fi
+	# Hull windows as panes in a recess: on a simple hull of few faces the
+	# hull in front of the window is taken out and the glass stands in a
+	# tunnel, no point of the hull moved (pressed onto the glass, the big
+	# faces of such a hull stretched into blades round every window).
+	"$SHIPGEN" generate-plan "$WORK/way/recess.json" --kind ship --seed 7 --tries 1 --builds 0 > /dev/null 2>&1
+	python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d.update(windowStyle="hull", hullWindowGlass="pane", maxFaces=1000); json.dump(d, open(sys.argv[1], "w"))' "$WORK/way/recess.json" 2>/dev/null
+	"$SHIPGEN" build-plan "$WORK/way/recess.json" --out "$WORK/way/recess.SoH" > "$WORK/way/recess.txt" 2>&1
+	recessed=$(sed -n 's/.*Hull windows: \([0-9]*\) pane(s) in a recess.*/\1/p' "$WORK/way/recess.txt")
+	recessOut=$("$SHIPGEN" audit "$WORK/way/recess.SoH" 2>/dev/null | sed -n 's/^Rooms outside the hull: \([0-9]*\).*/\1/p')
+	if [ "${recessed:-0}" -ge 4 ] && grep -q 'Errors (0)' "$WORK/way/recess.txt" && [ "${recessOut:-99}" -le 2 ]; then
+		pass=$((pass+1))
+		echo "  ok    hull windows as panes in a recess ($recessed), the hull round them closed (rooms outside: $recessOut)"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  hull windows in a recess: $recessed recessed, rooms outside the hull ${recessOut:-?}"
+		grep -E 'Hull windows|Errors' "$WORK/way/recess.txt" | head -3
+	fi
 	# A building keeps its palette: the door pictures in their own slot, the
 	# signs' picture in another (it went into the doors' slot, as the
 	# building's palette was left behind with the ship design it was made from).

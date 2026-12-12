@@ -7393,7 +7393,17 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		QVector<char> standOut;
 		int holesClosed = 0;
 		AuScTriList sheets;
-		if(tris && from != "grid" && DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0,
+		// A model of more than a million faces (a scan, or a model made for
+		// printing) is not tried as it is: making so many faces one closed
+		// surface took minutes and gigabytes, only for the hull to come from
+		// the grid in the end, far over the face budget as it was (a model
+		// of 9.3 million faces, 12 December 2026).
+		const int kMostOwnFaces = 1000000;
+		if(tris && from != "grid" && tris->size() > kMostOwnFaces)
+			why = QString("it has %1 faces, more than the %2 that can be made into one surface in good time")
+					.arg(tris->size()).arg(kMostOwnFaces);
+		if(tris && from != "grid" && tris->size() <= kMostOwnFaces
+				&& DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0,
 				&seamPoints, &holesClosed, &sheets))
 		{
 			directModel = true;

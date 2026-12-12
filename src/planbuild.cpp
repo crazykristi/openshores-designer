@@ -7767,6 +7767,32 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		out.thinned = true;
 	}
 
+	// A hull from a model, within the budget: the faces that hardly shape it
+	// taken away too (within a thousandth of the hull's length, at least 0.15
+	// ft), so the blueprint is no bigger than the shape needs (the user,
+	// 2026-12-12: a budget of 20,000 faces, the blueprint still as small as
+	// it can be). A drawn hull keeps its faces as they were.
+	if(modelSolid && mesh.Faces() > 0)
+	{
+		AuPoint lo = mesh.v.first(), hi = lo;
+		for(const AuPoint& p : mesh.v)
+		{
+			lo = lo.Min(p);
+			hi = hi.Max(p);
+		}
+		const double fine = qMax(0.15, qMax(hi.x - lo.x, qMax(hi.y - lo.y, hi.z - lo.z)) * 0.001);
+		const int before = mesh.Faces();
+		tell(QString("Taking away faces that hardly shape the hull: %1 faces").arg(before));
+		QVector<double> inward = inwardFor(mesh);
+		for(double& d : inward)
+			d = qBound(0.0, d, fine);
+		const QVector<bool> held = heldOf(mesh);
+		DecimateHull(mesh, 0, inward, QVector<double>() << fine, 0, 0, 0, regions, &liveryPaints, &held);
+		if(mesh.Faces() < before)
+			out.notes << QString("Faces that hardly shape the hull were taken away (moving it at most %1 ft): "
+								 "%2 faces instead of %3.").arg(fine, 0, 'f', 2).arg(mesh.Faces()).arg(before);
+	}
+
 	// Still over: merge areas that are nearly flat, a little more each time,
 	// until it fits.
 	const int simplified = mesh.Faces();
@@ -12532,6 +12558,13 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 		++report.stairs;
 	}
+	// The crew of the game walk stairs less surely since OpenShores 2.0.9 (the
+	// user, 2026-12-12: they mostly make it, but not always).
+	if(report.stairs > 0)
+		report.warnings << QString("%1 stair(s): the game's crew find stairs harder to walk than they did (since "
+								   "OpenShores 2.0.9). They usually make it, but not always: a ladder is surer where the crew "
+								   "must get through, such as between their stations, quarters and the engines.")
+						   .arg(report.stairs);
 
 	// Doors take precedence: window frames that reach into a doorway (a
 	// window on the wall beside a door, its tunnel lining running past it)
@@ -14447,6 +14480,10 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 	// Where the model came from and how it was placed, so that the hull can
 	// be the model itself (ModelHullMesh); the sliced solid is kept for it.
 	plan.model.file = QFileInfo(modelFile).absoluteFilePath();
+	// A hull from a model: the budget of the game since OpenShores 2.0.9 (a
+	// ship blueprint of 120 MB); the fine simplification keeps it as small as
+	// the shape allows (the user, 2026-12-12).
+	plan.maxFaces = 20000;
 	plan.model.yUp = options.yUp;
 	plan.model.turn = turned;
 	plan.model.flip = flipped;

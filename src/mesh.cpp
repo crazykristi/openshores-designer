@@ -1596,7 +1596,7 @@ AuScTriList RepairMesh(const AuScTriList& tris, QStringList* done)
 	return out;
 }
 
-AuScTriList FillHoles(const AuScTriList& tris)
+AuScTriList FillHoles(const AuScTriList& tris, bool loopsOnly)
 {
 	if(tris.isEmpty())
 		return tris;

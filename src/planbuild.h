@@ -54,6 +54,12 @@ struct PlanHull
 	// own faces and what stands out of it, PlanModel::hullFrom "parts"):
 	// each a closed surface of its own. Empty: one part.
 	QVector<int>	shell;
+	// A model's flat sheets with no thickness (solar wings, radiators): no
+	// hull can hold them, so they go in a plain mesh part, seen from both
+	// sides, which adds no hull volume (the user, 2026-12-12). Its paint per
+	// triangle.
+	AuScTriList		sheets;
+	QVector<int>	sheetPaint;
 };
 
 // Told the step being done and how far along it is (total 0: no count);

@@ -106,8 +106,10 @@ AuScTriList	FixWindings(const AuScTriList& tris);
 //
 // Where two sheets of the surface meet at one corner, the hole cannot be
 // closed cleanly. Those corners are joined up as well, so the model comes
-// out as closed as it can be.
-AuScTriList	FillHoles(const AuScTriList& tris);
+// out as closed as it can be. With 'loopsOnly' they are left open: their
+// lids go to one middle for all of them, which may lie far off (the plan
+// build wants a hole closed where it is, or not at all).
+AuScTriList	FillHoles(const AuScTriList& tris, bool loopsOnly = false);
 
 // Everything the mesh tool's "Tidying up" does, in its order: takes away
 // the triangles with no area and the doubles, turns the ones that wind the

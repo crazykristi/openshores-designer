@@ -2367,6 +2367,47 @@ PY
 		echo "  FAIL  the open model is not filled in by slicing"
 		grep -E 'hull triangles' "$WORK/plan/open.txt" "$WORK/plan/open-solid.txt"
 	fi
+	# A model in pieces that touch, with holes (as models of real craft come,
+	# the user's ISS): two boxes standing edge to edge, and a tube with open
+	# ends. Lids go over the ends, the boxes are pulled apart at the edge
+	# they share (each its own corners, held there), and the model's own
+	# faces are the hull, in two parts, every one a closed solid.
+	python3 - "$WORK/plan/touching.stl" <<'PYEOF'
+import struct, sys
+tris = []
+def box(x0, y0, z0, x1, y1, z1, caps=True):
+	p = [(x, y, z) for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)]
+	quads = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3)]
+	if caps:
+		quads += [(0, 4, 6, 2), (1, 3, 7, 5)]
+	for a, b, c, d in quads:
+		tris.append((p[a], p[b], p[c]))
+		tris.append((p[a], p[c], p[d]))
+box(0, 0, 0, 40, 40, 30)
+box(40, 40, 0, 80, 80, 30)				# Touches the first along the edge x 40, y 40.
+box(-60, 0, 5, -10, 20, 25, caps=False)	# A tube along x, open at both ends.
+with open(sys.argv[1], "wb") as f:
+	f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
+	for t in tris:
+		f.write(struct.pack("<3f", 0, 0, 0))
+		for v in t:
+			f.write(struct.pack("<3f", *v))
+		f.write(b"\0\0")
+PYEOF
+	"$SHIPGEN" plan-from-model "$WORK/plan/touching.stl" "$WORK/plan/touching.json" --length 140 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/touching.json" --out "$WORK/plan/touching.SoH" --no-furnish > "$WORK/plan/touching.txt" 2>&1
+	touchParts=$("$SHIPGEN" audit "$WORK/plan/touching.SoH" 2>/dev/null | sed -n '/^Hull solidity/,/^$/p' | grep -c 'closed solid$')
+	touchAll=$("$SHIPGEN" audit "$WORK/plan/touching.SoH" 2>/dev/null | sed -n '/^Hull solidity/,/^$/p' | grep -c '^  part ')
+	if grep -q 'its own faces' "$WORK/plan/touching.txt" && grep -q 'lids were put over them' "$WORK/plan/touching.txt" &&
+			grep -q 'touch along edges in 2 places: the hull is 2 parts' "$WORK/plan/touching.txt" &&
+			[ "$touchAll" -ge 2 ] && [ "$touchParts" = "$touchAll" ]; then
+		pass=$((pass+1))
+		echo "  ok    a model in pieces that touch, with holes, is its own hull: lids on the holes, $touchAll closed parts"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a model in touching pieces with holes ($touchParts of $touchAll parts closed)"
+		grep -E 'Note: The (model|hull)|pieces|lids' "$WORK/plan/touching.txt" | head -4
+	fi
 	# The model as the hull: the open test box's plan remembers the model,
 	# and the hull is built from the model's sliced solid, closed.
 	"$SHIPGEN" build-plan "$WORK/plan/open.json" --out "$WORK/plan/open-model.SoH" --no-furnish > "$WORK/plan/open-model.txt" 2>&1

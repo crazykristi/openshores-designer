@@ -590,7 +590,10 @@ bool SlopeBetweenDecks(const TriPlan& plan, IndexedMesh& mesh, const std::functi
 // its face budget without the quadric method, which does not keep a surface
 // closed and does not know about paint. Every merge keeps the surface
 // closed and leaves the paint edges where they are.
-void CollapseFlat(IndexedMesh& mesh, double angleDegrees = 0.0, double maxMove = 0.0, bool creases = false)
+// 'held', when given, marks vertices that stay (the seams between pieces of a
+// model that touch, which must match on both sides).
+void CollapseFlat(IndexedMesh& mesh, double angleDegrees = 0.0, double maxMove = 0.0, bool creases = false,
+		const QVector<bool>* held = 0)
 {
 	const double cosTol = angleDegrees > 0 ? cos(angleDegrees * 3.14159265358979 / 180.0) : 1.0 - 1e-9;
 	const int nv = mesh.v.size();
@@ -610,6 +613,8 @@ void CollapseFlat(IndexedMesh& mesh, double angleDegrees = 0.0, double maxMove =
 		int changed = 0;
 		for(int v = 0; v < nv; ++v)
 		{
+			if(held && v < held->size() && held->at(v))
+				continue;
 			QVector<int> faces;
 			for(int fi : vf[v])
 				if(alive[fi])
@@ -855,9 +860,12 @@ double SliverRatio()
 // lead them to where the planes meet), only paint edges are held in place.
 // 'livery', when given, holds paints whose edges may not move at all: a
 // vertex on one slides along it only where the edge is straight there.
+// 'held', when given, marks vertices that are never taken away (the seams
+// between pieces of a model that touch: taken away on one side only, the
+// pieces would part there).
 int DecimateHull(IndexedMesh& mesh, int targetFaces, const QVector<double>& inward, const QVector<double>& moves,
 		double* usedMove = 0, const QVector<AuPoint>* planeN = 0, const QVector<double>* planeD = 0, int regions = 0,
-		const QSet<int>* livery = 0)
+		const QSet<int>* livery = 0, const QVector<bool>* held = 0)
 {
 	int stage = 0;
 	double maxMove = moves.isEmpty() ? 0.0 : moves.first();
@@ -999,6 +1007,8 @@ int DecimateHull(IndexedMesh& mesh, int targetFaces, const QVector<double>& inwa
 	std::priority_queue<Candidate> queue;
 	auto push = [&](int v, int u) {
 		if(gone[v] || gone[u] || v == u)
+			return;
+		if(held && v < held->size() && held->at(v))
 			return;
 		Quadric q = quadric[v];
 		q.Add(quadric[u]);
@@ -2267,6 +2277,36 @@ bool AddPlanHullPart(AuScDesign& design, const TriPlan& plan, const PlanHull& hu
 		part.AddFaces(faceList);
 		if(!part.IsValid() || design.Parts().AddPart(part) == 0)
 			return false;
+	}
+	// The model's flat sheets: each face both ways round, as the game shows a
+	// face from one side only.
+	if(!hull.sheets.isEmpty())
+	{
+		AuScFaceList faceList;
+		for(int i = 0; i < hull.sheets.size(); ++i)
+		{
+			const AuScTri& t = hull.sheets.at(i);
+			const AuPoint n = (AuPoint(t.V1()) - AuPoint(t.V0())).Cross(AuPoint(t.V2()) - AuPoint(t.V0()));
+			if(n.Length() < 1e-9)
+				continue;
+			const AuPoint u = n / n.Length();
+			for(int side = 0; side < 2; ++side)
+			{
+				const AuPoint normal = side ? u * -1.0 : u;
+				const AuScPoint a(AuPoint(t.V0()), 0.f, 0.f, normal), b(AuPoint(t.V1()), 0.f, 0.f, normal),
+						c(AuPoint(t.V2()), 0.f, 0.f, normal);
+				// The game sees a face from the side its corners go round
+				// clockwise (its normal is (V2 - V0) x (V1 - V0)).
+				AuScFaceTri face = side ? AuScFaceTri(a, b, c) : AuScFaceTri(a, c, b);
+				ApplyPaint(face, plan, hull.sheetPaint.value(i));
+				faceList.AddFace(face);
+			}
+		}
+		AuScMesh sheets;
+		sheets.AddFaces(faceList);
+		sheets.SetGroupName("Model Sheets");
+		if(sheets.IsValid())
+			design.Parts().AddPart(sheets);
 	}
 	return true;
 }
@@ -5081,9 +5121,164 @@ static int CutLiveries(IndexedMesh& mesh, const TriPlan& plan, double reach, boo
 // that back, losing detail and adding steps; a model that already fits, or
 // nearly, is better simplified from its own faces. Returns false, with the
 // reason, when the grid is needed.
-static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList& tris, IndexedMesh& mesh,
-		QString& why, QVector<char>* standOut = 0)
+// Flat sheets of a model (solar wings and radiators, drawn as a single
+// surface of no thickness) taken out of it: no hull can hold them, and the
+// rest is then closed or not on its own. A hull slab half a foot thick was
+// tried first; the game counts thin hull parts by whole metres, and the
+// ISS's 20 sheets (some 100 cubic metres) came to 3,900 more cubic metres of
+// hull. 'sheets' gets each sheet's faces of one side (the user, 2026-12-12:
+// they become a plain mesh part, PlanHull::sheets). A sheet is a piece
+// (joined through corners) whose faces all lie in one plane; open (one side)
+// or closed on itself with no volume (both sides). 'count' gets the sheets.
+static AuScTriList TakeSheets(const AuScTriList& tris, AuScTriList& sheets, int* count)
 {
+	if(count)
+		*count = 0;
+	if(tris.isEmpty())
+		return tris;
+	AuPoint lo(tris.first().V0()), hi = lo;
+	for(const AuScTri& t : tris)
+		for(const AuPoint& p : { AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()) })
+		{
+			lo = lo.Min(p);
+			hi = hi.Max(p);
+		}
+	const double weld = qMax(1e-9, (hi - lo).Length() * 1e-7);
+	QVector<AuPoint> v;
+	QVector<int> f;
+	QHash<QString, int> ids;
+	auto id = [&](const AuPoint& p) {
+		const QString key = QString("%1 %2 %3").arg(qRound64(p.x / weld)).arg(qRound64(p.y / weld)).arg(qRound64(p.z / weld));
+		auto it = ids.constFind(key);
+		if(it != ids.constEnd())
+			return it.value();
+		ids.insert(key, v.size());
+		v << p;
+		return int(v.size() - 1);
+	};
+	QVector<int> faceOfTri(tris.size(), -1);		// Each triangle's face in f, or -1 (no area).
+	for(int i = 0; i < tris.size(); ++i)
+	{
+		const AuScTri& t = tris.at(i);
+		const int a = id(AuPoint(t.V0())), b = id(AuPoint(t.V1())), c = id(AuPoint(t.V2()));
+		if(a == b || b == c || a == c)
+			continue;
+		faceOfTri[i] = f.size() / 3;
+		f << a << b << c;
+	}
+	const int nf = f.size() / 3;
+	auto normalOf = [&](int fi) { return (v[f[fi * 3 + 1]] - v[f[fi * 3]]).Cross(v[f[fi * 3 + 2]] - v[f[fi * 3]]); };
+	// The pieces.
+	QVector<int> parent(v.size());
+	for(int i = 0; i < parent.size(); ++i)
+		parent[i] = i;
+	auto root = [&parent](int i) {
+		while(parent[i] != i)
+			i = parent[i] = parent[parent[i]];
+		return i;
+	};
+	for(int fi = 0; fi < nf; ++fi)
+		for(int j = 1; j < 3; ++j)
+			parent[root(f[fi * 3 + j])] = root(f[fi * 3]);
+	QMap<int, QVector<int> > pieces;
+	for(int fi = 0; fi < nf; ++fi)
+		pieces[root(f[fi * 3])] << fi;
+	QSet<int> replaced;		// Faces of the sheets.
+	for(const QVector<int>& faces : pieces)
+	{
+		// One plane: the biggest face's, every corner on it.
+		int biggest = -1;
+		double most = 0;
+		for(int fi : faces)
+			if(normalOf(fi).Length() > most)
+			{
+				most = normalOf(fi).Length();
+				biggest = fi;
+			}
+		if(biggest < 0)
+			continue;
+		const AuPoint n = normalOf(biggest) / most;
+		const double d = n.Dot(v[f[biggest * 3]]);
+		AuPoint pmn(1e30, 1e30, 1e30), pmx(-1e30, -1e30, -1e30);
+		bool flat = true;
+		for(int fi : faces)
+			for(int j = 0; j < 3 && flat; ++j)
+			{
+				const AuPoint& p = v[f[fi * 3 + j]];
+				flat = fabs(n.Dot(p) - d) < qMax(weld * 10, 1e-4);
+				pmn = pmn.Min(p);
+				pmx = pmx.Max(p);
+			}
+		if(!flat)
+			continue;
+		// Not a speck: a sheet at least a foot across.
+		const AuPoint ext = pmx - pmn;
+		if(ext.Length() < 1.0)
+			continue;
+		// The faces of one side; the sheet, with each edge inside it once
+		// each way and those round its outline once.
+		QVector<int> side;
+		bool mixed = false;
+		for(int fi : faces)
+		{
+			const double along = normalOf(fi).Dot(n);
+			if(along > 0)
+				side << fi;
+			else if(along < 0)
+				mixed = true;
+		}
+		QHash<qint64, int> directed;
+		const qint64 nv = v.size();
+		for(int fi : side)
+			for(int j = 0; j < 3; ++j)
+				directed[qint64(f[fi * 3 + j]) * nv + f[fi * 3 + (j + 1) % 3]] += 1;
+		QVector<QPair<int, int> > outline;
+		bool clean = true;
+		for(auto it = directed.constBegin(); it != directed.constEnd() && clean; ++it)
+		{
+			const int a = int(it.key() / nv), b = int(it.key() % nv);
+			const int back = directed.value(qint64(b) * nv + a);
+			if(it.value() != 1 || back > 1)
+				clean = false;
+			else if(back == 0)
+				outline << qMakePair(a, b);
+		}
+		if(!clean || outline.isEmpty())
+			continue;
+		// Both sides drawn: the other side must be this one turned over (a
+		// closed sheet of no volume), else it is no sheet.
+		if(mixed && side.size() * 2 != faces.size())
+			continue;
+		for(int fi : side)
+			sheets.append(AuScTri(AuScPoint(v[f[fi * 3]], 0.f, 0.f, n), AuScPoint(v[f[fi * 3 + 1]], 0.f, 0.f, n),
+					AuScPoint(v[f[fi * 3 + 2]], 0.f, 0.f, n)));
+		for(int fi : faces)
+			replaced << fi;
+		if(count)
+			++*count;
+	}
+	if(replaced.isEmpty())
+		return tris;
+	AuScTriList out;
+	for(int i = 0; i < tris.size(); ++i)
+		if(faceOfTri[i] < 0 || !replaced.contains(faceOfTri[i]))
+			out.append(tris.at(i));
+	return out;
+}
+
+// 'seams' (when given) gets the corners where separate pieces of the model
+// touch along an edge (each piece then has its own copy of them, so each is
+// a closed surface of its own); 'holesClosed' the open edges that lids were
+// put over.
+static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList& modelTris, IndexedMesh& mesh,
+		QString& why, QVector<char>* standOut = 0, QVector<AuPoint>* seams = 0, int* holesClosed = 0,
+		AuScTriList* sheetsOut = 0)
+{
+	// Flat sheets (solar wings) taken out first: not part of the hull.
+	AuScTriList sheetTris;
+	const AuScTriList tris = TakeSheets(modelTris, sheetTris, 0);
+	if(sheetsOut)
+		*sheetsOut = sheetTris;
 	// standOut (when given): what stands out of the model is marked there per
 	// plan triangle instead of refusing (1: hull drawn by hand, 2: a room
 	// poking out), for ModelHullMesh to build as parts of their own.
@@ -5111,9 +5306,33 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			hi = hi.Max(p);
 		}
 	const double size = (hi - lo).Length();
-	int open = 0;
-	for(const double share : { 1e-7, 1e-4 })
-	{
+	// Closed: every edge has exactly one face each way along it. Returns the
+	// edges that are not; 'balanced' whether every edge at least has as many
+	// faces one way as the other (open nowhere, only pinched where pieces
+	// touch along an edge).
+	auto countOpen = [](const IndexedMesh& m, bool* balanced) {
+		QHash<qint64, int> directed;
+		auto key = [&m](int a, int b) { return qint64(a) * m.v.size() + b; };
+		for(int fi = 0; fi < m.Faces(); ++fi)
+			for(int j = 0; j < 3; ++j)
+				directed[key(m.f[fi * 3 + j], m.f[fi * 3 + (j + 1) % 3])] += 1;
+		int bad = 0;
+		bool even = true;
+		for(auto it = directed.constBegin(); it != directed.constEnd(); ++it)
+		{
+			const int a = int(it.key() / m.v.size()), b = int(it.key() % m.v.size());
+			const int back = directed.value(key(b, a));
+			if(it.value() != 1 || back != 1)
+				++bad;
+			if(it.value() != back)
+				even = false;
+		}
+		if(balanced)
+			*balanced = even;
+		return bad;
+	};
+	// The corners joined where they are within 'weld' of each other.
+	auto weldAll = [&](const AuScTriList& from, double share) {
 		mesh = IndexedMesh();
 		const double weld = qMax(1e-9, size * share);
 		QHash<QString, int> ids;		// Not hashed by number: keys of three rounded coordinates.
@@ -5127,35 +5346,394 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			ids.insert(key, n);
 			return n;
 		};
-		for(const AuScTri& t : tris)
+		for(const AuScTri& t : from)
 		{
 			const int a = id(AuPoint(t.V0())), b = id(AuPoint(t.V1())), c = id(AuPoint(t.V2()));
 			if(a == b || b == c || a == c)
 				continue;
 			mesh.f << a << b << c;
 		}
-		// Closed: every edge has exactly one face each way along it.
-		QHash<qint64, int> directed;
-		auto key = [&mesh](int a, int b) { return qint64(a) * mesh.v.size() + b; };
-		for(int fi = 0; fi < mesh.Faces(); ++fi)
-			for(int j = 0; j < 3; ++j)
-				directed[key(mesh.f[fi * 3 + j], mesh.f[fi * 3 + (j + 1) % 3])] += 1;
-		open = 0;
-		for(auto it = directed.constBegin(); it != directed.constEnd(); ++it)
+	};
+	// Slits (T-junctions): an open edge from a to b with corners of the
+	// surface's other open edges on it, where the face across was cut and
+	// this one was not. This face is split at them, so the edges meet one
+	// for one; a lid over the slit would be faces of no width, which the
+	// game drops, opening the hull again. Returns the faces split.
+	auto zipSlits = [&]() {
+		const double tol = qMax(1e-9, size * 1e-6);
+		int splits = 0;
+		for(int pass = 0; pass < 64; ++pass)
 		{
-			const int a = int(it.key() / mesh.v.size()), b = int(it.key() % mesh.v.size());
-			if(it.value() != 1 || directed.value(key(b, a)) != 1)
-				++open;
+			const int nv = mesh.v.size();
+			QSet<qint64> directed;
+			for(int fi = 0; fi < mesh.Faces(); ++fi)
+				for(int j = 0; j < 3; ++j)
+					directed.insert(qint64(mesh.f[fi * 3 + j]) * nv + mesh.f[fi * 3 + (j + 1) % 3]);
+			QSet<int> openCorners;
+			for(qint64 k : directed)
+			{
+				const int a = int(k / nv), b = int(k % nv);
+				if(!directed.contains(qint64(b) * nv + a))
+					openCorners << a << b;
+			}
+			if(openCorners.isEmpty())
+				break;
+			const QList<int> corners = openCorners.values();
+			int splitHere = 0;
+			const int nf = mesh.Faces();
+			for(int fi = 0; fi < nf; ++fi)
+			{
+				for(int j = 0; j < 3; ++j)
+				{
+					const int a = mesh.f[fi * 3 + j], b = mesh.f[fi * 3 + (j + 1) % 3], x = mesh.f[fi * 3 + (j + 2) % 3];
+					if(directed.contains(qint64(b) * nv + a))
+						continue;		// Closed.
+					const AuPoint ab = mesh.v[b] - mesh.v[a];
+					const double len2 = ab.Dot(ab);
+					if(len2 < tol * tol)
+						continue;
+					// The corner on it nearest a.
+					int best = -1;
+					double bestT = 2;
+					for(int c : corners)
+					{
+						if(c == a || c == b || c == x)
+							continue;
+						const double t = (mesh.v[c] - mesh.v[a]).Dot(ab) / len2;
+						if(t * sqrt(len2) <= tol || (1 - t) * sqrt(len2) <= tol || t >= bestT)
+							continue;
+						const AuPoint off = mesh.v[a] + ab * t - mesh.v[c];
+						if(off.Length() < tol)
+						{
+							best = c;
+							bestT = t;
+						}
+					}
+					if(best < 0)
+						continue;
+					// (a, b, x) becomes (a, c, x) and (c, b, x).
+					mesh.f[fi * 3 + (j + 1) % 3] = best;
+					mesh.f << best << b << x;
+					++splitHere;
+					break;		// This face changed: looked at again next pass.
+				}
+			}
+			splits += splitHere;
+			if(splitHere == 0)
+				break;
 		}
-		if(open == 0)
-			break;
+		return splits;
+	};
+	// Faces of no width (the lids over a slit, folds left by the model) taken
+	// out: the game drops them, and the hull opens there. Its third corner
+	// lies on its longest edge; the face across that edge is cut at it (or,
+	// folded back onto this one, goes with it), so every edge still has its
+	// face each way. Returns how many went; kept only if the surface is
+	// still closed.
+	auto dropFlatFaces = [&]() {
+		const double tol = qMax(1e-9, size * 1e-7);
+		int dropped = 0;
+		for(int pass = 0; pass < 16; ++pass)
+		{
+			const int nv = mesh.v.size();
+			QHash<qint64, int> faceOf;		// Directed edge -> face.
+			QVector<bool> alive(mesh.Faces(), true);
+			for(int fi = 0; fi < mesh.Faces(); ++fi)
+				for(int j = 0; j < 3; ++j)
+					faceOf.insert(qint64(mesh.f[fi * 3 + j]) * nv + mesh.f[fi * 3 + (j + 1) % 3], fi);
+			QVector<int> added;
+			int here = 0;
+			for(int fi = 0; fi < mesh.Faces(); ++fi)
+			{
+				if(!alive[fi])
+					continue;
+				// The longest edge, a to b, and the corner c across it.
+				int j = 0;
+				double longest = -1;
+				for(int k = 0; k < 3; ++k)
+				{
+					const double l = (mesh.v[mesh.f[fi * 3 + (k + 1) % 3]] - mesh.v[mesh.f[fi * 3 + k]]).Length();
+					if(l > longest)
+					{
+						longest = l;
+						j = k;
+					}
+				}
+				const int a = mesh.f[fi * 3 + j], b = mesh.f[fi * 3 + (j + 1) % 3], c = mesh.f[fi * 3 + (j + 2) % 3];
+				if(longest < tol)
+					continue;
+				const AuPoint ab = mesh.v[b] - mesh.v[a];
+				if(ab.Cross(mesh.v[c] - mesh.v[a]).Length() / longest > tol)
+					continue;		// Has some width.
+				const int g = faceOf.value(qint64(b) * nv + a, -1);
+				if(g < 0 || g == fi || !alive[g])
+					continue;
+				int y = -1;
+				for(int k = 0; k < 3; ++k)
+					if(mesh.f[g * 3 + k] != a && mesh.f[g * 3 + k] != b)
+						y = mesh.f[g * 3 + k];
+				alive[fi] = false;
+				if(y == c)
+					alive[g] = false;		// Folded back: both go.
+				else
+				{
+					// g = (b, a, y) becomes (b, c, y) and (c, a, y).
+					alive[g] = false;
+					added << b << c << y << c << a << y;
+				}
+				++here;
+			}
+			if(here == 0)
+				break;
+			QVector<int> kept;
+			for(int fi = 0; fi < mesh.Faces(); ++fi)
+				if(alive[fi])
+					kept << mesh.f[fi * 3] << mesh.f[fi * 3 + 1] << mesh.f[fi * 3 + 2];
+			kept << added;
+			mesh.f = kept;
+			dropped += here;
+		}
+		return dropped;
+	};
+	// Pieces that touch along an edge (a solar panel against the truss: four
+	// faces at one edge) pulled apart, nothing moved. At each such edge the
+	// faces are paired round it, each with the next one on its inside (they
+	// close the solid between them); then each corner gets a copy of its own
+	// for every fan of faces joined through those pairs, so the surface is
+	// closed edge by edge (the user, 2026-12-12: separate hull parts are
+	// fine). Kept only if that leaves every edge closed.
+	QVector<AuPoint> seamPoints;
+	auto splitTouching = [&]() {
+		const int nf = mesh.Faces();
+		const int nv = mesh.v.size();
+		double volume = 0;
+		for(int fi = 0; fi < nf; ++fi)
+			volume += mesh.v[mesh.f[fi * 3]].Dot(mesh.v[mesh.f[fi * 3 + 1]].Cross(mesh.v[mesh.f[fi * 3 + 2]]));
+		const bool outward = volume >= 0;
+		auto ukey = [nv](int a, int b) { return qint64(qMin(a, b)) * nv + qMax(a, b); };
+		QHash<qint64, QVector<int> > byEdge;		// Undirected edge -> faces.
+		for(int fi = 0; fi < nf; ++fi)
+			for(int j = 0; j < 3; ++j)
+				byEdge[ukey(mesh.f[fi * 3 + j], mesh.f[fi * 3 + (j + 1) % 3])] << fi;
+		auto runs = [&](int fi, int a, int b) {		// Face fi goes from a to b.
+			for(int j = 0; j < 3; ++j)
+				if(mesh.f[fi * 3 + j] == a && mesh.f[fi * 3 + (j + 1) % 3] == b)
+					return true;
+			return false;
+		};
+		auto third = [&](int fi, int a, int b) {
+			for(int j = 0; j < 3; ++j)
+				if(mesh.f[fi * 3 + j] != a && mesh.f[fi * 3 + j] != b)
+					return mesh.f[fi * 3 + j];
+			return -1;
+		};
+		// The pairs: edge -> (face, face across it).
+		QHash<qint64, QHash<int, int> > across;
+		for(auto it = byEdge.constBegin(); it != byEdge.constEnd(); ++it)
+		{
+			const QVector<int>& faces = it.value();
+			const int a = int(it.key() / nv), b = int(it.key() % nv);
+			if(faces.size() % 2 != 0)
+				return false;
+			if(faces.size() == 2)
+			{
+				if(runs(faces[0], a, b) == runs(faces[1], a, b))
+					return false;
+				across[it.key()].insert(faces[0], faces[1]);
+				across[it.key()].insert(faces[1], faces[0]);
+				continue;
+			}
+			// Round the edge (from a to b) by angle.
+			AuPoint e = mesh.v[b] - mesh.v[a];
+			if(e.Length() < 1e-12)
+				return false;
+			e = e / e.Length();
+			AuPoint u0;
+			QVector<QPair<double, int> > round;
+			// Faces with no width (the lids over a slit of a hole) have no
+			// angle round the edge: they pair among themselves, one each way.
+			QVector<int> flatAb, flatBa;
+			for(int fi : faces)
+			{
+				AuPoint w = mesh.v[third(fi, a, b)] - mesh.v[a];
+				w = w - e * e.Dot(w);
+				if(w.Length() < 1e-9)
+				{
+					(runs(fi, a, b) ? flatAb : flatBa) << fi;
+					continue;
+				}
+				w = w / w.Length();
+				if(round.isEmpty())
+					u0 = w;
+				const double angle = atan2(e.Cross(u0).Dot(w), u0.Dot(w));
+				double turned = angle < 0 ? angle + 2 * M_PI : angle;
+				if(turned > 2 * M_PI - 1e-7)
+					turned = 0;		// In the plane of the first face.
+				round << qMakePair(turned, fi);
+			}
+			if(flatAb.size() != flatBa.size())
+				return false;
+			for(int k = 0; k < flatAb.size(); ++k)
+			{
+				across[it.key()].insert(flatAb[k], flatBa[k]);
+				across[it.key()].insert(flatBa[k], flatAb[k]);
+			}
+			if(round.isEmpty())
+				continue;
+			std::sort(round.begin(), round.end());
+			// A face from a to b with its corner at angle t has the normal
+			// (b - a) x (c - a), towards the angles going up: facing out
+			// ('outward': the surface may still be inside out here; it is
+			// turned over further on), its inside is towards the angles going
+			// down. Each such face pairs with the nearest free face going the
+			// other way on its inside. Where the pieces only touch, faces go
+			// round the edge each way in turn and that is the face next to
+			// it; where they overlap (as models' parts often do), it still
+			// pairs every face. Faces at the same angle (pieces touching face
+			// to face) are put with the one whose inside is behind first, so
+			// the gap of no width between them is never taken for the inside.
+			const int n = round.size();
+			QVector<bool> down(n);
+			for(int k = 0; k < n; ++k)
+				down[k] = runs(round[k].second, a, b) == outward;
+			QVector<int> order(n);
+			for(int k = 0; k < n; ++k)
+				order[k] = k;
+			std::sort(order.begin(), order.end(), [&](int x, int y) {
+				const double ax = std::floor(round[x].first * 1e7), ay = std::floor(round[y].first * 1e7);
+				if(ax != ay)
+					return ax < ay;
+				return down[x] && !down[y];
+			});
+			QVector<bool> taken(n, false);
+			for(int at = 0; at < n; ++at)
+			{
+				const int k = order[at];
+				if(!down[k])
+					continue;
+				int found = -1;
+				for(int step = 1; step < n && found < 0; ++step)
+				{
+					const int m = order[(at - step + n) % n];
+					if(!down[m] && !taken[m])
+						found = m;
+				}
+				if(found < 0)
+					return false;
+				taken[found] = true;
+				across[it.key()].insert(round[k].second, round[found].second);
+				across[it.key()].insert(round[found].second, round[k].second);
+			}
+		}
+		// The fans round each corner: faces joined through a pair at an edge
+		// out of that corner.
+		QVector<QVector<int> > facesAt(nv);
+		for(int fi = 0; fi < nf; ++fi)
+			for(int j = 0; j < 3; ++j)
+				facesAt[mesh.f[fi * 3 + j]] << fi;
+		IndexedMesh split;
+		split.f = mesh.f;
+		QVector<int> fans(nv, 0);
+		for(int v = 0; v < nv; ++v)
+		{
+			const QVector<int>& faces = facesAt[v];
+			QHash<int, int> fanOf;
+			for(int start : faces)
+			{
+				if(fanOf.contains(start))
+					continue;
+				const int copy = split.v.size();
+				split.v << mesh.v[v];
+				++fans[v];
+				QVector<int> stack;
+				stack << start;
+				fanOf.insert(start, copy);
+				while(!stack.isEmpty())
+				{
+					const int fi = stack.takeLast();
+					for(int j = 0; j < 3; ++j)
+					{
+						const int x = mesh.f[fi * 3 + j];
+						if(x == v)
+							continue;
+						const int g = across.value(ukey(v, x)).value(fi, -1);
+						if(g >= 0 && !fanOf.contains(g))
+						{
+							fanOf.insert(g, copy);
+							stack << g;
+						}
+					}
+				}
+			}
+			for(int fi : faces)
+				for(int j = 0; j < 3; ++j)
+					if(mesh.f[fi * 3 + j] == v)
+						split.f[fi * 3 + j] = fanOf.value(fi);
+		}
+		if(countOpen(split, 0) != 0)
+			return false;
+		seamPoints.clear();
+		for(int v = 0; v < nv; ++v)
+			if(fans[v] > 1)
+				seamPoints << mesh.v[v];
+		mesh = split;
+		return true;
+	};
+	// First nearly exactly (a closed model's corners are written the same
+	// each time), then, if that leaves it open, within a ten thousandth of
+	// the model's size. The looser join alone merged corners a hair apart on
+	// a fine model, which doubled and crumpled faces and made it look open.
+	// Still open: the model with lids over its holes (the open ends of tubes
+	// and modules, as on a model of the ISS), again both ways.
+	int open = 0, firstOpen = -1;
+	AuScTriList filled;
+	for(int round = 0; round < 2 && (round == 0 || open > 0); ++round)
+	{
+		if(round == 1)
+		{
+			// From the closest join, its slits zipped.
+			weldAll(tris, 1e-7);
+			zipSlits();
+			const AuScTriList zipped = ToTris(mesh);
+			filled = FillHoles(zipped, true);
+			if(filled.size() == zipped.size())
+				break;		// Nothing to close.
+		}
+		for(const double share : { 1e-7, 1e-4 })
+		{
+			weldAll(round == 0 ? tris : filled, share);
+			zipSlits();
+			bool balanced = false;
+			open = countOpen(mesh, &balanced);
+			if(firstOpen < 0)
+				firstOpen = open;
+			if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+				fprintf(stderr, "direct model: round %d weld %g: %d faces in, %d welded, %d open, balanced %d\n", round, share,
+						int((round == 0 ? tris : filled).size()), mesh.Faces(), open, int(balanced));
+			if(open > 0 && balanced && splitTouching())
+				open = 0;
+			if(open == 0)
+				break;
+		}
+		if(open == 0 && round == 1 && holesClosed)
+			*holesClosed = firstOpen;
 	}
 	if(open > 0)
 	{
-		why = QString("the model is not one closed surface (%1 edges are open or shared by more than two faces)").arg(open);
+		why = QString("the model is not one closed surface (%1 edges are open or shared by more than two faces)").arg(firstOpen);
 		mesh = IndexedMesh();
 		return false;
 	}
+	{
+		const IndexedMesh before = mesh;
+		const int dropped = dropFlatFaces();
+		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "direct model: %d faces of no width taken out\n", dropped);
+		if(dropped > 0 && countOpen(mesh, 0) != 0)
+			mesh = before;
+	}
+	if(seams)
+		*seams = seamPoints;
 	// Facing out: turned over when its volume comes out below nothing.
 	double volume = 0;
 	for(int fi = 0; fi < mesh.Faces(); ++fi)
@@ -5185,6 +5763,28 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			if(pieceVolume.value(root(mesh.f[fi * 3])) > 0)
 				kept << mesh.f[fi * 3] << mesh.f[fi * 3 + 1] << mesh.f[fi * 3 + 2];
 		mesh.f = kept;
+	}
+	// What is left must hold about as much as the model's sliced inside: a
+	// model drawn as open panels with gaps between them (a box of five
+	// panels) comes out of the lids and slabs as thin pieces round an empty
+	// middle that the slicing rightly takes as solid. Then the grid is the
+	// hull. Half: the slicing counts a layer of cells round the surface too.
+	{
+		double own = 0;
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+			own += mesh.v[mesh.f[fi * 3]].Dot(mesh.v[mesh.f[fi * 3 + 1]].Cross(mesh.v[mesh.f[fi * 3 + 2]]));
+		own /= 6;
+		const double step = solid.Step();
+		const double sliced = (solid.InsideCells() + solid.SurfaceCells() * 0.5) * step * step * step;
+		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "direct model: own volume %.0f cu ft, sliced %.0f cu ft\n", own, sliced);
+		if(mesh.Faces() == 0 || own < sliced * 0.5)
+		{
+			why = QString("the model's own closed pieces hold %1% of what its slices do: it is open panels round its "
+						  "inside").arg(sliced > 0 ? qRound(own / sliced * 100) : 0);
+			mesh = IndexedMesh();
+			return false;
+		}
 	}
 	// Every room inside (the skin round it is not added, as the grid route
 	// adds it: where the model's wall is thinner, the room is named); no
@@ -6695,6 +7295,13 @@ static int PlanLineSnap(IndexedMesh& mesh, const TriPlan& plan, bool deckLinesDo
 	return changed;
 }
 
+// A corner's place, to a ten thousandth of a foot (the seams between pieces
+// of a model, PlanHull's held corners).
+static QString SeamKey(const AuPoint& p)
+{
+	return QString("%1,%2,%3").arg(qRound64(p.x * 1e4)).arg(qRound64(p.y * 1e4)).arg(qRound64(p.z * 1e4));
+}
+
 PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 {
 	PlanHull out;
@@ -6724,6 +7331,26 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	bool extraParts = false;		// And separate closed surfaces beside it (PlanHull::shell).
 	bool joinedParts = false;		// Or joined to it in one surface ("joined").
 	int modelFaces = 0;				// The model's own faces, when they are the hull.
+	// Where pieces of the model touch along an edge (DirectModelMesh): those
+	// corners are held where they are, so the pieces still meet there after
+	// simplifying, and pieces that touch go into different hull parts.
+	QVector<AuPoint> seamPoints;
+	QSet<QString> seamKeys;
+	auto heldOf = [&seamKeys](const IndexedMesh& m) {
+		QVector<bool> held(m.v.size(), false);
+		if(!seamKeys.isEmpty())
+			for(int i = 0; i < m.v.size(); ++i)
+				held[i] = seamKeys.contains(SeamKey(m.v[i]));
+		return held;
+	};
+	// After a step that moves corners: the held ones put back.
+	auto restoreHeld = [&seamKeys](IndexedMesh& m, const QVector<AuPoint>& before) {
+		if(seamKeys.isEmpty())
+			return;
+		for(int i = 0; i < m.v.size() && i < before.size(); ++i)
+			if(seamKeys.contains(SeamKey(before[i])))
+				m.v[i] = before[i];
+	};
 	tell(modelSolid ? "Shaping the hull from the model" : "Building the hull from the drawn triangles");
 	if(modelSolid)
 	{
@@ -6738,10 +7365,28 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		const bool withParts = from == "parts" || joining;
 		QString why;
 		QVector<char> standOut;
-		if(tris && from != "grid" && DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0))
+		int holesClosed = 0;
+		AuScTriList sheets;
+		if(tris && from != "grid" && DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0,
+				&seamPoints, &holesClosed, &sheets))
 		{
 			directModel = true;
 			modelFaces = mesh.Faces();
+			if(!sheets.isEmpty())
+			{
+				out.sheets = sheets;
+				for(const AuScTri& t : sheets)
+					out.sheetPaint << HullPaintNear(plan, (AuPoint(t.V0()) + AuPoint(t.V1()) + AuPoint(t.V2())) / 3.0,
+							qMax(0.0, plan.skinFeet) + plan.cellFeet);
+				out.notes << QString("The model's flat sheets with no thickness (such as solar wings), %1 triangle(s): no hull "
+									 "can hold them, so they are a plain part seen from both sides, which adds no hull volume.")
+								 .arg(sheets.size());
+			}
+			if(holesClosed > 0)
+				out.notes << QString("The model had holes (%1 open edges, such as the open ends of tubes): lids were put "
+									 "over them.").arg(holesClosed);
+			for(const AuPoint& p : seamPoints)
+				seamKeys.insert(SeamKey(p));
 			if(!why.isEmpty())
 				out.notes << QString("The model's wall is thinner than the skin (%1 ft) by these rooms: %2.")
 						.arg(plan.skinFeet, 0, 'f', 1).arg(why);
@@ -6865,7 +7510,11 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	{
 		DumpHull(mesh, "raw");
 		tell(QString("Taking the slivers out of %1 faces").arg(mesh.Faces()));
-		DecimateHull(mesh, 0, QVector<double>(mesh.v.size(), 1e9), QVector<double>() << plan.cellFeet / 80);
+		{
+			const QVector<bool> held = heldOf(mesh);
+			DecimateHull(mesh, 0, QVector<double>(mesh.v.size(), 1e9), QVector<double>() << plan.cellFeet / 80,
+					0, 0, 0, 0, 0, &held);
+		}
 		const int before = mesh.Faces();
 		// The model's own surface may lie further from the drawn triangles than
 		// the grid's (which follows them), and its faces are big: the cuts
@@ -6875,8 +7524,9 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		if(cuts)
 		{
 			const int cut = mesh.Faces();
+			const QVector<bool> held = heldOf(mesh);
 			DecimateHull(mesh, 0, QVector<double>(mesh.v.size(), 1e9), QVector<double>() << plan.cellFeet / 80,
-					0, 0, 0, 0, &liveryPaints);
+					0, 0, 0, 0, &liveryPaints, &held);
 			out.notes << QString("Livery colours: the hull was cut along their outline in %1 places (%2 faces more, "
 								 "before merging).").arg(cuts).arg(cut - before);
 		}
@@ -6943,7 +7593,9 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	if(!plan.lines.isEmpty())
 	{
 		tell("Laying the hull along the straight lines");
+		const QVector<AuPoint> unsnapped = mesh.v;
 		const int followed = PlanLineSnap(mesh, plan, angularField);
+		restoreHeld(mesh, unsnapped);
 		if(followed < plan.lines.size())
 			out.notes << QString("%1 of the %2 straight lines found no hull near them to lay along them.")
 					.arg(plan.lines.size() - followed).arg(plan.lines.size());
@@ -6951,7 +7603,10 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	}
 	out.rawTriangles = mesh.Faces();
 	tell(QString("Merging the flat areas of %1 faces").arg(mesh.Faces()));
-	CollapseFlat(mesh);
+	{
+		const QVector<bool> held = heldOf(mesh);
+		CollapseFlat(mesh, 0.0, 0.0, false, &held);
+	}
 
 	// Over the budget: simplified, the cheapest change to the shape first
 	// (DecimateHull), keeping the surface closed, the paint edges where they
@@ -7022,12 +7677,20 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 				fn[fi] = pn[mesh.paint[fi] % regions];
 				fd[fi] = pd[mesh.paint[fi] % regions];
 			}
-			DecimateHull(mesh, 0, inwardFor(mesh), QVector<double>() << panelMove, 0, &fn, &fd, regions, &liveryPaints);
+			{
+				const QVector<bool> held = heldOf(mesh);
+				DecimateHull(mesh, 0, inwardFor(mesh), QVector<double>() << panelMove, 0, &fn, &fd, regions, &liveryPaints, &held);
+			}
 			if(round == 0)
 				simplified = mesh.Faces();
+			const QVector<AuPoint> unpressed = mesh.v;
 			FlattenPanels(mesh, regions, pn, pd, inwardFor(mesh), panelMove);
+			restoreHeld(mesh, unpressed);
 		}
-		CollapseFlat(mesh, 1.0, 0.1);
+		{
+			const QVector<bool> held = heldOf(mesh);
+			CollapseFlat(mesh, 1.0, 0.1, false, &held);
+		}
 		out.notes << QString("Flat panels: %1 panels; the hull went from %2 to %3 faces (%4 after pressing them "
 							 "flat and merging).").arg(regions).arg(before).arg(simplified).arg(mesh.Faces());
 	}
@@ -7067,7 +7730,8 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 			fprintf(stderr, "before decimate: %s inward %g\n", qPrintable(checksum(mesh)),
 					std::accumulate(inward.begin(), inward.end(), 0.0));
 		tell(QString("Simplifying %1 faces to %2 (the longest step on a big hull)").arg(mesh.Faces()).arg(plan.maxFaces));
-		DecimateHull(mesh, plan.maxFaces, inward, moves, &used, 0, 0, regions, &liveryPaints);
+		const QVector<bool> held = heldOf(mesh);
+		DecimateHull(mesh, plan.maxFaces, inward, moves, &used, 0, 0, regions, &liveryPaints, &held);
 		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 			fprintf(stderr, "after decimate: %s\n", qPrintable(checksum(mesh)));
 		out.notes << QString("The hull had %1 faces after the flat areas were merged, more than the budget of %2; "
@@ -7087,7 +7751,8 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		tell(QString("Merging nearly flat areas: %1 faces").arg(mesh.Faces()));
 		if(mesh.Faces() <= plan.maxFaces)
 			break;
-		CollapseFlat(mesh, step[0], step[1]);
+		const QVector<bool> held = heldOf(mesh);
+		CollapseFlat(mesh, step[0], step[1], false, &held);
 		usedAngle = step[0];
 	}
 	if(usedAngle > 0)
@@ -7106,9 +7771,11 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	DumpHull(mesh, "final");
 	out.tris = ToTris(mesh);
 	out.paint = mesh.paint;
-	if(extraParts)
+	if(extraParts || !seamKeys.isEmpty())
 	{
-		// Each closed surface its own part: the pieces joined through corners.
+		// Each closed surface its own part (the model and what stands out of
+		// it), or, where only pieces of the model touch, as few parts as keep
+		// every two pieces that touch apart: the pieces joined through corners.
 		QVector<int> parent(mesh.v.size());
 		for(int i = 0; i < parent.size(); ++i)
 			parent[i] = i;
@@ -7120,19 +7787,61 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		for(int fi = 0; fi < mesh.Faces(); ++fi)
 			for(int j = 1; j < 3; ++j)
 				parent[root(mesh.f[fi * 3 + j])] = root(mesh.f[fi * 3]);
-		QHash<int, int> shellOf;
-		out.shell.resize(mesh.Faces());
+		QMap<int, int> pieceOf;		// Root -> piece, in the order of the faces.
 		for(int fi = 0; fi < mesh.Faces(); ++fi)
 		{
 			const int r = root(mesh.f[fi * 3]);
-			if(!shellOf.contains(r))
-				shellOf.insert(r, shellOf.size());
-			out.shell[fi] = shellOf.value(r);
+			if(!pieceOf.contains(r))
+				pieceOf.insert(r, pieceOf.size());
 		}
-		if(shellOf.size() < 2)
-			out.shell.clear();
+		QVector<int> shellOfPiece(pieceOf.size());
+		if(extraParts)
+			for(int p = 0; p < shellOfPiece.size(); ++p)
+				shellOfPiece[p] = p;
 		else
-			out.notes << QString("The hull is %1 parts: the model and what stands out of it.").arg(shellOf.size());
+		{
+			// The pieces that touch: they share a seam corner's place.
+			QHash<QString, QSet<int> > piecesAt;
+			for(int i = 0; i < mesh.v.size(); ++i)
+			{
+				const QString k = SeamKey(mesh.v[i]);
+				if(seamKeys.contains(k))
+					piecesAt[k].insert(pieceOf.value(root(i), -1));
+			}
+			QVector<QSet<int> > touching(pieceOf.size());
+			for(const QSet<int>& at : piecesAt)
+				for(int a : at)
+					for(int b : at)
+						if(a != b && a >= 0 && b >= 0)
+							touching[a].insert(b);
+			// Each piece in the first part none of the pieces it touches is in.
+			for(int p = 0; p < shellOfPiece.size(); ++p)
+			{
+				QSet<int> taken;
+				for(int q : touching[p])
+					if(q < p)
+						taken.insert(shellOfPiece[q]);
+				int shell = 0;
+				while(taken.contains(shell))
+					++shell;
+				shellOfPiece[p] = shell;
+			}
+		}
+		out.shell.resize(mesh.Faces());
+		int shells = 0;
+		for(int fi = 0; fi < mesh.Faces(); ++fi)
+		{
+			out.shell[fi] = shellOfPiece[pieceOf.value(root(mesh.f[fi * 3]))];
+			shells = qMax(shells, out.shell[fi] + 1);
+		}
+		if(shells < 2)
+			out.shell.clear();
+		else if(extraParts)
+			out.notes << QString("The hull is %1 parts: the model and what stands out of it.").arg(shells);
+		else
+			out.notes << QString("The model's pieces touch along edges in %1 places: the hull is %2 parts, so that every "
+								 "piece is a closed surface of its own; those edges were held where they are.")
+							 .arg(seamPoints.size()).arg(shells);
 	}
 	const MeshSolidity solidity = AuditSolidity(out.tris);
 	out.closed = solidity.Closed();

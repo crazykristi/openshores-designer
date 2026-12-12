@@ -554,7 +554,7 @@ struct Spot
 // wall of the room for a reach of 0), long enough for a panel 'width' feet
 // wide, clear of the panels placed; ordered by 'score' (lower first,
 // distance from 'near' when none is given).
-QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& start, const QPointF& near, double width,
+QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& start, const QPointF& towards, double width,
 		const QList<Spot>& taken, double reach, const std::function<double(const Spot&)>& score = nullptr)
 {
 	const int room = plan.Room(start);
@@ -572,7 +572,7 @@ QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& s
 			const bool wall = !plan.Valid(across) || plan.Room(across) != room;
 			if(!wall)
 			{
-				const QPointF d = plan.TriCentre(across) - near;
+				const QPointF d = plan.TriCentre(across) - towards;
 				if(!seen.contains(walk.Key(across)) && (reach <= 0 || QPointF::dotProduct(d, d) <= reach * reach))
 				{
 					seen << walk.Key(across);
@@ -605,7 +605,7 @@ QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& s
 			if(!clear)
 				continue;
 			const Spot spot{ t.deck, mid, in, width };
-			const QPointF d = mid - near;
+			const QPointF d = mid - towards;
 			found << qMakePair(score ? score(spot) : QPointF::dotProduct(d, d), spot);
 		}
 	}
@@ -1186,13 +1186,13 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 					if(sides < 3 || corners > 1)
 						continue;
 					const QPointF at = plan.CellCentre(cx, cy);
-					bool near = false;
+					bool crowded = false;
 					const double apart = plan.cellFeet * 3;
 					for(const Anchor& a : anchors.value(deck))
-						near = near || QPointF::dotProduct(a.at - at, a.at - at) < apart * apart;
+						crowded = crowded || QPointF::dotProduct(a.at - at, a.at - at) < apart * apart;
 					for(const Junction& j : junctions.value(deck))
-						near = near || QPointF::dotProduct(j.at - at, j.at - at) < apart * apart;
-					if(near)
+						crowded = crowded || QPointF::dotProduct(j.at - at, j.at - at) < apart * apart;
+					if(crowded)
 						continue;
 					TriRef tri;
 					for(int k = 0; k < 4; ++k)

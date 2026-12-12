@@ -111,6 +111,58 @@ bool AuScSilhouette3d::IsInside(const AuPoint& loc) const
 	return true;
 }
 
+void AuScSilhouette3d::MakeProjections(Projections& p) const
+{
+	AuMatrix4x4 tXY;
+	tXY.Translate(-Center());
+	p.xy = SilhouetteProjection(m_XYSilhouette, tXY);
+
+	AuMatrix4x4 tXZ;
+	tXZ.RotateX(-PI/2);
+	tXZ.Translate(-Center());
+	p.xz = SilhouetteProjection(m_XZSilhouette, tXZ);
+
+	AuMatrix4x4 tYZ;
+	tYZ.RotateZ(-PI/2);
+	tYZ.RotateY(-PI/2);
+	tYZ.Translate(-Center());
+	p.yz = SilhouetteProjection(m_YZSilhouette, tYZ);
+}
+
+bool AuScSilhouette3d::IsInside(const AuPoint& loc, const Projections& p) const
+{
+	if(!IsValid())
+		return false;
+	if(loc.z <= m_XYMin || loc.z >= m_XYMax)
+		return false;
+	if(loc.y <= m_XZMin || loc.y >= m_XZMax)
+		return false;
+	if(loc.x <= m_YZMin || loc.x >= m_YZMax)
+		return false;
+	return IsProjectedInSilhouette(loc, m_XYSilhouette, p.xy) && IsProjectedInSilhouette(loc, m_XZSilhouette, p.xz)
+			&& IsProjectedInSilhouette(loc, m_YZSilhouette, p.yz);
+}
+
+AuMatrix4x4 AuScSilhouette3d::SilhouetteProjection(const QImage& img, const AuMatrix4x4& model)
+{
+	AuMatrix4x4 proj;
+	proj.Translate(img.width()/2, img.height()/2, 0);
+	proj.Scale(2/d_FeetPerMeter, 2/d_FeetPerMeter, 1);
+	proj *= model;
+	return proj;
+}
+
+bool AuScSilhouette3d::IsProjectedInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& proj)
+{
+	AuPoint locXY(proj.Project(loc).Rounded());
+	QPoint qlocXY((int)locXY.x, (int)locXY.y);
+	if(qlocXY.x() < 0 || qlocXY.x() >= img.width())
+		return false;
+	if(qlocXY.y() < 0 || qlocXY.y() >= img.height())
+		return false;
+	return img.pixel(qlocXY) == qRgb(255,255,255);
+}
+
 bool AuScSilhouette3d::IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPoint& hitLoc, AuPoint& hitNormal) const
 {
 	if(!fromLoc.FuzzyEquals(toLoc))

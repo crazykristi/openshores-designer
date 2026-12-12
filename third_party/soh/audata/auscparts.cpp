@@ -22,6 +22,8 @@
 #include "auscroute.h"
 #include "austylesheet.h"
 #include <QDataStream>
+#include <QCryptographicHash>
+#include <QMutex>
 #include <qsqldatabase.h>
 #include <qsqlquery.h>
 #include <QProgressDialog>
@@ -5249,13 +5251,69 @@ double AuScParts::FenceVolume() const
 	return fvol;
 }
 
+// shipgen: the hull volume is counted on a grid of 1 m cubes, so on a ship
+// a kilometre and more long it took minutes, and a build asks for it many
+// times while the hull stays the same. It is kept by a fingerprint of all it
+// depends on: the hulls' faces, and the faces and corners of the doors,
+// windows, rooms and room voids, which may count as inside a hull.
 quint32 AuScParts::HullVolume() const
 {
 	const AuScOldPlan* compactPlan = OldPlan();
 	if(compactPlan && compactPlan->IsCompact())
 		return compactPlan->HullVolume();
+	QCryptographicHash hash(QCryptographicHash::Sha1);
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		QByteArray bytes;
+		QDataStream out(&bytes, QIODevice::WriteOnly);
+		{
+			const AuScPart* part = *pi;
+			if(!part || part->IsOmitted())
+				continue;
+			const bool hull = dynamic_cast<const AuScHull*>(part) != 0;
+			if(!hull && !part->IsDoor() && !part->IsWindow() && !part->IsRoomMesh() && !part->IsRoomVoid())
+				continue;
+			out << pi.key() << hull << part->IsDoor() << part->IsWindow() << part->IsRoomMesh() << part->IsRoomVoid();
+			AuScFaceList faces;
+			if(hull)
+				part->Faces(faces);
+			else
+			{
+				part->FacesInHullSilhouette(faces);
+				QSet<quint32> ids;
+				part->VertexIds(ids);
+				QList<quint32> sorted = ids.values();
+				std::sort(sorted.begin(), sorted.end());
+				for(quint32 id : sorted)
+				{
+					const AuScPoint p = part->VertexLoc(id);
+					out << id << p.x << p.y << p.z;
+				}
+			}
+			faces >> out;
+		}
+		hash.addData(bytes);
+	}
+	const QByteArray key = hash.result();
+	static QMutex lock;
+	static QHash<QByteArray, quint32> kept;
+	{
+		QMutexLocker locked(&lock);
+		if(kept.contains(key))
+			return kept.value(key);
+	}
+	const quint32 volume = HullVolumeCounted();
+	QMutexLocker locked(&lock);
+	if(kept.size() > 256)
+		kept.clear();
+	kept.insert(key, volume);
+	return volume;
+}
+
+quint32 AuScParts::HullVolumeCounted() const
+{
 	// Collect voxels from all of my hull parts.
-	QMap<AuPoint, bool> voxels;
+	AuVoxelSet voxels;
 	//double voxelSize = 1;	// cubic feet
 	double voxelSize = FeetPerMeter();	// cubic meters
 	quint64 sumHullVol = 0;
@@ -5290,7 +5348,7 @@ quint32 AuScParts::HullVolume(QProgressDialog& progress) const
 	if(compactPlan && compactPlan->IsCompact())
 		return compactPlan->HullVolume();
 	// Collect voxels from all of my hull parts.
-	QMap<AuPoint, bool> voxels;
+	AuVoxelSet voxels;
 	//double voxelSize = 1;	// cubic feet
 	double voxelSize = FeetPerMeter();	// cubic meters
 	quint64 sumHullVol = 0;
@@ -9864,7 +9922,7 @@ quint32 AuScHull::HullVolume(quint16 partId, const AuScParts& parts) const
 	return (quint32)ceilf(silhouette.Volume() * CubicMetersPerCubicFoot());
 }
 
-quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, QMap<AuPoint, bool>& voxels, double voxelSize) const
+quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVoxelSet& voxels, double voxelSize) const
 {
 	AuScFaceList faces(m_Faces);
 
@@ -9922,7 +9980,7 @@ quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, QMap<
 	mymax.Round(voxelSize);
 	if(mymin == mymax)
 	{
-		voxels.insert(mymin, true);
+		voxels.insert(mymin);
 		return silVol;
 	}
 
@@ -9941,17 +9999,30 @@ quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, QMap<
 		yvox = (int)round((mymax.y - mymin.y)/voxelSize) + 1;
 		zvox = (int)round((mymax.z - mymin.z)/voxelSize) + 1;
 	}
+	// shipgen: the projections made once, and each coordinate's number in
+	// 'voxels' found once (worked out as mymin + AuPoint(ix, iy, iz) *
+	// voxelSize works it out, one coordinate at a time).
+	AuScSilhouette3d::Projections projections;
+	silhouette.MakeProjections(projections);
+	std::vector<int> xi(xvox), yi(yvox), zi(zvox);
+	for(int ix=0; ix<xvox; ix++)
+		xi[ix] = voxels.AxisIndex(0, (mymin + AuPoint(ix, 0, 0) * voxelSize).x);
+	for(int iy=0; iy<yvox; iy++)
+		yi[iy] = voxels.AxisIndex(1, (mymin + AuPoint(0, iy, 0) * voxelSize).y);
+	for(int iz=0; iz<zvox; iz++)
+		zi[iz] = voxels.AxisIndex(2, (mymin + AuPoint(0, 0, iz) * voxelSize).z);
 	for(int ix=0; ix<xvox; ix++)
 	{
 		for(int iy=0; iy<yvox; iy++)
 		{
+			std::vector<quint64>* column = voxels.Column(xi[ix], yi[iy]);
 			for(int iz=0; iz<zvox; iz++)
 			{
-				AuPoint vox = mymin + AuPoint(ix, iy, iz) * voxelSize;
-				if(voxels.contains(vox))
+				if(AuVoxelSet::Has(column, zi[iz]))
 					continue;	// Skip the hard work if we already have the voxel.
-				if(silhouette.IsInside(vox))
-					voxels.insert(vox, true);
+				AuPoint vox = mymin + AuPoint(ix, iy, iz) * voxelSize;
+				if(silhouette.IsInside(vox, projections))
+					column = voxels.Add(column, xi[ix], yi[iy], zi[iz]);
 			}
 		}
 	}

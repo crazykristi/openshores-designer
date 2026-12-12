@@ -10,6 +10,9 @@
 
 #include <memory>
 #include <QSet>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
 #include "audata.h"
 #include "augleffects.h"
 #include "auid.h"
@@ -334,6 +337,72 @@ struct AuScSpot
 };
 
 // Key is a unique identifier for each part.
+// shipgen: the 1 m cubes counted for the hull volume. They were kept in a
+// QMap<AuPoint, bool>, as one entry each: on a ship a kilometre and more long
+// that was hundreds of millions of entries, gigabytes and many minutes. Here
+// each coordinate value met along an axis is given a number, exactly by its
+// value (two cubes are the same only where operator== has them equal, as in
+// the map), and the cubes are bits in columns along z.
+class AUDATA_DLL AuVoxelSet
+{
+public:
+	// The number of a coordinate value along an axis (0 x, 1 y, 2 z).
+	inline int AxisIndex(int axis, double v)
+	{
+		v += 0.0;	// -0 as 0, as == has them equal
+		quint64 bits;
+		memcpy(&bits, &v, sizeof bits);
+		std::unordered_map<quint64, int>& m = m_Axis[axis];
+		std::unordered_map<quint64, int>::const_iterator it = m.find(bits);
+		if(it != m.end())
+			return it->second;
+		const int i = int(m.size());
+		m.emplace(bits, i);
+		return i;
+	}
+	// The column of cubes at x and y numbers, or null when it has none.
+	inline std::vector<quint64>* Column(int xi, int yi)
+	{
+		std::unordered_map<quint64, std::vector<quint64> >::iterator it = m_Columns.find(Key(xi, yi));
+		return it == m_Columns.end() ? 0 : &it->second;
+	}
+	inline static bool Has(const std::vector<quint64>* column, int zi)
+	{
+		return column && size_t(zi >> 6) < column->size() && ((*column)[zi >> 6] >> (zi & 63) & 1);
+	}
+	// Adds a cube not yet in; returns its column (made when it had none).
+	inline std::vector<quint64>* Add(std::vector<quint64>* column, int xi, int yi, int zi)
+	{
+		if(!column)
+			column = &m_Columns[Key(xi, yi)];
+		if(size_t(zi >> 6) >= column->size())
+			column->resize((zi >> 6) + 1, 0);
+		(*column)[zi >> 6] |= quint64(1) << (zi & 63);
+		++m_Count;
+		return column;
+	}
+	inline void insert(const AuPoint& p)
+	{
+		const int xi = AxisIndex(0, p.x), yi = AxisIndex(1, p.y), zi = AxisIndex(2, p.z);
+		std::vector<quint64>* column = Column(xi, yi);
+		if(!Has(column, zi))
+			Add(column, xi, yi, zi);
+	}
+	inline size_t size() const
+	{
+		return m_Count;
+	}
+
+private:
+	inline static quint64 Key(int xi, int yi)
+	{
+		return quint64(quint32(xi)) << 32 | quint32(yi);
+	}
+	std::unordered_map<quint64, int> m_Axis[3];
+	std::unordered_map<quint64, std::vector<quint64> > m_Columns;
+	size_t m_Count = 0;
+};
+
 class AUDATA_DLL AuScParts : public QHash<quint16, AuScPart*>
 {
 private:
@@ -668,7 +737,10 @@ public:	// Methods
 
 	// Returns the volume of all hull parts, in cubic meters.
 	// This is a gruesome function. Cache the result, please.
+	// (shipgen: it is kept, by the shapes it depends on, and worked out
+	// again only when one of them changes.)
 	quint32 HullVolume() const;
+	quint32 HullVolumeCounted() const;
 
 	const AuScOldPlan* OldPlan() const;
 
@@ -2079,7 +2151,7 @@ public:	// Methods
 
 	// Add to 'voxels' wherever this part contributes to the hull volume, when subdivided into 'voxelSize' cubes.
 	// 'voxels' key is voxel location, value is not used.
-	virtual quint32 HullVolumeVoxels(quint16 partId, const AuScParts& parts, QMap<AuPoint, bool>& voxels, double voxelSize) const
+	virtual quint32 HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVoxelSet& voxels, double voxelSize) const
 	{
 		Q_UNUSED(partId);
 		Q_UNUSED(parts);
@@ -4019,7 +4091,7 @@ public:	// Methods
 
 	virtual quint32 HullVolume(quint16 partId, const AuScParts& parts) const;
 
-	virtual quint32 HullVolumeVoxels(quint16 partId, const AuScParts& parts, QMap<AuPoint, bool>& voxels, double voxelSize) const;
+	virtual quint32 HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVoxelSet& voxels, double voxelSize) const;
 
 	virtual bool IsHullMesh() const
 	{

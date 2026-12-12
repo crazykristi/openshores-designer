@@ -9,6 +9,7 @@
 
 #include "aumath.h"
 #include "aupoint.h"
+#include "aumatrix4x4.h"
 #include <QImage>
 
 using namespace std;
@@ -93,6 +94,16 @@ public:	// Methods
 	// Returns true if 'loc' is inside this 3d silhouette.
 	bool IsInside(const AuPoint& loc) const;
 
+	// shipgen: the three projections IsInside makes for every point it is
+	// asked about, made once, for asking about many points (the same tests,
+	// with the same matrices, so the same answers).
+	struct Projections
+	{
+		AuMatrix4x4 xy, xz, yz;
+	};
+	void MakeProjections(Projections& p) const;
+	bool IsInside(const AuPoint& loc, const Projections& p) const;
+
 	// Returns true if a face is hit when moving from 'fromLoc' to 'toLoc'.
 	// If hit, 'hitNormal' is set to the vector pointing out from the surface that is hit, if any.
 	// Returns false if no surface is hit and 'hitNormal' is unchanged.
@@ -114,6 +125,8 @@ private:
 	static double Area(const QImage& silhouette);
 
 	static bool IsPointInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& model);
+	static AuMatrix4x4 SilhouetteProjection(const QImage& img, const AuMatrix4x4& model);
+	static bool IsProjectedInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& proj);
 
 	static void PaintSilhouette(QImage& img, const AuScTriList& tris, const AuMatrix4x4& model, float width, float height,
 			float margin);

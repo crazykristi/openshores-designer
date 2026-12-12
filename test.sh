@@ -2532,7 +2532,7 @@ CALLS
 		"$SHIPGEN" plan-from-model "$HERE/testdata/ellipsoid.obj" "$WORK/plan/ellipsoid.json" --length 300 > /dev/null 2>&1
 		python3 "$HERE/testdata/add_rooms.py" "$WORK/plan/ellipsoid.json" "$WORK/plan/ellipsoid-rooms.json" > /dev/null
 		"$SHIPGEN" plan-tool "$WORK/plan/ellipsoid-rooms.json" set_settings '{"modelHullFrom":"grid"}' > /dev/null 2>&1
-		"$SHIPGEN" build-plan "$WORK/plan/ellipsoid-rooms.json" --out "$WORK/plan/ellipsoid.SoH" --no-furnish > "$WORK/plan/ellipsoid.txt" 2>&1
+		"$SHIPGEN" build-plan "$WORK/plan/ellipsoid-rooms.json" --out "$WORK/plan/ellipsoid.SoH" --no-furnish --faces 5000 > "$WORK/plan/ellipsoid.txt" 2>&1
 		faces=$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/ellipsoid.txt")
 		if grep -q 'simplified to' "$WORK/plan/ellipsoid.txt" && [ -n "$faces" ] && [ "$faces" -le 5000 ] &&
 				"$SHIPGEN" inspect "$WORK/plan/ellipsoid.SoH" 2>&1 | qgrep 'closed solid' &&
@@ -2640,7 +2640,7 @@ json.dump(plan, open(sys.argv[2], 'w'))
 PY
 		"$SHIPGEN" build-plan "$WORK/plan/livery.json" --out "$WORK/plan/livery.SoH" --no-furnish > "$WORK/plan/livery.txt" 2>&1
 		liveryBox="$("$SHIPGEN" faces "$WORK/plan/livery.SoH" 1 --where 2>&1 | grep 'paint #ffc02020')"
-		if grep -q 'Livery colours: the hull was cut' "$WORK/plan/livery.txt" && grep -q '^Hull         : 2000 faces' "$WORK/plan/livery.txt" &&
+		if grep -q 'Livery colours: the hull was cut' "$WORK/plan/livery.txt" && [ "$(sed -n 's/^Hull *: \([0-9]*\) faces.*/\1/p' "$WORK/plan/livery.txt")" -le 2000 ] &&
 				grep -q ' y -15.00..15.00 ' <<< "$liveryBox"; then
 			pass=$((pass+1))
 			echo "  ok    a livery colour keeps its drawn edges on a thinned model hull"

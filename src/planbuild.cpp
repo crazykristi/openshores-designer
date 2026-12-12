@@ -5504,6 +5504,11 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 	// fine). Kept only if that leaves every edge closed.
 	QVector<AuPoint> seamPoints;
 	auto splitTouching = [&]() {
+		auto giveUp = [](int why) {
+			if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+				fprintf(stderr, "direct model: pieces not pulled apart (reason %d)\n", why);
+			return false;
+		};
 		const int nf = mesh.Faces();
 		const int nv = mesh.v.size();
 		double volume = 0;
@@ -5534,11 +5539,11 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			const QVector<int>& faces = it.value();
 			const int a = int(it.key() / nv), b = int(it.key() % nv);
 			if(faces.size() % 2 != 0)
-				return false;
+				return giveUp(1);
 			if(faces.size() == 2)
 			{
 				if(runs(faces[0], a, b) == runs(faces[1], a, b))
-					return false;
+					return giveUp(2);
 				across[it.key()].insert(faces[0], faces[1]);
 				across[it.key()].insert(faces[1], faces[0]);
 				continue;
@@ -5546,7 +5551,7 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			// Round the edge (from a to b) by angle.
 			AuPoint e = mesh.v[b] - mesh.v[a];
 			if(e.Length() < 1e-12)
-				return false;
+				return giveUp(3);
 			e = e / e.Length();
 			AuPoint u0;
 			QVector<QPair<double, int> > round;
@@ -5572,7 +5577,7 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 				round << qMakePair(turned, fi);
 			}
 			if(flatAb.size() != flatBa.size())
-				return false;
+				return giveUp(4);
 			for(int k = 0; k < flatAb.size(); ++k)
 			{
 				across[it.key()].insert(flatAb[k], flatBa[k]);
@@ -5619,7 +5624,7 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 						found = m;
 				}
 				if(found < 0)
-					return false;
+					return giveUp(5);
 				taken[found] = true;
 				across[it.key()].insert(round[k].second, round[found].second);
 				across[it.key()].insert(round[found].second, round[k].second);
@@ -5671,7 +5676,7 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 						split.f[fi * 3 + j] = fanOf.value(fi);
 		}
 		if(countOpen(split, 0) != 0)
-			return false;
+			return giveUp(6);
 		seamPoints.clear();
 		for(int v = 0; v < nv; ++v)
 			if(fans[v] > 1)
@@ -7850,6 +7855,23 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 							 "triangles meet only at a corner). Rooms near such a place cannot be checked exactly.")
 						 .arg(solidity.openEdges).arg(solidity.nonManifoldEdges);
 
+	// The model's own faces far too fine to come within the budget (a detailed
+	// model: 176,000 faces simplified only to 109,000 within the move limit,
+	// past the game's blueprint size limit): the grid of cubes, which always
+	// comes within it, unless it does no better. A little over the budget
+	// keeps the model's own, sharper faces.
+	if(directModel && out.tris.size() > 2 * plan.maxFaces && plan.model.hullFrom != "grid")
+	{
+		TriPlan gridPlan = plan;
+		gridPlan.model.hullFrom = "grid";
+		PlanHull grid = BuildPlanHull(gridPlan, progress);
+		if(grid.tris.size() < out.tris.size())
+		{
+			grid.notes.prepend(QString("The model's own faces came to %1 faces, more than the budget of %2, so the hull was "
+									   "rebuilt from a grid of small cubes instead.").arg(out.tris.size()).arg(plan.maxFaces));
+			return grid;
+		}
+	}
 	return out;
 }
 

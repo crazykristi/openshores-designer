@@ -1775,17 +1775,20 @@ AuScTriList FillHoles(const AuScTriList& tris)
 		lz /= chain.size();
 		const AuScPoint middle = AuScPoint(AuPoint(lx, ly, lz), 0.f, 0.f, AuPoint(0, 0, 1));
 
-		const int last = chain.size() - 1;
-		for(int i = 0; i < last; ++i)
+		// Every edge of the loop, the one from the last corner back to the
+		// first too (left out, each lid left a hole of its own).
+		for(int i = 0; i < chain.size(); ++i)
 		{
 			const int a = chain.at(i);
-			const int b = chain.at(i + 1);
+			const int b = chain.at((i + 1) % chain.size());
 			const AuScPoint v0 = AuScPoint(AuPoint(mesh.x.at(b), mesh.y.at(b), mesh.z.at(b)), 0.f, 0.f, AuPoint(0, 0, 1));
 			const AuScPoint v1 = AuScPoint(AuPoint(mesh.x.at(a), mesh.y.at(a), mesh.z.at(a)), 0.f, 0.f, AuPoint(0, 0, 1));
 			out_tris.append(AuScTri(v0, v1, middle));
 		}
 	}
 
+	if(loopsOnly)
+		pieces.clear();
 	for(const QVector<int>& chain : pieces)
 	{
 		const int last = chain.size() - 1;

@@ -1931,7 +1931,14 @@ int cmdInspect(const QStringList& args)
 		out() << "Industry     : " << int(bd->IndustryId()) << "\n";
 	}
 	out() << "Parts        : " << parts.size() << "\n";
-	out() << "Hull volume  : " << parts.HullVolume() << " cubic meters\n";
+	{
+		QElapsedTimer counting;
+		counting.start();
+		const quint32 volume = parts.HullVolume();
+		out() << "Hull volume  : " << volume << " cubic meters\n";
+		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "hull volume counted in %.3f s\n", counting.nsecsElapsed() / 1e9);
+	}
 	out() << "Crew berths  : " << parts.CrewBerths() << "\n\n";
 	out() << "Parts by type (count, memory the game counts against its blueprint size limit):\n";
 	for(QMap<QString, int>::const_iterator it = byType.constBegin(); it != byType.constEnd(); ++it)

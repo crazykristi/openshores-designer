@@ -5335,6 +5335,10 @@ quint32 AuScParts::HullVolumeCounted() const
 
 	// Return the result in cubic meters. The smallest of the three is usually closest to being correct.
 	//qDebug() << "AuScParts::HullVolume box volume" << boxVol << "sum of parts" << sumHullVol << "voxel volume" << voxVol;
+	// shipgen: SHIPGEN_DEBUG tells the three estimates.
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+		fprintf(stderr, "hull volume: %u cubes inside, %llu by the silhouettes, %u by the box (cubic meters)\n",
+				voxVol, (unsigned long long)sumHullVol, boxVol);
 	if(boxVol < voxVol && boxVol < sumHullVol)
 		return boxVol;					// Return box volume of hull extents.
 	else if(voxVol < sumHullVol)
@@ -10004,6 +10008,9 @@ quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVox
 	// voxelSize works it out, one coordinate at a time).
 	AuScSilhouette3d::Projections projections;
 	silhouette.MakeProjections(projections);
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+		fprintf(stderr, "hull volume: part %u tests %lld cubes (%d by %d by %d)\n", unsigned(partId),
+				qint64(xvox) * yvox * zvox, xvox, yvox, zvox);
 	std::vector<int> xi(xvox), yi(yvox), zi(zvox);
 	for(int ix=0; ix<xvox; ix++)
 		xi[ix] = voxels.AxisIndex(0, (mymin + AuPoint(ix, 0, 0) * voxelSize).x);

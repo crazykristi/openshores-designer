@@ -1881,6 +1881,31 @@ PY
 		echo "  FAIL  weapon bay numbers"
 		cat "$WORK/plan/baynum-st.txt"; grep -E 'Fire Control' "$WORK/plan/baynum.parts"; grep -E 'Weapon emit|Errors' "$WORK/plan/baynum.txt"
 	fi
+	# Volumes for each weapon bay and FTL drive (0.4.1): weapon bay 1 its own
+	# 500 m3, bay 2 the 300 m3 for each; an engineer placed by hand with
+	# 1000 m3 for its FTL drive. Kept in the plan, in the blueprint as set.
+	cp "$WORK/plan/baynum.json" "$WORK/plan/modvol.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/modvol.json" add_station '{"type": "engineer", "room": "Engine Room 1", "volume": 1000}' > /dev/null 2>&1
+	python3 - "$WORK/plan/modvol.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+[s for s in d['stations'] if s['type'] == 'firecontrol'][0]['volume'] = 500
+d.setdefault('handModules', {})['weaponBay'] = 300
+json.dump(d, open(sys.argv[1], 'w'))
+PY
+	"$SHIPGEN" build-plan "$WORK/plan/modvol.json" --out "$WORK/plan/modvol.SoH" > "$WORK/plan/modvol.txt" 2>&1
+	"$SHIPGEN" stats "$WORK/plan/modvol.SoH" > "$WORK/plan/modvol.stats" 2>&1
+	if grep -q '^Errors (0):' "$WORK/plan/modvol.txt" &&
+			grep -qE 'Bay [0-9]+, 500m' "$WORK/plan/modvol.stats" && grep -qE 'Bay [0-9]+, 300m' "$WORK/plan/modvol.stats" &&
+			grep -qE '^1[.,]?000m.*FTL Drive' "$WORK/plan/modvol.stats" &&
+			python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sorted(s.get('volume',0) for s in d['stations'] if s['type'] in ('firecontrol','engineer')) == [0, 500, 1000] else 1)" "$WORK/plan/modvol.json"; then
+		pass=$((pass+1))
+		echo "  ok    each weapon bay and FTL drive takes the volume set for it, or the one for each"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  volumes for each weapon bay and FTL drive"
+		grep -E 'Bay |FTL Drive' "$WORK/plan/modvol.stats"; grep -E 'Errors|volume' "$WORK/plan/modvol.txt"
+	fi
 	# Textures for the whole ship: every room and door without its own.
 	python3 - "$WORK/plan/example.json" "$WORK/plan/shiptex.json" <<'PY'
 import json, sys

@@ -27,6 +27,7 @@
 #define SHIPGEN_PLANBUILD_H
 
 #include <QColor>
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -138,6 +139,10 @@ struct PlanBuildReport
 	int				balconies = 0;			// Openings between two rooms above a parapet.
 	int				hullWindows = 0;		// Windows whose glass is the hull's own faces.
 	int				weaponEmitters = 0;		// Fire control stations given a weapon emitter.
+	// The stations placed by hand: their part in the design, by index in
+	// TriPlan::stations (for setting a weapon bay's or FTL drive's volume
+	// on the built blueprint).
+	QHash<int, quint16>	stationParts;
 	int				ramps = 0;				// Hull doors with a ramp down to the ground.
 	int				stations = 0;
 	int				berths = 0;

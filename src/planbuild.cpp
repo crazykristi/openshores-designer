@@ -13369,6 +13369,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				f.seat = st.seat;
 				f.module = st.module;
 				f.bay = st.bay;
+				f.volume = st.volume;
 				f.room = roomLabel(st.deck, st.x, st.y);
 				layout.fixedStations << f;
 			}
@@ -13409,6 +13410,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					furnished.handModuleParts, report);
 		}
 		report.berths = furnished.berthsPlaced;
+		report.stationParts = furnished.fixedStationParts;
 		report.notes << furnished.warnings;
 	}
 

@@ -36,6 +36,8 @@ const QList<HandModuleKey>& HandModuleKeys()
 		{ "armor",			"Armor",			&ModuleSpec::armor },
 		{ "hold",			"Hold",				&ModuleSpec::hold },
 		{ "skeleton",		"Structure",		&ModuleSpec::skeleton },
+		{ "ftlDrive",		"Each FTL drive",	&ModuleSpec::ftlDrive },
+		{ "weaponBay",		"Each weapon bay",	&ModuleSpec::weaponBay },
 	};
 	return keys;
 }
@@ -2648,6 +2650,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["module"] = st.module;
 		if(st.bay > 0)
 			o["bay"] = st.bay;
+		if(st.volume > 0)
+			o["volume"] = double(st.volume);
 		if(st.skip)
 			o["skip"] = true;
 		stationArray.append(o);
@@ -3181,6 +3185,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		st.seat = o["seat"].toString();
 		st.module = o["module"].toInt();
 		st.bay = st.type == "firecontrol" ? qMax(0, o["bay"].toInt()) : 0;
+		if(st.type == "firecontrol" || st.type == "engineer")
+			st.volume = quint32(qBound(0.0, o["volume"].toDouble(0), 10000000.0));
 		st.skip = o["skip"].toBool();
 		plan.stations << st;
 	}

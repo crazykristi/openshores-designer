@@ -515,6 +515,8 @@ QJsonArray PlanToolDefinitions()
 		p["count"] = Prop("integer", "How many (1 if left out).");
 		p["seat"] = Choice({ "chair", "desk" }, "A swivel chair or an integrated desk; the ship's bridge style if left out.");
 		p["module"] = Prop("integer", "Fire control: the weapon bay it runs (a commodity id; the plan's own if left out).");
+		p["volume"] = Prop("number", "Fire control: its weapon bay's cubic meters; engineer: its FTL drive's. Left out, "
+						 "the systemVolumes weaponBay or ftlDrive (each), or the build's share.");
 		tools << Tool("add_station", "Places crew stations in a room, against a wall, clear of doors and of each other. Each one "
 					  "placed counts towards the template's: the build puts in only the rest (unless autoStations is off).",
 					  p, { "type", "room" });
@@ -1173,6 +1175,10 @@ QString PlanSummary(const TriPlan& plan)
 		for(const HandModuleKey& k : HandModuleKeys())
 			if(plan.handModules.*k.field)
 				vols << QString("%1 %2 m3").arg(k.key).arg(plan.handModules.*k.field);
+		for(const PlanStation& st : plan.stations)
+			if(st.volume)
+				vols << (st.type == "firecontrol" ? QString("weapon bay %1 %2 m3").arg(st.bay).arg(st.volume)
+						: QString("FTL drive of the engineer on deck %1 %2 m3").arg(st.deck + 1).arg(st.volume));
 		if(!vols.isEmpty())
 			out << "System volumes set by hand: " + vols.join(", ");
 	}
@@ -2030,6 +2036,8 @@ PlanToolResult AddStations(TriPlan& plan, const QJsonObject& args)
 		st.seat = seat;
 		st.module = type == "firecontrol" || type == "engineer" ? module : 0;
 		st.bay = type == "firecontrol" ? plan.NextWeaponBay() : 0;
+		if(type == "firecontrol" || type == "engineer")
+			st.volume = quint32(qBound(0.0, Has(args, "volume") ? args.value("volume").toDouble() : 0.0, 1e7));
 		plan.stations << st;
 		++placed;
 		res.deck = p.deck;

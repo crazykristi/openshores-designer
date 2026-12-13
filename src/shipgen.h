@@ -75,11 +75,15 @@ struct ModuleSpec
 	quint32	sensors = 0;
 	quint32	shields = 0;
 	quint32	cryoBerths = 0;
+	// Set by hand only (handModules): each FTL drive module and each weapon
+	// bay that has no volume of its own (PlanStation::volume).
+	quint32	ftlDrive = 0;
+	quint32	weaponBay = 0;
 
 	bool	IsEmpty() const
 	{
 		return !powerPlant && !maneuverDrive && !capacitor && !fuel && !lifeSupport &&
-			!armor && !skeleton && !hold && !sensors && !shields && !cryoBerths;
+			!armor && !skeleton && !hold && !sensors && !shields && !cryoBerths && !ftlDrive && !weaponBay;
 	}
 };
 

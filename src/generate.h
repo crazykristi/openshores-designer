@@ -61,6 +61,7 @@ struct LayoutOptions
 		QString	seat;			// "chair", "desk", or "" for bridgeStyle.
 		int		module = 0;		// Fire control: the bay; 0 for fireControlModule.
 		int		bay = 0;		// Fire control: its weapon bay's number in the plan (PlanStation::bay), or 0.
+		quint32	volume = 0;		// Its weapon bay's or FTL drive's cubic meters (PlanStation::volume), 0 for the build's.
 		QString	room;			// The room's label.
 	};
 	struct FixedBerth
@@ -111,7 +112,10 @@ void AllocateSystemVolumes(AuScDesign& design, const Brief& brief, QStringList& 
 // they are; the structure (skeleton) grows or shrinks by the difference,
 // unless it is set by hand too. Says in 'warnings' when the systems no
 // longer fit in the hull. Returns true if anything changed.
-bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings);
+// 'partVolumes': weapon bays and FTL drives given their own volume, by part;
+// the others take hand.weaponBay and hand.ftlDrive when set.
+bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings,
+		const QHash<quint16, quint32>& partVolumes = QHash<quint16, quint32>());
 
 // The quarter turn about Z that takes +X to +Y, the game's fore.
 AuMatrix4x4 QuarterTurnToFore();
@@ -154,6 +158,8 @@ struct LayoutResult
 	int				stationsPlaced = 0;
 	QSet<quint16>	handModuleParts;	// Fire control stations placed by hand with their own weapon bay chosen.
 	QHash<int, quint16>	bayParts;		// Fire control stations placed by hand: their part, by bay number.
+	QHash<int, quint16>	fixedStationParts;	// Stations placed by hand: their part, by index in fixedStations.
+	QHash<quint16, quint32>	partVolumes;	// Weapon bays and FTL drives given a volume by hand, by part.
 	int				berthsPlaced = 0;
 	int				doorsPlaced = 0;
 	int				windowsPlaced = 0;

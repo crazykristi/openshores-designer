@@ -1287,10 +1287,11 @@ static bool PlaceRooms(const QList<RoomSpec>& rooms, double usableLength, double
 // How many times the maneuver drive share of the brief the ships get.
 #define SHIPGEN_MANEUVER_BOOST 3.5
 
-bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings);
+static bool ApplyHandSystemVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings, qint64 modulesGrew);
 
 static void AllocateVolumes(AuScDesign& design, const Brief& brief, const QList<quint16>& ftlParts,
-		QList<quint16> weaponParts, const QSet<QString>& placedStationTypes, QStringList& warnings)
+		QList<quint16> weaponParts, const QSet<QString>& placedStationTypes, QStringList& warnings,
+		const QHash<quint16, quint32>& partVolumes = QHash<quint16, quint32>())
 {
 	// The maneuver drive first: a rocket burns fuel and a gravity drive power,
 	// and the report the shares are checked against has to know which.
@@ -1523,14 +1524,63 @@ static void AllocateVolumes(AuScDesign& design, const Brief& brief, const QList<
 	}
 
 	// Last, the volumes set by hand, as they are.
-	if(ApplyHandVolumes(design, brief.handModules, warnings))
+	if(ApplyHandVolumes(design, brief.handModules, warnings, partVolumes))
 		warnings << QString("Volumes set by hand (Build page) were put in; the structure made up the difference.");
 }
 
-bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings)
+bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings,
+		const QHash<quint16, quint32>& partVolumes)
 {
-	if(hand.IsEmpty())
+	if(hand.IsEmpty() && partVolumes.isEmpty())
 		return false;
+	// Each weapon bay and FTL drive module: its own volume, or the one for
+	// each; the structure makes up the difference, as for the systems below.
+	qint64 modulesGrew = 0;
+	bool modulesChanged = false;
+	quint32 biggestBay = 0;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+	{
+		const AuScPart* p = it.value();
+		if(!p)
+			continue;
+		const bool ftl = p->ModuleSystem() == SYS_FTLDrive && p->Module() != CID_Invalid;
+		const bool bay = p->ModuleSystem() == SYS_Weapon;
+		if(!ftl && !bay)
+			continue;
+		const quint32 have = ftl ? design.FTLDriveVolume(it.key()) : design.BayVolume(it.key());
+		const quint32 want = partVolumes.value(it.key(), ftl ? hand.ftlDrive : hand.weaponBay);
+		if(bay)
+			biggestBay = qMax(biggestBay, want ? want : have);
+		if(!want || want == have)
+			continue;
+		if(ftl)
+			design.SetFTLDriveVolume(it.key(), want);
+		else
+			design.SetBayVolume(it.key(), want);
+		modulesGrew += qint64(want) - qint64(have);
+		modulesChanged = true;
+	}
+	// A bigger weapon bay needs a capacitor that can fire it once (as
+	// AllocateVolumes works it out), unless the capacitor is set by hand.
+	ModuleSpec wanted = hand;
+	if(modulesChanged && !hand.capacitor && biggestBay)
+	{
+		const double capUnitsPerM3 = CubicFeetPerCubicMeter() / 256. * QualityBoostF(1);
+		const double projectors = biggestBay * CubicFeetPerCubicMeter() / 256. / 25. + 1.;
+		const quint32 need = quint32(ceil(projectors / capUnitsPerM3)) + 1;
+		if(need > design.CapacitorVolume())
+		{
+			wanted.capacitor = need;
+			warnings << QString("The capacitor was made %1 cubic meters, enough to fire the biggest weapon bay (%2) once.")
+					.arg(need).arg(biggestBay);
+		}
+	}
+	const bool systemsChanged = ApplyHandSystemVolumes(design, wanted, warnings, modulesGrew);
+	return modulesChanged || systemsChanged;
+}
+
+static bool ApplyHandSystemVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings, qint64 modulesGrew)
+{
 	struct Entry { quint32 want; quint32 have; void (AuScDesign::*set)(quint32); const char* name; };
 	const Entry entries[] = {
 		{ hand.powerPlant,		design.PowerPlantVolume(),		&AuScDesign::SetPowerPlantVolume,		"power plant" },
@@ -1544,7 +1594,7 @@ bool ApplyHandVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& w
 		{ hand.shields,			design.ShieldVolume(),			&AuScDesign::SetShieldVolume,			"shields" },
 	};
 	bool changed = false;
-	qint64 skeleton = design.SkeletonVolume();
+	qint64 skeleton = qint64(design.SkeletonVolume()) - modulesGrew;
 	for(const Entry& e : entries)
 	{
 		if(!e.want || e.want == e.have)
@@ -2302,8 +2352,9 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 	// Placed by hand first, exactly where they were put; each counts against
 	// one of the template's stations of its type.
 	QMap<QString, int> fixedLeft;
-	for(const LayoutOptions::FixedStation& f : opts.fixedStations)
+	for(int fixedIndex = 0; fixedIndex < opts.fixedStations.size(); ++fixedIndex)
 	{
+		const LayoutOptions::FixedStation& f = opts.fixedStations.at(fixedIndex);
 		AuScPart::PART_TYPE partType;
 		COMMODITYID module;
 		if(!FindStationType(f.type, partType, module))
@@ -2382,6 +2433,10 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			result.handModuleParts.insert(partId);
 		if(f.bay > 0 && added && added->ModuleSystem() == SYS_Weapon)
 			result.bayParts.insert(f.bay, partId);
+		result.fixedStationParts.insert(fixedIndex, partId);
+		if(f.volume > 0 && added && (added->ModuleSystem() == SYS_Weapon
+				|| (added->ModuleSystem() == SYS_FTLDrive && added->Module() != CID_Invalid)))
+			result.partVolumes.insert(partId, f.volume);
 		placedStationTypes.insert(f.type);
 		if(partType != AuScPart::Part_ConsoleCommand)
 			++crewStations;
@@ -2774,7 +2829,10 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 	{
 		AuScParts deleted;
 		for(quint16 id : weaponParts)
+		{
 			design.Parts().DeletePart(id, deleted);
+			result.partVolumes.remove(id);
+		}
 		weaponParts.clear();
 		result.warnings << QString("the fire control stations were removed, because there are no sensors to aim them.");
 		result.stationsPlaced -= 1;
@@ -2930,7 +2988,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 		PlaceStatusDisplays(design, result, opts);
 
 	if(opts.placeSystems)
-		AllocateVolumes(design, brief, ftlParts, weaponParts, placedStationTypes, result.warnings);
+		AllocateVolumes(design, brief, ftlParts, weaponParts, placedStationTypes, result.warnings, result.partVolumes);
 	else
 		result.warnings << QString("the system volumes were left out (Build page), so the game will not take the ship as it is.");
 	AddTransporterPads(design, result.rooms, opts.stationKeepOut, result.warnings, opts.fixedPads, opts.autoPads);

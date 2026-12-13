@@ -27,6 +27,7 @@ class DesignPreview;
 class PlanView;
 class QCheckBox;
 class QComboBox;
+class QGridLayout;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
@@ -414,6 +415,17 @@ private:
 	QList<QSpinBox*>	m_volumeSpins;		// In the order of HandModuleKeys().
 	QList<QLabel*>	m_volumeNow;
 	QLabel*			m_volumeTotal = 0;
+	// A row for each weapon bay and FTL drive of a station placed by hand.
+	QGridLayout*	m_volumeLayout = 0;
+	int				m_stationVolumeRow = 0;		// Their first row in m_volumeLayout.
+	QList<QWidget*>	m_stationVolumeWidgets;
+	bool			m_stationVolumeMade = false;
+	QList<QSpinBox*>	m_stationVolumeSpins;
+	QList<QLabel*>	m_stationVolumeNow;
+	QList<int>		m_stationVolumeIndex;	// Index in m_plan.stations.
+	QString			m_stationVolumeRows;	// What the rows are, to make them again when that changes.
+	QHash<quint16, quint32>	HandPartVolumes() const;	// Their volumes, by part of the built blueprint.
+	void			ApplyVolumesToBlueprint();
 	QTextBrowser*	m_statsText = 0;
 	// Berths short for the stations: on the Build page and the Crew page.
 	QLabel*			m_berthBanner = 0;
@@ -421,6 +433,7 @@ private:
 	QStringList		m_builtBerthWarnings;	// From the last build.
 	void			RefreshStats();
 	void			RefreshVolumeBox();
+	void			RefreshStationVolumes(const AuScDesign* sc);
 	void			RefreshBerthBanners();
 	QStringList		HandBerthCheck() const;
 	void			NewFromModel(bool fighter);

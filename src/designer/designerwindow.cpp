@@ -1991,6 +1991,133 @@ void DesignerWindow::RefreshBerthBanners()
 		}
 }
 
+// Into the built blueprint at once, so that what is saved is what the stats
+// show.
+void DesignerWindow::ApplyVolumesToBlueprint()
+{
+	if(!m_designIsBlueprint)
+		return;
+	AuScDesign* sc = dynamic_cast<AuScDesign*>(m_design);
+	if(!sc)
+		return;
+	QStringList warnings;
+	ApplyHandVolumes(*sc, m_plan.handModules, warnings, HandPartVolumes());
+	if(!warnings.isEmpty())
+		m_status->setText(warnings.first());
+}
+
+QHash<quint16, quint32> DesignerWindow::HandPartVolumes() const
+{
+	QHash<quint16, quint32> out;
+	const AuScDesign* sc = m_designIsBlueprint ? dynamic_cast<const AuScDesign*>(m_design) : 0;
+	if(!sc)
+		return out;
+	for(auto it = m_report.stationParts.constBegin(); it != m_report.stationParts.constEnd(); ++it)
+	{
+		if(it.key() < 0 || it.key() >= m_plan.stations.size())
+			continue;
+		const PlanStation& st = m_plan.stations.at(it.key());
+		const AuScPart* part = sc->Parts().value(it.value());
+		if(!st.volume || !part)
+			continue;
+		// Only where the part is still that station's (the plan may have
+		// changed since the build).
+		const bool bay = st.type == "firecontrol" && part->ModuleSystem() == SYS_Weapon;
+		const bool ftl = st.type == "engineer" && part->ModuleSystem() == SYS_FTLDrive && part->Module() != CID_Invalid;
+		if(bay || ftl)
+			out.insert(it.value(), st.volume);
+	}
+	return out;
+}
+
+// A row for each fire control station placed by hand (its weapon bay) and
+// each engineer station placed by hand (its FTL drive), made again when the
+// stations change.
+void DesignerWindow::RefreshStationVolumes(const AuScDesign* sc)
+{
+	if(!m_stationVolumeMade)
+		return;
+	const bool ftl = !m_plan.station && m_plan.ftlDrive != "none";
+	QList<int> indices;
+	QStringList labels;
+	int engineers = 0;
+	for(int i = 0; i < m_plan.stations.size(); ++i)
+		if(m_plan.stations.at(i).type == "engineer" && ftl)
+			++engineers;
+	int engineer = 0;
+	for(int i = 0; i < m_plan.stations.size(); ++i)
+	{
+		const PlanStation& st = m_plan.stations.at(i);
+		if(st.type == "firecontrol" && !m_plan.leaveOut.contains("firecontrol"))
+			labels << QString("Weapon bay %1 (deck %2)").arg(st.bay).arg(st.deck + 1);
+		else if(st.type == "engineer" && ftl)
+			labels << (engineers > 1 ? QString("FTL drive %1 (deck %2)").arg(++engineer).arg(st.deck + 1)
+					: QString("FTL drive (deck %1)").arg(st.deck + 1));
+		else
+			continue;
+		indices << i;
+	}
+	QString rows = labels.join('|') + "#";
+	for(int i : indices)
+		rows += QString::number(i) + ",";
+	if(rows != m_stationVolumeRows)
+	{
+		m_stationVolumeRows = rows;
+		qDeleteAll(m_stationVolumeWidgets);
+		m_stationVolumeWidgets.clear();
+		m_stationVolumeSpins.clear();
+		m_stationVolumeNow.clear();
+		m_stationVolumeIndex = indices;
+		QGridLayout* grid = m_volumeLayout;
+		for(int r = 0; r < indices.size() && r < 200; ++r)
+		{
+			QSpinBox* spin = new QSpinBox;
+			spin->setRange(0, 10000000);
+			spin->setSpecialValueText("as each");
+			spin->setSuffix(QString::fromUtf8(" m\u00b3"));
+			spin->setKeyboardTracking(false);
+			spin->setGroupSeparatorShown(true);
+			spin->setToolTip("Cubic meters for this station's module alone, or \"as each\" for the row above "
+					"(or the build's share when that is auto too).");
+			QLabel* now = new QLabel;
+			QLabel* label = new QLabel(labels.at(r));
+			grid->addWidget(label, m_stationVolumeRow + r, 0);
+			grid->addWidget(spin, m_stationVolumeRow + r, 1);
+			grid->addWidget(now, m_stationVolumeRow + r, 2);
+			m_stationVolumeWidgets << label << spin << now;
+			m_stationVolumeSpins << spin;
+			m_stationVolumeNow << now;
+			connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, r](int value) {
+				if(m_updating || r >= m_stationVolumeIndex.size())
+					return;
+				const int i = m_stationVolumeIndex.at(r);
+				if(i >= m_plan.stations.size() || m_plan.stations.at(i).volume == quint32(value))
+					return;
+				OnAboutToChange();
+				m_plan.stations[i].volume = quint32(value);
+				m_dirty = true;
+				RefreshTitle();
+				ApplyVolumesToBlueprint();
+				RefreshStats();
+			});
+		}
+	}
+	for(int r = 0; r < m_stationVolumeSpins.size(); ++r)
+	{
+		const int i = m_stationVolumeIndex.at(r);
+		m_stationVolumeSpins[r]->setValue(int(m_plan.stations.at(i).volume));
+		QString text;
+		const quint16 id = m_report.stationParts.value(i, 0);
+		const AuScPart* part = sc && id ? sc->Parts().value(id) : 0;
+		if(part && part->ModuleSystem() == SYS_Weapon)
+			text = QString("now %L1").arg(sc->BayVolume(id));
+		else if(part && part->ModuleSystem() == SYS_FTLDrive && part->Module() != CID_Invalid)
+			text = QString("now %L1").arg(sc->FTLDriveVolume(id));
+		m_stationVolumeNow[r]->setText(text);
+		m_stationVolumeNow[r]->setToolTip("Cubic meters in the built blueprint.");
+	}
+}
+
 void DesignerWindow::RefreshVolumeBox()
 {
 	if(!m_volumeBox)
@@ -2014,14 +2141,41 @@ void DesignerWindow::RefreshVolumeBox()
 				: key == "lifeSupport" ? sc->LifeSupportVolume() : key == "sensors" ? sc->SensorVolume()
 				: key == "shields" ? sc->ShieldVolume() : key == "armor" ? sc->ArmorVolume()
 				: key == "hold" ? sc->HoldVolume() : sc->SkeletonVolume();
+			// Each FTL drive or weapon bay: the smallest and biggest of them.
+			if(key == "ftlDrive" || key == "weaponBay")
+			{
+				quint32 least = 0, most = 0;
+				int count = 0;
+				now = 0;
+				for(AuScParts::const_iterator it = sc->Parts().constBegin(); it != sc->Parts().constEnd(); ++it)
+				{
+					const AuScPart* p = it.value();
+					if(!p)
+						continue;
+					const bool ftl = p->ModuleSystem() == SYS_FTLDrive && p->Module() != CID_Invalid;
+					if(key == "ftlDrive" ? !ftl : p->ModuleSystem() != SYS_Weapon)
+						continue;
+					const quint32 v = ftl ? sc->FTLDriveVolume(it.key()) : sc->BayVolume(it.key());
+					least = count ? qMin(least, v) : v;
+					most = qMax(most, v);
+					now += v;
+					++count;
+				}
+				sum += now;
+				m_volumeNow[i]->setText(count == 0 ? QString("none built") : least == most
+						? QString("now %L1%2").arg(most).arg(count > 1 ? QString(" (%1 of them)").arg(count) : QString())
+						: QString("now %L1 to %L2 (%3 of them)").arg(least).arg(most).arg(count));
+				m_volumeNow[i]->setToolTip("Cubic meters in the built blueprint.");
+				continue;
+			}
 			sum += now;
 		}
 		m_volumeNow[i]->setText(sc ? QString("now %L1").arg(now) : QString());
 		m_volumeNow[i]->setToolTip("Cubic meters in the built blueprint.");
 	}
+	RefreshStationVolumes(sc);
 	if(sc)
-		m_volumeTotal->setText(QString("Hull %L1 m\u00b3; these systems %L2 m\u00b3 (the FTL drive and weapon bays "
-				"have the rest).").arg(sc->HullVolume()).arg(sum));
+		m_volumeTotal->setText(QString("Hull %L1 m\u00b3; these systems %L2 m\u00b3.").arg(sc->HullVolume()).arg(sum));
 	else
 		m_volumeTotal->setText("Build the blueprint to see the volumes it has.");
 	m_updating = was;
@@ -3056,6 +3210,7 @@ QWidget* DesignerWindow::MakeStatsTab()
 	});
 
 	m_volumeBox = new QGroupBox("System volumes (ships)");
+	m_volumeBox->setObjectName("systemVolumes");
 	QGridLayout* grid = new QGridLayout(m_volumeBox);
 	m_volumeHelp = new QLabel("Auto: the build's share. A number is used as it is; the structure makes up the "
 			"difference.");
@@ -3064,7 +3219,8 @@ QWidget* DesignerWindow::MakeStatsTab()
 	m_volumeBox->setToolTip("Left on auto, the build shares the hull out the way the kind of ship has it. A number "
 			"is put in as it is, and the structure (the framework) grows or shrinks to make up the difference. "
 			"Changes show in the stats at once and go into the blueprint when you save it; going back to auto "
-			"takes effect at the next build. The FTL drive and weapon bays are sized by the build.");
+			"takes effect at the next build. Each FTL drive and weapon bay can be set too: the rows for each "
+			"are for all of them, and a fire control or engineer station placed by hand has a row of its own.");
 	grid->addWidget(m_volumeHelp, 0, 0, 1, 3);
 	int row = 1;
 	for(const HandModuleKey& k : HandModuleKeys())
@@ -3093,20 +3249,17 @@ QWidget* DesignerWindow::MakeStatsTab()
 			m_plan.handModules.*k.field = quint32(value);
 			m_dirty = true;
 			RefreshTitle();
-			// Into the built blueprint at once, so that what is saved is what
-			// the stats show.
-			if(m_designIsBlueprint)
-				if(AuScDesign* sc = dynamic_cast<AuScDesign*>(m_design))
-				{
-					QStringList warnings;
-					ApplyHandVolumes(*sc, m_plan.handModules, warnings);
-					if(!warnings.isEmpty())
-						m_status->setText(warnings.first());
-				}
+			ApplyVolumesToBlueprint();
 			RefreshStats();
 		});
 		++row;
 	}
+	// The rows of the stations placed by hand come next (RefreshStationVolumes);
+	// rows left empty take no room.
+	m_volumeLayout = grid;
+	m_stationVolumeRow = row;
+	m_stationVolumeMade = true;
+	row += 200;
 	m_volumeTotal = new QLabel;
 	m_volumeTotal->setWordWrap(true);
 	grid->addWidget(m_volumeTotal, row, 0, 1, 3);

@@ -550,6 +550,9 @@ struct PlanStation
 	// Fire control: its weapon bay's number, 1 up, unique in the plan; the
 	// weapon emitter with the same number fires for it (PlanEmitter::bay).
 	int		bay = 0;
+	// Fire control: its weapon bay's volume; engineer: its FTL drive's; in
+	// cubic meters, 0 for the build's (or ModuleSpec::weaponBay/ftlDrive).
+	quint32	volume = 0;
 	bool	skip = false;
 };
 

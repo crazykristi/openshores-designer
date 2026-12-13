@@ -20,6 +20,27 @@ The documentation is on the
 <https://github.com/crazykristi/openshores-designer/issues>. A screenshot, the
 plan file (`.json`) and what you expected help most.
 
+## Coming in 0.4.1: big ships build many times faster
+
+* **The hull volume is counted 15 times faster** on a ship 1.6 km long
+  (119.5 s down to 7.8 s for one count, 927 MB down to 82 MB), and is kept
+  while nothing it depends on changes. Same volume, to the cubic meter. The
+  count is the game's own (`AuScParts::HullVolume`, "a gruesome function").
+  Shipgen's copy of it now:
+  * makes its three view projections once instead of for each 1 m cube;
+  * keeps the cubes as bits instead of one map entry each;
+  * keeps the result by a fingerprint of the hull, doors, windows and
+    rooms.
+
+  How it works, and how OpenShores could take it over: the wiki page
+  [The hull volume](https://github.com/crazykristi/openshores-designer/wiki/Hull-volume-calculation).
+* **Placing a hull door** no longer counts the whole hull volume again.
+* **A model of more than a million faces** goes to the grid at once,
+  instead of spending minutes and gigabytes trying it as the hull first.
+* Together: a 1.6 km Battlecrab with 118 decks builds in 151 s instead of
+  1,451 s, in 6 GB instead of 13 GB. The blueprint is the same, byte for
+  byte.
+
 ## The generator (in active development)
 
 * **File > Generate** (#11, #12), `shipgen generate-plan` and the plan tool

@@ -246,6 +246,7 @@ private:
 	QString	m_doorKind;
 	QString	m_skylightShape;
 	QString	m_windowStyle;
+	int		m_screenNoticeRow = -1;		// The window row the screen notice was last shown for.
 	QString	m_doorExit;
 	double	m_doorRampRun = 0;
 	bool	m_doorOpen = false;

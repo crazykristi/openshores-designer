@@ -8318,7 +8318,7 @@ static void AddWalkways(AuDesign& design, const TriPlan& plan, const AuScTriList
 	auto cellKey = [W, D](int level, int cx, int cy) { return (qint64(level) * D + cy) * W + cx; };
 	for(const PlanDoor& door : plan.doors)
 	{
-		if(door.deck < 0 || door.deck >= decks || !door.kind.isEmpty())
+		if(door.deck < 0 || door.deck >= decks || !door.Passable())
 			continue;
 		const int dx = door.side == TRI_E ? 1 : door.side == TRI_W ? -1 : 0;
 		const int dy = door.side == TRI_N ? 1 : door.side == TRI_S ? -1 : 0;
@@ -10010,7 +10010,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					}
 		for(const PlanDoor& d : plan.doors)
 		{
-			if(!d.kind.isEmpty())
+			if(!d.Passable())
 				continue;
 			const TriRef a(d.deck, d.cx, d.cy, d.side);
 			const TriRef b = plan.AcrossCellEdge(d.deck, d.cx, d.cy, d.side);
@@ -10351,6 +10351,10 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	QList<AuPoint> onTheGround;		// Where a path meets the ground outside the ship.
 	QList<QPair<quint16, int> > texturedDoors;		// Door part, library texture.
 	QList<quint16> openDoors;						// Doors that start open (PlanDoor::open, PlanHatch::open).
+	// Doors built as doors and made into something else at the end
+	// (PlanDoor::kind "open", "shield", "shieldDoor"): door part, kind, room.
+	struct SpecialDoor { quint16 door; QString kind; QString group; };
+	QList<SpecialDoor> specialDoors;
 	// Tall hull doors: the opening, reaching a little into the room, and the
 	// room meshes of every deck it passes, cut again once the decks are joined.
 	struct TallDoorCut { AuPoint mn, mx; QList<quint16> meshes; quint16 door; };
@@ -10526,7 +10530,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		// walls cut through, with a pane (a window jig) or open (a door jig,
 		// and the door taken away) above a parapet a third of the room's
 		// height. The rooms' voids stay apart: nobody walks through.
-		if(!door.kind.isEmpty())
+		if(door.kind == "window" || door.kind == "balcony")
 		{
 			if(!ra || !rb || ra->lift || rb->lift)
 			{
@@ -10570,6 +10574,17 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		}
 		const DeckRoom* lift = ra && ra->lift ? ra : (rb && rb->lift ? rb : 0);
 		const CarAtStop carAtStop(design, lift);
+		// An opening with no door, a shield or a shield door (PlanDoor::kind):
+		// built as a door, and made into that at the end.
+		QString special = door.kind;
+		if(!special.isEmpty() && lift)
+		{
+			report.warnings << QString("A lift door on deck %1 cannot be %2; it is an ordinary door.")
+					.arg(door.deck + 1).arg(special == "open" ? "an opening" : special == "shield" ? "a shield" : "a shield door");
+			special.clear();
+		}
+		// No buttons, and nothing to open, where there is no door.
+		const bool noDoor = special == "open" || special == "shield";
 
 		double z0, z1;
 		RoomHeights(plan, door.deck, z0, z1);
@@ -10647,12 +10662,15 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					const AuPoint foot(mid.x(), mid.y(), z0 + 4.0);
 					tall->SetDoorOpLocs(foot - along, foot + along);
 				}
-			addButtons(run, doorId, ra, rb, z0, (mn + mx) * .5);
+			if(!noDoor)
+				addButtons(run, doorId, ra, rb, z0, (mn + mx) * .5);
 			if(lift)
 				liftDoors.insert(doorId, qMakePair(lift, plan.rooms.at((lift == ra ? rb : ra)->room).label));
-			else if(door.open)
+			else if(door.open && !noDoor)
 				openDoors << doorId;
-			if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
+			if(!special.isEmpty())
+				specialDoors << SpecialDoor{ doorId, special, ra->group };
+			else if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
 				texturedDoors << qMakePair(doorId, door.tex >= 0 ? door.tex : plan.doorTex);
 			// Between two rooms with no gravity, the doorway has none either.
 			if(IsZeroGRoomType(ra->type) && IsZeroGRoomType(rb->type))
@@ -10885,17 +10903,20 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			}
 			tallDoorCuts << TallDoorCut{ cmn, cmx, meshes, doorId };
 		}
-		if(door.open)
+		if(door.open && !noDoor)
 			openDoors << doorId;
 		HullSide hullSide;
 		hullSide.outward = outward;
 		hullSide.roomWall = roomWall;
 		hullSide.xWall = xWall;
 		hullSide.hull = &hullFaces;
-		addButtons(run, doorId, room, 0, z0, (mn + mx) * .5, &hullSide);
+		if(!noDoor)
+			addButtons(run, doorId, room, 0, z0, (mn + mx) * .5, &hullSide);
 		if(lift)
 			liftDoors.insert(doorId, qMakePair(lift, QString("Outside")));
-		if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
+		if(!special.isEmpty())
+			specialDoors << SpecialDoor{ doorId, special, room->group };
+		else if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
 			texturedDoors << qMakePair(doorId, door.tex >= 0 ? door.tex : plan.doorTex);
 		// A ramp down to the ground where the door is low enough, as at the
 		// user's aircraft factory; otherwise a ladder (below).
@@ -11007,6 +11028,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					if(e.window.deck != run[0].window.deck || e.room != run[0].room || !e.room
 							|| (!plan.joinWindows && e.window.row != row)
 							|| plan.WindowIsHull(e.window) != plan.WindowIsHull(run[0].window)
+							|| (e.window.style == "screen") != (run[0].window.style == "screen")
 							|| fabs(cross(dir, e.q - e.p)) > 1e-6
 							|| (QPointF::dotProduct(e.inward, run[0].inward) <= 0))
 						continue;
@@ -11050,6 +11072,58 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		top = qMin(z1 - .5, z0 + plan.windowTopFeet);
 		sill = qMin(z0 + qMax(0.0, plan.windowSillFeet), top - 1.0);
 	};
+	// Screens (PlanDoor::style "screen", the user, 2026-12-13): the room's
+	// wall alone is cut and the hull left whole, with a faint glowing pane a
+	// little inside the room, facing into it. The game draws the hull from
+	// outside only, so from the room the view is out, and from outside the
+	// hull is whole. They are taken out of the runs here; the rest are windows.
+	for(int runIndex = windowRuns.size() - 1; runIndex >= 0; --runIndex)
+	{
+		const WindowRun run = windowRuns[runIndex];
+		if(run.window.style != "screen")
+			continue;
+		windowRuns.removeAt(runIndex);
+		if(!run.room)
+			continue;
+		const PlanDoor& window = run.window;
+		const TriRef a(window.deck, window.cx, window.cy, window.side);
+		const TriRef b = window.edge ? plan.Across(a, window.edge) : plan.AcrossCellEdge(window.deck, window.cx, window.cy, window.side);
+		const TriRef inside = deckRoomOf(a) == run.room ? a : b;
+		const QPointF mid = (run.p + run.q) / 2.0;
+		QPointF along = run.q - run.p;
+		const double length = sqrt(QPointF::dotProduct(along, along));
+		if(length < 1)
+			continue;
+		along /= length;
+		QPointF out(-along.y(), along.x());
+		if(QPointF::dotProduct(out, plan.TriCentre(inside) - mid) > 0)
+			out = -out;
+		double sill, top;
+		windowHeights(window.deck, sill, top);
+		const double width = length - .7;
+		const AuPoint along3(along.x(), along.y(), 0), out3(out.x(), out.y(), 0);
+		// A box across the wall, turned to lie along it.
+		AuScFaceList jig = BoxFaces(AuPoint(-width / 2, sill, -.5), AuPoint(width / 2, top, .5));
+		jig.Transform(AuMatrix4x4(AuPoint(mid.x(), mid.y(), 0), along3, AuPoint(0, 0, 1)));
+		if(!CutOpening(*design, jig, run.room->meshId, 0))
+		{
+			report.warnings << QString("The wall of '%1' could not be cut for a screen.").arg(run.room->group);
+			continue;
+		}
+		const AuPoint c(mid.x(), mid.y(), 0);
+		const AuPoint in = out3 * -.15;
+		const AuPoint corners[4] = { c - along3 * (width / 2) + in + AuPoint(0, 0, sill),
+				c + along3 * (width / 2) + in + AuPoint(0, 0, sill), c + along3 * (width / 2) + in + AuPoint(0, 0, top),
+				c - along3 * (width / 2) + in + AuPoint(0, 0, top) };
+		AddShieldQuad(*design, corners, out3 * -1.0, false, plan.shieldColour, float(plan.shieldOpacity) * .4f, "Screen");
+		++report.screens;
+	}
+	if(report.screens)
+		report.notes << QString("Screens: %1. From inside the room the view goes out through the hull, which the game "
+				"draws from outside only; from outside the hull is whole. Whatever lies between the room's wall and the "
+				"hull and is drawn from inside (another room's floor, a part of odd shape) stands in the view.")
+				.arg(report.screens);
+
 	// Joined windows along a zigzag wall: one flat pane on a straight line
 	// across the teeth. Cut tooth by tooth, the frames of the teeth stand in
 	// the line of sight and the panes fold round the hull.
@@ -12777,6 +12851,44 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			door->AddState(AuScDoor::Open);
 			door->SetState(AuScDoor::Open);
 		}
+
+	// Openings with no door, shields and shield doors (PlanDoor::kind). An
+	// opening: the door taken away, its doorway and the walk through it
+	// there for good. A shield: the same with a pane of light in it, which
+	// blocks nobody. A shield door: a door with the look of one.
+	{
+		int opened = 0, shields = 0, shieldDoors = 0;
+		const float opacity = float(plan.shieldOpacity);
+		for(const SpecialDoor& sd : specialDoors)
+		{
+			if(sd.kind == "shieldDoor")
+			{
+				if(AuScPart* door = design->Parts().value(sd.door))
+				{
+					StyleShieldDoor(door, plan.shieldColour, opacity);
+					++shieldDoors;
+				}
+				continue;
+			}
+			AuPoint mn, mx;
+			if(!OpenForGood(*design, sd.door, mn, mx))
+			{
+				report.warnings << QString("The door of '%1' could not be made %2; it stays a door.")
+						.arg(sd.group, sd.kind == "open" ? "an opening" : "a shield");
+				continue;
+			}
+			++opened;
+			if(sd.kind == "shield" && AddShieldPane(*design, mn, mx, plan.shieldColour, opacity, "Shield"))
+				++shields;
+		}
+		if(opened || shieldDoors)
+			report.notes << QString("Openings with no door: %1 (%2 with a shield in them); shield doors: %3. People walk "
+					"through an opening or a shield; a wide one in the hull takes vehicles, as a bay door does.")
+					.arg(opened).arg(shields).arg(shieldDoors);
+		report.openings = opened;
+		report.shields = shields;
+		report.shieldDoors = shieldDoors;
+	}
 
 	// The turbolifts: each car becomes the game's lift part (AuScLift), with
 	// its car mesh and its void as states, and a stop for each deck it has a

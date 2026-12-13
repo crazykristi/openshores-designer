@@ -270,11 +270,11 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 			*text = line;
 		return &skip;
 	};
-	if(key == "doors" || key == "innerWindows" || key == "balconies" || key == "doorButtons")
+	if(key == "doors" || key == "innerWindows" || key == "balconies" || key == "doorButtons" || key == "openings")
 	{
 		const QString kind = key == "innerWindows" ? "window" : key == "balconies" ? "balcony" : "";
 		for(PlanDoor& d : plan.doors)
-			if(d.kind == kind && (key != "doorButtons" || !d.buttons.isEmpty()) && n++ == index)
+			if((key == "openings" ? (d.kind == "open" || d.kind == "shield" || d.kind == "shieldDoor") : d.kind == kind) && (key != "doorButtons" || !d.buttons.isEmpty()) && n++ == index)
 			{
 				if(key == "doorButtons")
 					return 0;		// Buttons go with their door.
@@ -1212,6 +1212,16 @@ QWidget* DesignerWindow::MakeRoomPage()
 							 "a wall a third of the room's height (over a room open to the deck below, a gallery; "
 							 "drawn orange and dotted). Nobody walks through it. Drag for a wide one; click it again "
 							 "to take it away. A click on a door or window makes it a balcony." },
+		{ "Place openings (no door)", "Click the triangle of a room cell on the edge between two rooms, or between a "
+									  "room and the outside: an opening with no door, always there, that everyone walks "
+									  "through (drawn grey and dotted). Drag along the whole wall to take the wall away. "
+									  "A wide one in the hull takes vehicles, as a bay door does. A click on a door "
+									  "makes it an opening." },
+		{ "Place shields", "As an opening, with a field of light in it (the colour on the Hull page, under Shields; "
+						   "drawn in that colour, dotted): everyone, and vehicles through a wide one, passes through "
+						   "it, as at a docking bay. Experimental." },
+		{ "Place shield doors", "A door that looks like a field of light (drawn in the shields' colour): it opens and "
+								"closes, and blocks the way while closed, as a door does. Experimental." },
 		{ "Place ladders", "Click a cell of a room; the ladder goes up into the room above it." },
 		{ "Place doors in the ceiling", "Click a cell of a room with a room over it, on the deck above: a door in the "
 										"ceiling (a hatch, drawn amber and dashed). Drag over cells for a rectangle "
@@ -1278,7 +1288,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 													  "room's floor: a tree, a shrub, a street lamp, or a post for a "
 													  "citizen, a guard or livestock. Click one again to take it away." },
 	};
-	const QStringList toolKeys = { "rooms", "doors", "innerWindows", "balconies", "ladders", "ceilingHatches",
+	const QStringList toolKeys = { "rooms", "doors", "innerWindows", "balconies", "openings", "shields", "shieldDoors", "ladders", "ceilingHatches",
 			"floorHatches", "windows", "groundParking",
 			"spaceParking", "stairs", "contrails", "weapons", "skylights", "spacecraftParking",
 			"rocketParking", "waterParking", "areas", "vehicleParking", "launchers", "recoveries", "props" };
@@ -1400,12 +1410,19 @@ QWidget* DesignerWindow::MakeRoomPage()
 		m_wallWindowStyle->addItem("Follow the hull: flat pane, upright", "pane");
 		m_wallWindowStyle->addItem("Follow the hull: flat pane on its slope", "slope");
 		m_wallWindowStyle->addItem("Follow the hull: its own faces", "faces");
+		m_wallWindowStyle->addItem("Screen: the hull left whole, seen through from inside (experimental)", "screen");
 		m_wallWindowStyle->setToolTip("For windows placed from now on. A window frame is cut through the hull as a box, "
 									  "with a frame round it; following the hull, the hull's own triangles inside the "
 									  "window's outline become the glass, so it keeps the hull's shape and edges, with no "
 									  "frame outside (where too few whole triangles fit, it is cut with a frame). As the "
 									  "ship: the Hull page's setting. Drawn dotted when following the hull, dashed when "
-									  "framed. To change a window, take it out and put it in again.");
+									  "framed. To change a window, take it out and put it in again.\n"
+									  "Screen: only the room's wall is cut, the hull stays whole, and a faint glowing pane "
+									  "faces into the room. The game draws the hull from outside only, so from inside the "
+									  "room looks out (as a bridge deep inside the ship with a view on screens) and from "
+									  "outside nothing shows. Anything between the room's wall and the hull that is drawn "
+									  "from inside, such as another room's floor or ceiling or a part of odd shape, stands "
+									  "in the view.");
 		winForm->addRow("Glass", m_wallWindowStyle);
 		connect(m_wallWindowStyle, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 			m_view->SetWindowStyle(m_wallWindowStyle->currentData().toString());
@@ -1723,6 +1740,32 @@ QWidget* DesignerWindow::MakeRoomPage()
 			"those faces.");
 	windowForm->addRow(m_windowLining);
 	connect(m_windowLining, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	m_shieldColour = new QPushButton;
+	m_shieldColour->setToolTip("The colour of shields (the openings and doors placed with the shield tools) and of the "
+			"faint panes of screen windows. They glow in it.");
+	connect(m_shieldColour, &QPushButton::clicked, this, [this]() {
+		const QColor c = QColorDialog::getColor(m_shieldColourNow, this, "The shields' colour");
+		if(!c.isValid())
+			return;
+		m_shieldColourNow = c;
+		m_shieldColour->setText(c.name());
+		m_shieldColour->setStyleSheet(QString("background-color: %1; color: %2").arg(c.name(), c.lightness() > 128 ? "black" : "white"));
+		OnSettingsChanged();
+	});
+	m_shieldOpacity = new QDoubleSpinBox;
+	m_shieldOpacity->setRange(2, 100);
+	m_shieldOpacity->setDecimals(0);
+	m_shieldOpacity->setSuffix(" %");
+	m_shieldOpacity->setToolTip("How solid a shield looks: low is nearly clear. Screen windows' panes are fainter "
+			"still (two fifths of this).");
+	connect(m_shieldOpacity, &QDoubleSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
+	{
+		QHBoxLayout* shieldRow = new QHBoxLayout;
+		shieldRow->addWidget(m_shieldColour);
+		shieldRow->addWidget(m_shieldOpacity);
+		shieldRow->addStretch(1);
+		windowForm->addRow("Shields", shieldRow);
+	}
 	m_hullDoorExit = new QComboBox;
 	m_hullDoorExit->addItem("A ramp or a ladder down", "auto");
 	m_hullDoorExit->addItem("A ladder down", "ladder");
@@ -3832,6 +3875,11 @@ void DesignerWindow::RefreshAll()
 	m_hullWindows->setChecked(m_plan.windowStyle == "hull");
 	m_hullWindowGlass->setCurrentIndex(qMax(0, m_hullWindowGlass->findData(m_plan.hullWindowGlass)));
 	m_windowLining->setChecked(m_plan.windowLining);
+	m_shieldColourNow = m_plan.shieldColour;
+	m_shieldColour->setText(m_shieldColourNow.name());
+	m_shieldColour->setStyleSheet(QString("background-color: %1; color: %2").arg(m_shieldColourNow.name(),
+			m_shieldColourNow.lightness() > 128 ? "black" : "white"));
+	m_shieldOpacity->setValue(m_plan.shieldOpacity * 100.0);
 	m_bridgeStyle->setCurrentIndex(qMax(0, m_bridgeStyle->findData(m_plan.bridgeStyle)));
 	m_deskPosture->setCurrentIndex(m_plan.deskStanding ? 1 : 0);
 	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.bridgeStyle == "holographic");
@@ -3978,6 +4026,7 @@ void DesignerWindow::ApplyDrawMode()
 		const QString tool = m_roomTool->currentData().toString();
 		static const QHash<QString, PlanView::Mode> modes = {
 			{ "doors", PlanView::DoorMode }, { "innerWindows", PlanView::DoorMode }, { "balconies", PlanView::DoorMode },
+			{ "openings", PlanView::DoorMode }, { "shields", PlanView::DoorMode }, { "shieldDoors", PlanView::DoorMode },
 			{ "ladders", PlanView::LadderMode }, { "windows", PlanView::WindowMode },
 			{ "groundParking", PlanView::GroundParkingMode }, { "spaceParking", PlanView::SpaceParkingMode },
 			{ "stairs", PlanView::StairMode }, { "contrails", PlanView::ContrailMode }, { "weapons", PlanView::WeaponMode },
@@ -3989,7 +4038,8 @@ void DesignerWindow::ApplyDrawMode()
 			{ "ceilingHatches", PlanView::HatchMode }, { "floorHatches", PlanView::HatchMode } };
 		m_view->SetHatchFloor(tool == "floorHatches");
 		// The door tool puts in doors, windows between rooms or balconies.
-		m_view->SetDoorKind(tool == "innerWindows" ? "window" : tool == "balconies" ? "balcony" : "");
+		m_view->SetDoorKind(tool == "innerWindows" ? "window" : tool == "balconies" ? "balcony" : tool == "openings" ? "open"
+				: tool == "shields" ? "shield" : tool == "shieldDoors" ? "shieldDoor" : "");
 		m_view->SetMode(modes.value(tool, PlanView::RoomMode));
 		m_emitterRow->setVisible(tool == "contrails");
 		m_weaponRow->setVisible(tool == "weapons");
@@ -5604,6 +5654,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.windowStyle = m_hullWindows->isChecked() ? QString("hull") : QString();
 	m_plan.hullWindowGlass = m_hullWindowGlass->currentData().toString();
 	m_plan.windowLining = m_windowLining->isChecked();
+	m_plan.shieldColour = m_shieldColourNow;
+	m_plan.shieldOpacity = m_shieldOpacity->value() / 100.0;
 	m_plan.bridgeStyle = m_bridgeStyle->currentData().toString();
 	// A height is the plan's own only once it is changed: until then it follows
 	// the usual height for sitting or standing.

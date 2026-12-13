@@ -1906,6 +1906,39 @@ PY
 		echo "  FAIL  volumes for each weapon bay and FTL drive"
 		grep -E 'Bay |FTL Drive' "$WORK/plan/modvol.stats"; grep -E 'Errors|volume' "$WORK/plan/modvol.txt"
 	fi
+	# Openings with no door, shields, shield doors and screens (the user,
+	# 2026-12-13): a 3-cell opening between two rooms, a shield door, a shield
+	# in the hull door and every window a screen. Kept in the plan;
+	# built with no errors, the doors taken away where there is none, the
+	# panes added, and the hull whole behind the screens (no window parts).
+	python3 - "$WORK/plan/example.json" "$WORK/plan/shield.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+d = p['doors']
+d[0]['kind'] = 'open'; d[0]['row'] = 1
+for y in (6, 8):
+    d.append({'deck': 0, 'side': 1, 'x': 7, 'y': y, 'kind': 'open', 'row': 1})
+d[1]['kind'] = 'shieldDoor'
+d[2]['kind'] = 'shield'
+for w in p['windows']:
+    w['style'] = 'screen'
+json.dump(p, open(sys.argv[2], 'w'))
+PY
+	"$SHIPGEN" plan-tool "$WORK/plan/shield.json" get_plan '{}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/shield.json" --out "$WORK/plan/shield.SoH" > "$WORK/plan/shield.txt" 2>&1
+	"$SHIPGEN" inspect "$WORK/plan/shield.SoH" > "$WORK/plan/shield.parts" 2>&1
+	if grep -q '^Errors (0):' "$WORK/plan/shield.txt" &&
+			grep -qE '^Openings *: 2 \(1 with a shield\), shield doors 1' "$WORK/plan/shield.txt" &&
+			grep -qE '^Screens *: [1-9]' "$WORK/plan/shield.txt" &&
+			grep -qE '^  Automatic Door: 1 ' "$WORK/plan/shield.parts" && ! grep -qE '^  Window: ' "$WORK/plan/shield.parts" &&
+			python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sorted(x.get('kind','') for x in d['doors']) == ['open']*3 + ['shield', 'shieldDoor'] and any(w.get('style') == 'screen' for w in d['windows']) else 1)" "$WORK/plan/shield.json"; then
+		pass=$((pass+1))
+		echo "  ok    openings with no door, shields, shield doors and screens"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  openings, shields, shield doors and screens"
+		grep -E 'Errors|Warning|Openings|Screens' "$WORK/plan/shield.txt"; grep -E '^  (Automatic Door|Door|Window):' "$WORK/plan/shield.parts"
+	fi
 	# Textures for the whole ship: every room and door without its own.
 	python3 - "$WORK/plan/example.json" "$WORK/plan/shiptex.json" <<'PY'
 import json, sys

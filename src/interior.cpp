@@ -765,6 +765,115 @@ void StyleDoor(AuScPart* part, bool hullDoor)
 	door->SetState(was);
 }
 
+// A face lit like a field of light.
+static void MakeShieldFace(AuScFace& face, const QColor& colour, float opacity)
+{
+	face.SetPaint(QColor(colour.red(), colour.green(), colour.blue()));
+	face.SetOpacity(qBound(0.f, opacity, 1.f));
+	face.SetSelfIllumination(1.f);
+	for(int v = 0; v < face.VertexCount(); ++v)
+		face.SetVertexGlow(v, colour);
+}
+
+quint16 AddShieldPane(AuDesign& design, const AuPoint& mn, const AuPoint& mx, const QColor& colour, float opacity,
+		const QString& groupName, const AuPoint& facing)
+{
+	const AuPoint size = mx - mn;
+	// The thin axis: across the pane.
+	int axis = 0;
+	if(size.y < size.x)
+		axis = 1;
+	if(size.z < (axis == 0 ? size.x : size.y))
+		axis = 2;
+	const AuPoint c = (mn + mx) * .5;
+	AuPoint n(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0);
+	// The pane's corners, in its plane.
+	AuPoint p[4];
+	if(axis == 0)
+	{
+		p[0] = AuPoint(c.x, mn.y, mn.z); p[1] = AuPoint(c.x, mx.y, mn.z);
+		p[2] = AuPoint(c.x, mx.y, mx.z); p[3] = AuPoint(c.x, mn.y, mx.z);
+	}
+	else if(axis == 1)
+	{
+		p[0] = AuPoint(mn.x, c.y, mn.z); p[1] = AuPoint(mx.x, c.y, mn.z);
+		p[2] = AuPoint(mx.x, c.y, mx.z); p[3] = AuPoint(mn.x, c.y, mx.z);
+	}
+	else
+	{
+		p[0] = AuPoint(mn.x, mn.y, c.z); p[1] = AuPoint(mx.x, mn.y, c.z);
+		p[2] = AuPoint(mx.x, mx.y, c.z); p[3] = AuPoint(mn.x, mx.y, c.z);
+	}
+	return AddShieldQuad(design, p, facing.Length() > .5 ? (facing.Dot(n) < 0 ? n * -1.0 : n) : n,
+			facing.Length() <= .5, colour, opacity, groupName);
+}
+
+quint16 AddShieldQuad(AuDesign& design, const AuPoint corners[4], const AuPoint& normal, bool bothSides,
+		const QColor& colour, float opacity, const QString& groupName)
+{
+	QList<AuPoint> sides;
+	sides << normal;
+	if(bothSides)
+		sides << normal * -1.0;
+	AuScFaceList faces;
+	for(const AuPoint& side : sides)
+	{
+		// Seen from 'side': the game sees a triangle from where
+		// (V2 - V0) x (V1 - V0) points.
+		const AuPoint& a = corners[0];
+		const bool flip = (corners[2] - a).Cross(corners[1] - a).Dot(side) < 0;
+		for(int t = 0; t < 2; ++t)
+		{
+			const AuPoint& b = corners[t + 1];
+			const AuPoint& d = corners[t + 2];
+			AuScFaceTri tri(AuScPoint(a, 0.f, 0.f, side), AuScPoint(flip ? d : b, 0.f, 0.f, side),
+					AuScPoint(flip ? b : d, 0.f, 0.f, side));
+			MakeShieldFace(tri, colour, opacity);
+			faces.AddFace(tri);
+		}
+	}
+	AuScDecal pane;
+	pane.AddFaces(faces);
+	pane.SetGroupName(groupName);
+	if(!pane.IsValid())
+		return 0;
+	return design.Parts().AddPart(pane);
+}
+
+bool OpenForGood(AuDesign& design, quint16 doorId, AuPoint& mn, AuPoint& mx)
+{
+	AuScPart* door = design.Parts().value(doorId);
+	if(!door || !door->IsDoor())
+		return false;
+	if(!door->ModelExtents(mn, mx))
+		return false;
+	for(AuScParts::iterator it = design.Parts().begin(); it != design.Parts().end(); ++it)
+		if(it.value() && it.key() != doorId && it.value()->AssociatedPartId() == doorId)
+			it.value()->SetAssociatedPart(0, 0);
+	AuScParts deleted;
+	return design.Parts().DeletePart(doorId, deleted);
+}
+
+void StyleShieldDoor(AuScPart* part, const QColor& colour, float opacity)
+{
+	AuScStatePart* door = dynamic_cast<AuScStatePart*>(part);
+	if(!door)
+		return;
+	const quint8 was = door->State();
+	for(int state = 0; state < 256; ++state)
+	{
+		if(!door->HasState(quint8(state)))
+			continue;
+		door->SetState(quint8(state));
+		AuScFaceList faces;
+		door->Faces(faces);
+		for(AuScFace* f : faces)
+			MakeShieldFace(*f, colour, opacity);
+		door->SetFaces(faces);
+	}
+	door->SetState(was);
+}
+
 void SetUpRoomVoid(AuScRoomVoid& roomVoid, const QString& groupName, bool naturalGravity)
 {
 	roomVoid.SetGroupName(groupName);

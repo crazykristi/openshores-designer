@@ -178,6 +178,33 @@ QColor RoomTint(const QString& roomName);
 // interior doors blue, in every state of the door.
 void StyleDoor(AuScPart* door, bool hullDoor);
 
+// Shields (the user, 2026-12-13): an opening with a field of light in it
+// instead of a door, as at a docking bay, and doors that look like one.
+//
+// A pane of light standing in the box 'mn'..'mx' (thin along one axis, its
+// middle is where the pane goes): a decal, which blocks nobody, tinted
+// 'colour', glowing and 'opacity' see-through. Seen from both sides, or with
+// 'facing' set (a unit vector along the thin axis) only from that side (the
+// game draws a triangle from one side): a screen that shows from inside a
+// room and not from beyond it. Returns the part's id, 0 if not added.
+quint16 AddShieldPane(AuDesign& design, const AuPoint& mn, const AuPoint& mx, const QColor& colour, float opacity,
+		const QString& groupName, const AuPoint& facing = AuPoint(0, 0, 0));
+
+// The same for a pane with the corners 'corners' (in order round it),
+// seen from the side 'normal' points to, or from both.
+quint16 AddShieldQuad(AuDesign& design, const AuPoint corners[4], const AuPoint& normal, bool bothSides,
+		const QColor& colour, float opacity, const QString& groupName);
+
+// Turns the door 'doorId' into an opening that is always there: the door
+// taken away, and what only existed while it was open (its doorway voids,
+// the void through the hull for a hull door, the walk paths through it)
+// there for good. 'mn'..'mx' gets the closed door's box.
+bool OpenForGood(AuDesign& design, quint16 doorId, AuPoint& mn, AuPoint& mx);
+
+// Gives a door, in every state, the look of a shield: 'colour', glowing,
+// 'opacity' see-through. It still opens and closes as a door does.
+void StyleShieldDoor(AuScPart* door, const QColor& colour, float opacity);
+
 // A door between two rooms. 'slabMin'/'slabMax' is the door slab, standing
 // across the wall; 'normalAxis' is 0 when the wall is at a constant x and 1
 // at a constant y. A doorway void associated with the door's open state is

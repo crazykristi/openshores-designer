@@ -137,6 +137,10 @@ struct PlanBuildReport
 	int				doorButtons = 0;		// Buttons on walls that open doors.
 	int				innerWindows = 0;		// Windows between two rooms.
 	int				balconies = 0;			// Openings between two rooms above a parapet.
+	int				openings = 0;			// Openings with no door (PlanDoor::kind "open" and "shield").
+	int				shields = 0;			// Of those, with a shield in them.
+	int				shieldDoors = 0;		// Doors with the look of a shield.
+	int				screens = 0;			// Windows with the style "screen".
 	int				hullWindows = 0;		// Windows whose glass is the hull's own faces.
 	int				weaponEmitters = 0;		// Fire control stations given a weapon emitter.
 	// The stations placed by hand: their part in the design, by index in

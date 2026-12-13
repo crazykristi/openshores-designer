@@ -319,6 +319,9 @@ private:
 	QCheckBox*		m_hullWindows = 0;		// PlanTri::windowStyle "hull".
 	QComboBox*		m_hullWindowGlass = 0;	// TriPlan::hullWindowGlass.
 	QCheckBox*		m_windowLining = 0;		// TriPlan::windowLining.
+	QPushButton*	m_shieldColour = 0;		// TriPlan::shieldColour.
+	QColor			m_shieldColourNow = QColor(70, 160, 255);
+	QDoubleSpinBox*	m_shieldOpacity = 0;	// TriPlan::shieldOpacity, in per cent.
 	QComboBox*		m_roomWallTex = 0;
 	QComboBox*		m_roomFloorTex = 0;
 	QComboBox*		m_roomCeilingTex = 0;

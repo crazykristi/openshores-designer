@@ -850,7 +850,7 @@ TriRef TriPlan::Mirror(const TriRef& t) const
 
 int TriPlan::DoorDecksUpMost(const PlanDoor& door) const
 {
-	if(!door.kind.isEmpty())
+	if(!door.Passable())
 		return 0;
 	const TriRef a(door.deck, door.cx, door.cy, door.side);
 	const TriRef b = AcrossCellEdge(door.deck, door.cx, door.cy, door.side);
@@ -1742,7 +1742,7 @@ QList<QPair<QString, QString> > TriPlan::BuildKinds()
 {
 	return {
 		{ "doors", "Doors" }, { "doorButtons", "Door buttons" }, { "innerWindows", "Windows between rooms" },
-		{ "balconies", "Balconies" }, { "windows", "Windows" }, { "skylights", "Ceiling windows" },
+		{ "balconies", "Balconies" }, { "openings", "Openings, shields and shield doors" }, { "windows", "Windows" }, { "skylights", "Ceiling windows" },
 		{ "liveries", "Livery cuts (liveries are plain paint without)" }, { "ladders", "Ladders" }, { "hatches", "Doors in floors and ceilings" }, { "stairs", "Stairs and ramps" },
 		{ "lines", "Straight edges and slopes of the hull" },
 		{ "ramps", "Ramps and ladders down from hull doors" }, { "parking", "Vehicle parking and landing spots" },
@@ -1868,7 +1868,8 @@ TriPlan TriPlan::ForBuild() const
 	{
 		const QString& kind = plan.doors.at(k).kind;
 		if((kind.isEmpty() && out.contains("doors")) || (kind == "window" && out.contains("innerWindows"))
-				|| (kind == "balcony" && out.contains("balconies")))
+				|| (kind == "balcony" && out.contains("balconies"))
+				|| ((kind == "open" || kind == "shield" || kind == "shieldDoor") && out.contains("openings")))
 			plan.doors.removeAt(k);
 		else if(out.contains("doorButtons"))
 			plan.doors[k].buttons.clear();
@@ -2146,7 +2147,7 @@ int TriPlan::StairDoor(const PlanStair& stair, bool top) const
 	if(rx < 0 || ry < 0 || rx >= Width() || ry >= Depth() || CellRoom(deck, rx, ry) < 0)
 		return -1;
 	const int door = DoorAt(deck, x, y, back);
-	return door >= 0 && doors.at(door).kind.isEmpty() ? door : -1;
+	return door >= 0 && doors.at(door).Passable() ? door : -1;
 }
 
 int TriPlan::CellRoom(int deck, int cx, int cy) const
@@ -2182,7 +2183,7 @@ void TriPlan::Tidy()
 			continue;			// A door has to lead out of a room.
 		if(Room(a) == Room(b))
 			continue;			// Not across a wall.
-		if(!door.kind.isEmpty() && (Room(a) < 0 || Room(b) < 0))
+		if(!door.Passable() && (Room(a) < 0 || Room(b) < 0))
 			continue;			// A window or a balcony between two rooms only.
 		kept << door;
 	}
@@ -2344,6 +2345,10 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 	root["windowStyle"] = windowStyle.isEmpty() ? QString("flat") : windowStyle;
 	root["hullWindowGlass"] = hullWindowGlass;
 	root["windowLining"] = windowLining;
+	if(shieldColour != QColor(70, 160, 255))
+		root["shieldColour"] = shieldColour.name();
+	if(shieldOpacity != .2)
+		root["shieldOpacity"] = shieldOpacity;
 	root["roofsWalkable"] = roofsWalkable;
 	root["bridgeStyle"] = bridgeStyle;
 	root["deskStanding"] = deskStanding;
@@ -2894,6 +2899,10 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	if(plan.hullWindowGlass != "faces" && plan.hullWindowGlass != "slope")
 		plan.hullWindowGlass = "pane";
 	plan.windowLining = root["windowLining"].toBool(true);
+	plan.shieldColour = QColor(root["shieldColour"].toString("#46a0ff"));
+	if(!plan.shieldColour.isValid())
+		plan.shieldColour = QColor(70, 160, 255);
+	plan.shieldOpacity = qBound(.02, root["shieldOpacity"].toDouble(.2), 1.0);
 	plan.roofsWalkable = root["roofsWalkable"].toBool(true);
 	plan.bridgeStyle = root["bridgeStyle"].toString("hazeron");
 	plan.deskStanding = root["deskStanding"].toBool(false);
@@ -2994,7 +3003,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		d.rampRun = o["rampRun"].toDouble();
 		d.rampRun = d.rampRun > 0 ? qBound(1.0, d.rampRun, 8.0) : 0.0;
 		d.kind = o["kind"].toString();
-		if(d.kind != "window" && d.kind != "balcony")
+		if(d.kind != "window" && d.kind != "balcony" && d.kind != "open" && d.kind != "shield" && d.kind != "shieldDoor")
 			d.kind.clear();
 		d.open = o["open"].toBool();
 		d.decksUp = qBound(0, o["decksUp"].toInt(), 60);
@@ -3016,7 +3025,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		w.edge = qBound(0, o["edge"].toInt(), 2);
 		w.row = qMax(0, o["row"].toInt());
 		w.style = o["style"].toString();
-		if(w.style != "hull" && w.style != "frame" && w.style != "faces" && w.style != "pane" && w.style != "slope")
+		if(w.style != "hull" && w.style != "frame" && w.style != "faces" && w.style != "pane" && w.style != "slope"
+				&& w.style != "screen")
 			w.style.clear();
 		w.skip = o["skip"].toBool();
 		plan.windows << w;

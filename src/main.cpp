@@ -1844,6 +1844,8 @@ int cmdBuildPlan(const QStringList& args)
 	out() << "Inner windows: " << report.innerWindows << "\n";
 	out() << "Hull windows : " << report.hullWindows << "\n";
 	out() << "Balconies    : " << report.balconies << "\n";
+	out() << "Openings     : " << report.openings << " (" << report.shields << " with a shield), shield doors " << report.shieldDoors << "\n";
+	out() << "Screens      : " << report.screens << "\n";
 	out() << "Lifts        : " << report.lifts << " (" << report.liftStops << " stops)\n";
 	out() << "Weapon emit  : " << report.weaponEmitters << "\n";
 	out() << "Stations     : " << report.stations;

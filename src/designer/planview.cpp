@@ -16,6 +16,13 @@
 #include <cmath>
 #include "planbuild.h"
 
+// Windows and balconies go only between two rooms; doors, openings, shields
+// and shield doors also out through the hull.
+static bool BetweenRoomsOnly(const QString& doorKind)
+{
+	return doorKind == "window" || doorKind == "balcony";
+}
+
 namespace {
 
 const QColor kBackground(34, 38, 46);
@@ -145,7 +152,7 @@ int PlanView::SpacecraftSpotUnder(const QPointF& world) const
 
 bool PlanView::OfferDecksUp(int door)
 {
-	if(!m_plan || door < 0 || door >= m_plan->doors.size() || !m_plan->doors.at(door).kind.isEmpty())
+	if(!m_plan || door < 0 || door >= m_plan->doors.size() || !m_plan->doors.at(door).Passable())
 		return false;
 	QList<int> row = ButtonRow(door);
 	int most = 1 << 20;
@@ -609,8 +616,15 @@ void PlanView::paintEvent(QPaintEvent*)
 			const bool hullDoor = m_plan->Room(a) < 0 || m_plan->Room(b) < 0;
 			QPointF c[3];
 			m_plan->TriCorners(a, c);
-			// A window between rooms light blue and dashed, a balcony orange and dotted.
-			if(door.kind == "window")
+			// A window between rooms light blue and dashed, a balcony orange and dotted;
+			// an opening grey and dotted, a shield its colour and dotted, a shield
+			// door its colour and solid.
+			if(door.kind == "open")
+				p.setPen(QPen(QColor(200, 200, 200), qMax(3.0, cellPixels / 5), Qt::DotLine, Qt::FlatCap));
+			else if(door.kind == "shield" || door.kind == "shieldDoor")
+				p.setPen(QPen(m_plan->shieldColour.lighter(130), qMax(3.0, cellPixels / 5),
+						door.kind == "shield" ? Qt::DotLine : Qt::SolidLine, Qt::FlatCap));
+			else if(door.kind == "window")
 				p.setPen(QPen(QColor(150, 210, 255), qMax(3.0, cellPixels / 5), Qt::DashLine, Qt::FlatCap));
 			else if(door.kind == "balcony")
 				p.setPen(QPen(QColor(255, 170, 70), qMax(3.0, cellPixels / 5), Qt::DotLine, Qt::FlatCap));
@@ -645,7 +659,7 @@ void PlanView::paintEvent(QPaintEvent*)
 			for(const PlanDoor& other : m_plan->doors)
 				if(m_plan->DoorsJoin(door, other) && other.cx + other.cy < door.cx + door.cy)
 					firstOfRow = false;
-			if(decksUp > 0 && firstOfRow && door.kind.isEmpty() && cellPixels >= 10)
+			if(decksUp > 0 && firstOfRow && door.Passable() && cellPixels >= 10)
 			{
 				const QPointF middle = (e0 + e1) / 2.0 + QPointF(-cellPixels * .55, -cellPixels * .55);
 				const QRectF box(middle.x() - cellPixels, middle.y() - cellPixels / 2, cellPixels * 2, cellPixels);
@@ -656,7 +670,7 @@ void PlanView::paintEvent(QPaintEvent*)
 				p.drawText(box, Qt::AlignCenter, up);
 			}
 			// A door that starts open: an O beside its middle.
-			if(door.open && door.kind.isEmpty() && cellPixels >= 10)
+			if(door.open && door.HasLeaf() && cellPixels >= 10)
 			{
 				const QPointF middle = (e0 + e1) / 2.0 + QPointF(cellPixels * .55, -cellPixels * .55);
 				const QRectF box(middle.x() - cellPixels / 2, middle.y() - cellPixels / 2, cellPixels, cellPixels);
@@ -1273,7 +1287,7 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 	{
 		const int existing = m_plan->DoorAt(t.deck, t.cx, t.cy, t.k);
 		// Shift and a click on a door: place its buttons again.
-		if(!erase && existing >= 0 && (event->modifiers() & Qt::ShiftModifier) && m_plan->doors.at(existing).kind.isEmpty())
+		if(!erase && existing >= 0 && (event->modifiers() & Qt::ShiftModifier) && m_plan->doors.at(existing).HasLeaf())
 		{
 			emit AboutToChange();
 			for(int i : ButtonRow(existing))
@@ -1319,7 +1333,7 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		if(existing < 0 && !PlaceDoorInRow(t.deck, t.cx, t.cy, t.k))
 		{
 			m_doorDrag = false;
-			Notice(t, m_doorKind.isEmpty() ? "A door has to be on the edge between a room and another room, or the outside: click the "
+			Notice(t, !BetweenRoomsOnly(m_doorKind) ? "A door has to be on the edge between a room and another room, or the outside: click the "
 					"triangle of the room cell that stands on that edge." : "A window or a balcony between rooms goes on the "
 					"edge between two rooms: click the triangle of a room cell that stands on that edge.");
 		}
@@ -1965,7 +1979,7 @@ bool PlanView::PlaceDoorInRow(int deck, int cx, int cy, int side)
 		const TriRef b = m_plan->AcrossCellEdge(deck, cx, cy, side);
 		if((m_plan->Room(a) < 0 && m_plan->Room(b) < 0) || m_plan->Room(a) == m_plan->Room(b))
 			return false;
-		if(!m_doorKind.isEmpty() && (m_plan->Room(a) < 0 || m_plan->Room(b) < 0))
+		if(BetweenRoomsOnly(m_doorKind) && (m_plan->Room(a) < 0 || m_plan->Room(b) < 0))
 			return false;		// A window or a balcony goes between two rooms.
 		PlanDoor d;
 		d.deck = deck;
@@ -1977,7 +1991,7 @@ bool PlanView::PlaceDoorInRow(int deck, int cx, int cy, int side)
 		d.exit = m_doorExit;
 		d.rampRun = m_doorRampRun;
 		d.kind = m_doorKind;
-		d.open = m_doorOpen && m_doorKind.isEmpty();
+		d.open = m_doorOpen && (m_doorKind.isEmpty() || m_doorKind == "shieldDoor");
 		m_plan->doors << d;
 		return true;
 	};
@@ -2072,6 +2086,15 @@ void PlanView::DragWindow(const TriRef& w, int we)
 		nw.style = m_windowStyle;
 		m_plan->windows << nw;
 	};
+	// Once for each drag: what a screen shows and what stands in its view.
+	if(m_windowAdding && m_windowStyle == "screen" && m_plan->WindowAt(w.deck, w.cx, w.cy, w.k, we) < 0
+			&& m_screenNoticeRow != m_windowRow)
+	{
+		m_screenNoticeRow = m_windowRow;
+		Notice(w, "A screen: the room's wall is cut and the hull left whole. From inside the room looks out through "
+				"the hull; from outside nothing shows. Anything between this wall and the hull that is drawn from "
+				"inside (another room's floor or ceiling, a part of odd shape) stands in the view.");
+	}
 	apply(w, we);
 	if(m_mirror)
 	{
@@ -2290,11 +2313,12 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 		if(!(m_doorHadOne && !m_doorMoved))
 		{
 			const int placed = m_plan->DoorAt(m_doorStart.deck, m_doorStart.cx, m_doorStart.cy, m_doorStart.k);
-			if(placed >= 0 && m_plan->doors.at(placed).kind.isEmpty())
+			if(placed >= 0 && m_plan->doors.at(placed).Passable())
 			{
 				if(OfferDecksUp(placed))
 					emit PlanChanged(false);
-				StartButtons(placed);
+				if(m_plan->doors.at(placed).HasLeaf())
+					StartButtons(placed);
 			}
 		}
 		// A click on a door, not a drag from it, takes it away; with another
@@ -2305,7 +2329,7 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 		if(clicked >= 0 && m_plan->doors.at(clicked).kind != m_doorKind)
 		{
 			const PlanDoor& was = m_plan->doors.at(clicked);
-			if(!m_doorKind.isEmpty())
+			if(BetweenRoomsOnly(m_doorKind))
 			{
 				// Windows and balconies only between two rooms.
 				const TriRef b = m_plan->AcrossCellEdge(was.deck, was.cx, was.cy, was.side);
@@ -2331,7 +2355,7 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 				for(int i : rows)
 				{
 					m_plan->doors[i].kind = m_doorKind;
-					if(!m_doorKind.isEmpty())
+					if(!m_doorKind.isEmpty() && m_doorKind != "shieldDoor")
 						m_plan->doors[i].buttons.clear();
 				}
 				emit PlanChanged(false);

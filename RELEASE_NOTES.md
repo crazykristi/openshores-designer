@@ -41,6 +41,30 @@ plan file (`.json`) and what you expected help most.
   1,451 s, in 6 GB instead of 13 GB. The blueprint is the same, byte for
   byte.
 
+## Experimental in 0.4.1
+
+* **Volumes for each weapon bay and FTL drive** (Build page, System
+  volumes): one for all of them, and a row of its own for each fire control
+  and engineer station placed by hand.
+* **Openings with no door** (Rooms page, "Place openings"): an opening
+  that is always there and that everyone walks through. Drag it along a
+  whole wall to take the wall away between two rooms. In the hull, a wide
+  one takes vehicles, as a bay door does.
+* **Shields** ("Place shields"): an opening with a glowing, nearly clear
+  field of light in it, as at a docking bay. People and vehicles pass
+  through it. **Shield doors** ("Place shield doors") look the same but
+  open and close as doors do. The colour and how solid they look are on
+  the Hull page, under Shields. The game counts only real doors as hull
+  doors, so a ship whose only way in is a shield gets its warning "No hull
+  doors".
+* **Screens**: a window style (Glass: "Screen") for a room deep inside the
+  ship, such as an armoured bridge. Only the room's wall is cut; the hull
+  stays whole, with a faint glowing pane facing into the room. The game
+  draws the hull from outside only, so from inside the room looks out and
+  from outside nothing shows. Whatever lies between the wall and the hull
+  and is drawn from inside (another room's floor or ceiling, a part of odd
+  shape) stands in the view; the designer says so when a screen is placed.
+
 ## The generator (in active development)
 
 * **File > Generate** (#11, #12), `shipgen generate-plan` and the plan tool

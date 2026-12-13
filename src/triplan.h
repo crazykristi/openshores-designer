@@ -127,6 +127,11 @@ struct PlanDoor
 	// "window" for a window between two rooms (a pane from the plan's sill to
 	// its top), "balcony" for an opening above a parapet a third of the
 	// room's height. Both only between two rooms; nobody walks through them.
+	// (The user, 2026-12-13:) "open" an opening with no door, always there,
+	// that everyone walks through (the wall taken away); "shield" the same
+	// with a field of light in it (shieldColour), as at a docking bay; and
+	// "shieldDoor" a door that looks like such a field. These three also on
+	// the outside, as hull doors; a wide one takes vehicles, as a bay door.
 	QString	kind;
 	// Doors only: buttons that open and close it (the user, 2026-11-06), at
 	// most two for a row (one each side), in eighths of a cell from the grid's
@@ -142,7 +147,13 @@ struct PlanDoor
 	// "frame" cut with a window jig (a frame round it), "hull" the hull's own
 	// triangles become the glass (follows the hull) the plan's way
 	// (hullWindowGlass), or one of those ways for this window alone:
-	// "faces", "pane" or "slope" (see hullWindowGlass).
+	// "faces", "pane" or "slope" (see hullWindowGlass), or "screen" (the user,
+	// 2026-12-13): the room's wall alone is cut and the hull left whole, with
+	// a faint glowing pane facing into the room. The game draws the hull from
+	// outside only, so from inside the room looks out, as through a screen
+	// on an armoured bridge, and from outside the hull is whole. Anything
+	// between the wall and the hull that is drawn from inside stands in the
+	// view.
 	QString	style;
 	// Doors only (wall and hull doors): the state the door is in when the
 	// blueprint is built, open or closed (the user, 2026-11-17). A row takes
@@ -155,6 +166,12 @@ struct PlanDoor
 	// takes it from the door in its middle; the designer sets it for a row.
 	int		decksUp = 0;
 	bool	skip = false;		// Kept in the plan but left out of the build (Build page).
+
+	// People walk through it (a door, an opening, a shield, a shield door),
+	// so it may also lead outside; not a window or a balcony.
+	bool	Passable() const	{ return kind.isEmpty() || kind == "open" || kind == "shield" || kind == "shieldDoor"; }
+	// It has a door that opens and closes, with buttons (a door or a shield door).
+	bool	HasLeaf() const		{ return kind.isEmpty() || kind == "shieldDoor"; }
 };
 
 // A door in the floor between a cell of one deck and the same cell of the
@@ -697,6 +714,10 @@ public:
 	// Inward copies of the hull faces seen from inside through a window
 	// (windowleak.h), so the sky does not show through them.
 	bool	windowLining = true;
+	// The colour of shields (door kinds "shield" and "shieldDoor") and of
+	// the panes of "screen" windows, and how solid they look (0 to 1).
+	QColor	shieldColour = QColor(70, 160, 255);
+	double	shieldOpacity = .2;
 	// Roofs are walkways by themselves (#19): every top of the hull with no
 	// deck over it, as an area of kind "walkway" there would make it.
 	bool	roofsWalkable = true;

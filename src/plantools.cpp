@@ -441,8 +441,11 @@ QJsonArray PlanToolDefinitions()
 		p["deck"] = DeckProp("The deck, where the rooms meet on more than one.");
 		p["width"] = Prop("integer", "Cells wide (1 if left out; 2 or more for a wide door or a vehicle bay door).");
 		p["side"] = Choice({ "fore", "aft", "port", "starboard" }, "Which wall of 'from' it goes in, if it matters.");
-		p["kind"] = Choice({ "door", "window", "balcony" }, "Between two rooms only: a window (nobody walks through) or an "
-						   "opening above a low parapet. A door if left out.");
+		p["kind"] = Choice({ "door", "window", "balcony", "open", "shield", "shieldDoor" }, "A door if left out. Between "
+						   "two rooms only: a window (nobody walks through) or a balcony (an opening above a low parapet). "
+						   "Also through the hull: open (no door, always there, everyone walks through; as wide as the "
+						   "wall takes the wall away), shield (the same with a glowing field of light in it, as at a "
+						   "docking bay) or shieldDoor (a door that looks like such a field).");
 		p["open"] = Prop("boolean", "The door is open when the blueprint is built.");
 		p["exit"] = Choice({ "auto", "ladder", "ramp", "none" }, "Hull doors: the way down to the ground (none: a docking door).");
 		p["decksUp"] = Prop("integer", "How many decks above its own the door reaches up through (0 for one deck): a tall "
@@ -457,6 +460,10 @@ QJsonArray PlanToolDefinitions()
 		p["side"] = Choice({ "fore", "aft", "port", "starboard", "any" }, "Which outer wall; the longest one with any.");
 		p["length"] = Prop("integer", "Cells long (2 if left out).");
 		p["deck"] = DeckProp("The deck, for a room on more than one.");
+		p["style"] = Choice({ "window", "screen" }, "A window if left out. A screen: only the room's wall is cut and the "
+							"hull left whole, with a faint glowing pane facing in; from inside the room looks out through "
+							"the hull (the game draws it from outside only), from outside nothing shows. Whatever lies "
+							"between the wall and the hull can stand in the view.");
 		tools << Tool("add_window", "Puts a window in an outer wall of a room (a wall with no room beyond it).", p, { "room" });
 	}
 	{
@@ -1482,9 +1489,9 @@ PlanToolResult AddDoor(TriPlan& plan, const QJsonObject& args)
 	QString kind = StrArg(args, "kind");
 	if(kind == "door")
 		kind.clear();
-	if(!kind.isEmpty() && kind != "window" && kind != "balcony")
-		throw Fail{ "kind is door, window or balcony." };
-	if(!kind.isEmpty() && outside)
+	if(!kind.isEmpty() && kind != "window" && kind != "balcony" && kind != "open" && kind != "shield" && kind != "shieldDoor")
+		throw Fail{ "kind is door, window, balcony, open, shield or shieldDoor." };
+	if((kind == "window" || kind == "balcony") && outside)
 		throw Fail{ "A window or balcony door goes between two rooms; for a window in the hull use add_window." };
 	const int width = qMax(1, IntArg(args, "width", 1));
 	const QString exit = StrArg(args, "exit");
@@ -1559,7 +1566,7 @@ PlanToolResult AddDoor(TriPlan& plan, const QJsonObject& args)
 		door.side = e.side;
 		door.row = row;
 		door.kind = kind;
-		door.open = BoolArg(args, "open", false) && kind.isEmpty();
+		door.open = BoolArg(args, "open", false) && (kind.isEmpty() || kind == "shieldDoor");
 		if(outside && !exit.isEmpty())
 			door.exit = exit;
 		plan.doors << door;
@@ -1646,14 +1653,17 @@ PlanToolResult AddWindow(TriPlan& plan, const QJsonObject& args)
 		w.side = e.side;
 		w.edge = 0;
 		w.row = row;
+		if(StrArg(args, "style") == "screen")
+			w.style = "screen";
 		plan.windows << w;
 	}
 	const Edge& first = run.at(start);
 	PlanToolResult res;
 	res.changed = true;
 	res.deck = first.deck;
-	res.text = QString("Put a window %1 cell%2 long in the %3 wall of %4 on deck %5, from cell %6,%7.").arg(n).arg(n == 1 ? "" : "s")
-			.arg(SideName(first.side)).arg(RoomName(plan, room)).arg(first.deck + 1).arg(first.cx).arg(first.cy);
+	res.text = QString("Put a %8 %1 cell%2 long in the %3 wall of %4 on deck %5, from cell %6,%7.").arg(n).arg(n == 1 ? "" : "s")
+			.arg(SideName(first.side)).arg(RoomName(plan, room)).arg(first.deck + 1).arg(first.cx).arg(first.cy)
+			.arg(StrArg(args, "style") == "screen" ? "screen" : "window");
 	return res;
 }
 
@@ -2766,7 +2776,7 @@ QString CheckPlan(const TriPlan& plan)
 	};
 	for(const PlanDoor& d : plan.doors)
 	{
-		if(d.skip || !d.kind.isEmpty())
+		if(d.skip || !d.Passable())
 			continue;
 		const int a = plan.Room(TriRef(d.deck, d.cx, d.cy, d.side));
 		const int b = plan.Room(plan.AcrossCellEdge(d.deck, d.cx, d.cy, d.side));

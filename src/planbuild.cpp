@@ -11010,7 +11010,10 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	QList<quint16> openDoors;						// Doors that start open (PlanDoor::open, PlanHatch::open).
 	// Doors built as doors and made into something else at the end
 	// (PlanDoor::kind "open", "shield", "shieldDoor"): door part, kind, room.
-	struct SpecialDoor { quint16 door; QString kind; QString group; };
+	// paneMn/paneMx: the opening in the wall the door was drawn on, as a box
+	// thin across the wall, where a shield's pane goes (the door part's own
+	// extents take in its empty open state, at the ship's origin).
+	struct SpecialDoor { quint16 door; QString kind; QString group; AuPoint paneMn, paneMx; };
 	QList<SpecialDoor> specialDoors;
 	// Tall hull doors: the opening, reaching a little into the room, and the
 	// room meshes of every deck it passes, cut again once the decks are joined.
@@ -11326,7 +11329,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			else if(door.open && !noDoor)
 				openDoors << doorId;
 			if(!special.isEmpty())
-				specialDoors << SpecialDoor{ doorId, special, ra->group };
+				specialDoors << SpecialDoor{ doorId, special, ra->group, mn, mx };
 			else if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
 				texturedDoors << qMakePair(doorId, door.tex >= 0 ? door.tex : plan.doorTex);
 			// Between two rooms with no gravity, the doorway has none either.
@@ -11572,7 +11575,15 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		if(lift)
 			liftDoors.insert(doorId, qMakePair(lift, QString("Outside")));
 		if(!special.isEmpty())
-			specialDoors << SpecialDoor{ doorId, special, room->group };
+		{
+			// The pane on the room's wall, over the doorway's width and height.
+			AuPoint pmn = mn, pmx = mx;
+			if(xWall)
+				pmn.x = pmx.x = roomWall - sgn * .1;
+			else
+				pmn.y = pmx.y = roomWall - sgn * .1;
+			specialDoors << SpecialDoor{ doorId, special, room->group, pmn, pmx };
+		}
 		else if((door.tex >= 0 ? door.tex : plan.doorTex) >= 0)
 			texturedDoors << qMakePair(doorId, door.tex >= 0 ? door.tex : plan.doorTex);
 		// A ramp down to the ground where the door is low enough, as at the
@@ -13535,7 +13546,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				continue;
 			}
 			++opened;
-			if(sd.kind == "shield" && AddShieldPane(*design, mn, mx, plan.shieldColour, opacity, "Shield"))
+			if(sd.kind == "shield" && AddShieldPane(*design, sd.paneMn, sd.paneMx, plan.shieldColour, opacity, "Shield"))
 				++shields;
 		}
 		if(opened || shieldDoors)

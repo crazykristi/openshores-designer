@@ -2031,7 +2031,17 @@ PY
 	"$SHIPGEN" plan-tool "$WORK/plan/shield.json" add_label '{"text": "TEST: SCREENS", "room": "Bridge 1"}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/plan/shield.json" --out "$WORK/plan/shield.SoH" > "$WORK/plan/shield.txt" 2>&1
 	"$SHIPGEN" inspect "$WORK/plan/shield.SoH" > "$WORK/plan/shield.parts" 2>&1
+	"$SHIPGEN" parts "$WORK/plan/shield.SoH" > "$WORK/plan/shield.list" 2>&1
+	# The shield's pane covers its doorway in the wall and no more (the
+	# door's empty open state once stretched it to the ship's origin: the
+	# user's Morrigan, 2026-12-14): flat across the wall, a door wide and high.
 	if grep -q '^Errors (0):' "$WORK/plan/shield.txt" &&
+			python3 -c "
+import re, sys
+r = [l for l in open(sys.argv[1]) if 'Decal' in l and '[Shield]' in l]
+b = [tuple(map(float, re.search(k + r' (-?[0-9.]+)\.\.(-?[0-9.]+)', r[0]).groups())) for k in 'xyz'] if len(r) == 1 else []
+s = sorted(hi - lo for lo, hi in b)
+sys.exit(0 if b and s[0] < .01 and s[1] <= 12 and s[2] <= 12 else 1)" "$WORK/plan/shield.list" &&
 			grep -qE '^Openings *: 2 \(1 with a shield\), shield doors 1' "$WORK/plan/shield.txt" &&
 			grep -qE '^Screens *: [1-9]' "$WORK/plan/shield.txt" && grep -q ' 2 sign(s) of the plan.s own' "$WORK/plan/shield.txt" &&
 			grep -qE '^  Automatic Door: 1 ' "$WORK/plan/shield.parts" && ! grep -qE '^  Window: ' "$WORK/plan/shield.parts" &&
@@ -2041,7 +2051,7 @@ PY
 	else
 		fail=$((fail+1))
 		echo "  FAIL  openings, shields, shield doors and screens"
-		grep -E 'Errors|Warning|Openings|Screens' "$WORK/plan/shield.txt"; grep -E '^  (Automatic Door|Door|Window):' "$WORK/plan/shield.parts"
+		grep -E 'Errors|Warning|Openings|Screens' "$WORK/plan/shield.txt"; grep -E '^  (Automatic Door|Door|Window):' "$WORK/plan/shield.parts"; grep 'Shield\]' "$WORK/plan/shield.list"
 	fi
 	# Building pieces (#24): domes, spires, crystals, columns, arches, roofs,
 	# a vault and a strip, all hull parts; saved and loaded in the plan; the

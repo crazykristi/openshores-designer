@@ -59,6 +59,8 @@ public:
 			StationMode, BerthMode, PadMode, PathMode,
 			// Building mode: more parking, ground areas and props.
 			RocketParkingMode, WaterParkingMode, AreaMode, PropMode,
+			// Building pieces (#24): domes, spires, columns, arches, roofs and the like.
+			PieceMode,
 			// A generic vehicle spot for the vehicle SetParkingVehicle picked.
 			VehicleParkingMode,
 			// Space vehicle launchers and recovery runways (PlanParking).
@@ -104,6 +106,19 @@ public:
 	// (PlanProp::kind) the tools put in from now on.
 	void	SetAreaKind(const QString& kind) { m_areaKind = kind; update(); }
 	void	SetPropKind(const QString& kind) { m_propKind = kind; update(); }
+	// The kind of building piece (PlanPiece) the piece tool puts in from now
+	// on, with its shape and style ("" for the kind's first), its paint (a
+	// palette entry) and its tint (-1 for its own).
+	void	SetPiece(const QString& kind, const QString& shape, const QString& style, int paint, int tint)
+	{
+		m_pieceKind = kind;
+		m_pieceShape = shape;
+		m_pieceStyle = style;
+		m_piecePaint = paint;
+		m_pieceTint = tint;
+		m_pieceDrag = false;
+		update();
+	}
 	void	SetParkingVehicle(const QString& key) { m_parkingVehicle = key; update(); }	// PlanVehicles' key.
 	void	SetMarking(int marking, double widthFeet) { m_marking = marking; m_markingFeet = widthFeet; }	// PlanEmitter::marking.
 
@@ -164,9 +179,16 @@ private:
 	}
 	int		AreaAt(const QPointF& world) const;		// Index in areas on this deck, -1 if none.
 	int		PropAt(const QPointF& world) const;		// Index in props on this deck, -1 if none.
+	int		PieceAt(const QPointF& cells) const;	// Index in pieces on this deck, -1 if none.
+	QPointF	PieceSnap(const QPointF& cells, bool wholeCells) const;
+	void	PaintPieces(QPainter& p, double cellPixels);
 	void	PaintGround(QPainter& p, double cellPixels);
 	QString		m_areaKind = "field";
 	QString		m_propKind = "tree";
+	QString		m_pieceKind = "dome", m_pieceShape, m_pieceStyle;
+	int			m_piecePaint = 0, m_pieceTint = -1;
+	bool		m_pieceDrag = false;
+	QPointF		m_pieceA, m_pieceB;		// In cells.
 	QString		m_parkingVehicle = "SUV";
 	bool		m_areaDrag = false;
 	int			m_areaX0 = 0, m_areaY0 = 0, m_areaX1 = 0, m_areaY1 = 0;

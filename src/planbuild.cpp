@@ -9,6 +9,7 @@
 #include "stats.h"
 #include "proctex.h"
 #include "paint.h"
+#include "pieces.h"
 #include "decal.h"
 #include "lights.h"
 #include "interiorstyle.h"
@@ -1813,11 +1814,19 @@ void RoomHeights(const TriPlan& plan, int deck, double& z0, double& z1)
 	z1 = plan.DeckFloor(deck) + plan.deckFeet - plan.floorFeet / 2;
 }
 
+static void ApplyPaintEntry(AuScFace& face, const PlanPaint& p);
+
 void ApplyPaint(AuScFace& face, const TriPlan& plan, int paint)
 {
 	if(paint < 0 || paint >= plan.palette.size())
 		paint = 0;
-	const PlanPaint& p = plan.palette.at(paint);
+	ApplyPaintEntry(face, plan.palette.at(paint));
+}
+
+// A palette entry's paint and finish on a face (also for entries made up, the
+// glass and crystal of the building pieces).
+static void ApplyPaintEntry(AuScFace& face, const PlanPaint& p)
+{
 	// A textured colour: the texture's slot, with as much of the colour over
 	// it as 'tint' says (the paint's alpha is how much of it the game mixes in).
 	const int tintAlpha = p.slot >= 0 ? qRound(qBound(0.f, p.tint, 1.f) * 255) : 255;
@@ -7331,6 +7340,11 @@ static QString SeamKey(const AuPoint& p)
 PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 {
 	PlanHull out;
+	// The building pieces (#24) are hull too and count against the budget:
+	// what they take (at the detail the build uses, PieceLod) is not left for
+	// the hull, though never more than two thirds of it.
+	const int pieceFaces = PieceFaceBudget(plan);
+	const int faceBudget = pieceFaces > 0 ? qMax(plan.maxFaces / 3, plan.maxFaces - pieceFaces) : plan.maxFaces;
 	QSet<int> liveryPaints;		// Their edges are held still (PlanPaint::livery).
 	for(int i = 0; i < plan.palette.size(); ++i)
 		if(plan.palette.at(i).livery)
@@ -7733,9 +7747,9 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 
 	DumpHull(mesh, "merged");
 	const int merged = mesh.Faces();
-	if(mesh.Faces() > plan.maxFaces)
-		tell(QString("Simplifying %1 faces to %2").arg(mesh.Faces()).arg(plan.maxFaces));
-	if(mesh.Faces() > plan.maxFaces)
+	if(mesh.Faces() > faceBudget)
+		tell(QString("Simplifying %1 faces to %2").arg(mesh.Faces()).arg(faceBudget));
+	if(mesh.Faces() > faceBudget)
 	{
 		QVector<double> inward = inwardFor(mesh);
 		// Bigger ships may move further: the limit grows in steps up to one
@@ -7765,14 +7779,14 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 			fprintf(stderr, "before decimate: %s inward %g\n", qPrintable(checksum(mesh)),
 					std::accumulate(inward.begin(), inward.end(), 0.0));
-		tell(QString("Simplifying %1 faces to %2 (the longest step on a big hull)").arg(mesh.Faces()).arg(plan.maxFaces));
+		tell(QString("Simplifying %1 faces to %2 (the longest step on a big hull)").arg(mesh.Faces()).arg(faceBudget));
 		const QVector<bool> held = heldOf(mesh);
-		DecimateHull(mesh, plan.maxFaces, inward, moves, &used, 0, 0, regions, &liveryPaints, &held);
+		DecimateHull(mesh, faceBudget, inward, moves, &used, 0, 0, regions, &liveryPaints, &held);
 		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 			fprintf(stderr, "after decimate: %s\n", qPrintable(checksum(mesh)));
 		out.notes << QString("The hull had %1 faces after the flat areas were merged, more than the budget of %2; "
 							 "simplified to %3 (moving the surface at most %4 ft, and keeping %5 ft of wall round "
-							 "the rooms).").arg(merged).arg(plan.maxFaces).arg(mesh.Faces()).arg(used, 0, 'f', 1)
+							 "the rooms).").arg(merged).arg(faceBudget).arg(mesh.Faces()).arg(used, 0, 'f', 1)
 							 .arg(wall, 0, 'f', 1);
 		out.thinned = true;
 	}
@@ -7811,7 +7825,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	for(const auto& step : kSteps)
 	{
 		tell(QString("Merging nearly flat areas: %1 faces").arg(mesh.Faces()));
-		if(mesh.Faces() <= plan.maxFaces)
+		if(mesh.Faces() <= faceBudget)
 			break;
 		const QVector<bool> held = heldOf(mesh);
 		CollapseFlat(mesh, step[0], step[1], false, &held);
@@ -7822,11 +7836,11 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		out.thinned = true;
 		out.notes << QString("The hull still had %1 faces, more than the budget of %2. "
 							 "Nearly flat areas were merged too (up to %3 degrees), which leaves %4.")
-						 .arg(simplified).arg(plan.maxFaces).arg(usedAngle).arg(mesh.Faces());
+						 .arg(simplified).arg(faceBudget).arg(usedAngle).arg(mesh.Faces());
 	}
-	if(mesh.Faces() > plan.maxFaces)
+	if(mesh.Faces() > faceBudget)
 		out.notes << QString("The hull still has %1 faces, more than the budget of %2. Less smoothing, a bigger cell "
-							 "or a smaller ship would bring it down.").arg(mesh.Faces()).arg(plan.maxFaces);
+							 "or a smaller ship would bring it down.").arg(mesh.Faces()).arg(faceBudget);
 	if(regions > 0)
 		for(int& p : mesh.paint)
 			p /= regions;		// The panel out of the paint index again.
@@ -8191,6 +8205,136 @@ static double SurfaceBelow(const AuScTriList& hullTris, double x, double y, doub
 			best = d;
 	}
 	return best >= 0 && fromZ - best > 0 ? fromZ - best : 0.0;
+}
+
+// Building pieces (#24, pieces.h): domes, spires, crystals, columns, arches,
+// roofs, glass vaults and light strips, put on the shaped hull ('hullTris', plan
+// space like the rest) or the ground. Each one stands where people would stand
+// on its deck there (the hull's top under it, else the ground or the deck's
+// floor, as the walkways do). All of them are hull parts, in the group
+// "Piece", because the game takes no mesh part outside the hull.
+static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, PlanBuildReport& report)
+{
+	if(plan.pieces.isEmpty())
+		return;
+	const int lod = PieceLod(plan);
+	double hullBottom = 1e30;
+	for(const AuScTri& t : hullTris)
+		hullBottom = qMin(hullBottom, qMin(double(t.V0().z), qMin(double(t.V1().z), double(t.V2().z))));
+	if(hullBottom > 1e29)
+		hullBottom = 0;
+	const double skin = qMax(0.0, plan.skinFeet);
+	auto standAt = [&](int d, double x, double y) {
+		const double fromZ = plan.DeckFloor(d) + plan.deckFeet * 0.6;
+		const AuPoint from(x, y, fromZ), down(0, 0, -1);
+		double best = -1;
+		for(const AuScTri& t : hullTris)
+		{
+			const double dist = RayHitsTriangle(from, down, AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()));
+			if(dist >= 0 && (best < 0 || dist < best))
+				best = dist;
+		}
+		if(best >= 0 && fromZ - best >= plan.DeckFloor(d) - plan.deckFeet * 0.5)
+			return fromZ - best;
+		return (plan.IsBuilding() && d == 0) ? hullBottom : plan.DeckFloor(d) + skin;
+	};
+	auto addPart = [&](AuScFaceList& faces, const std::function<void(AuScFace&)>& finish, const QString& group) {
+		if(faces.isEmpty())
+			return 0;
+		for(AuScFace* f : faces)
+			finish(*f);
+		AuScHull part;
+		part.AddFaces(faces);
+		part.SetGroupName(group);
+		return part.IsValid() && design.Parts().AddPart(part) ? int(faces.size()) : 0;
+	};
+	// The glass, crystal and light have a finish of their own: translucent or
+	// lit, softly, with no effect on them (the user, 2026-12-14: calm, nothing
+	// that flashes). A tint takes its colour from a palette entry.
+	auto made = [&](const PlanPiece& p, const char* what) {
+		PlanPaint c;
+		c.colour = QString(what) == "crystal" ? QColor(150, 225, 255) : QString(what) == "light" ? QColor(255, 236, 190)
+				: QColor(190, 225, 235);
+		if(p.tint >= 0 && p.tint < plan.palette.size())
+		{
+			c.colour = plan.palette.at(p.tint).colour;
+			c.theme = plan.palette.at(p.tint).theme;
+		}
+		if(QString(what) == "glass")
+		{
+			c.opacity = .45f;
+			c.selfLit = .2f;
+			c.shine = 80;
+			c.reflect = .6f;
+		}
+		else if(QString(what) == "crystal")
+		{
+			c.opacity = .6f;
+			c.selfLit = .5f;
+			c.shine = 100;
+			c.reflect = 1.f;
+			c.glow = c.colour.darker(170);
+		}
+		else
+		{
+			c.selfLit = 1.f;
+			c.glow = c.colour;
+		}
+		return c;
+	};
+	QMap<QString, int> kinds;
+	int faces = 0, skipped = 0;
+	for(const PlanPiece& raw : plan.pieces)
+	{
+		if(raw.skip)
+			continue;
+		const QString why = PieceProblem(plan, raw);
+		if(!why.isEmpty() || raw.deck < 0 || raw.deck >= plan.Decks())
+		{
+			report.warnings << QString("A building piece was left out: %1.").arg(why.isEmpty() ? "its deck is not in the plan" : why);
+			++skipped;
+			continue;
+		}
+		const PlanPiece p = PieceFilled(plan, raw);
+		// Where it stands: the highest ground among its middle and corners.
+		QList<QPointF> spots;
+		const QPointF a = plan.CellPointToWorld(p.x, p.y), b = plan.CellPointToWorld(p.x2, p.y2);
+		spots << a;
+		if(PiecePickOf(p) == PickLine)
+			spots << b << (a + b) / 2;
+		else if(PiecePickOf(p) == PickRect)
+			spots << b << QPointF(a.x(), b.y()) << QPointF(b.x(), a.y()) << (a + b) / 2;
+		double z = -1e30;
+		for(const QPointF& q : spots)
+			z = qMax(z, standAt(p.deck, q.x(), q.y()));
+		PieceFaces pf = MakePiece(plan, p, z, lod);
+		int n = addPart(pf.structure, [&](AuScFace& f) { ApplyPaint(f, plan, p.paint); }, "Piece");
+		for(const char* what : { "glass", "crystal", "light" })
+		{
+			AuScFaceList& list = QString(what) == "glass" ? pf.glass : QString(what) == "crystal" ? pf.crystal : pf.light;
+			const PlanPaint paint = made(p, what);
+			n += addPart(list, [&](AuScFace& f) { ApplyPaintEntry(f, paint); }, "Piece");
+		}
+		if(!n)
+		{
+			report.warnings << QString("The engine did not take a %1 on deck %2.").arg(p.kind).arg(p.deck + 1);
+			continue;
+		}
+		++report.pieces;
+		faces += n;
+		kinds[p.kind] += 1;
+	}
+	report.pieceFaces = faces;
+	if(!report.pieces)
+		return;
+	QStringList list;
+	for(auto it = kinds.constBegin(); it != kinds.constEnd(); ++it)
+		list << QString("%1 %2").arg(it.value()).arg(it.key());
+	report.notes << QString("Building pieces (experimental): %1 (%2 faces, hull parts; detail %3 of 2).")
+			.arg(list.join(", ")).arg(faces).arg(lod);
+	if(plan.maxFaces > 0 && faces > plan.maxFaces / 3)
+		report.warnings << QString("The building pieces take %1 faces, more than a third of the face budget of %2: "
+								   "fewer or smaller ones leave the hull more.").arg(faces).arg(plan.maxFaces);
 }
 
 // Walkways (#19): outdoors where people may walk. The game carries nobody
@@ -13261,6 +13405,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 
 	// Walkways outdoors (#19), on the shaped hull.
 	AddWalkways(*design, plan, hull.tris, report);
+	AddPieces(*design, plan, hull.tris, report);
 
 	// A building (building mode): it stands on the ground, centred on the
 	// origin, and the building generator furnishes it from the plan's brief

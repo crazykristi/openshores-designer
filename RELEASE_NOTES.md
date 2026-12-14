@@ -67,6 +67,17 @@ plan file (`.json`) and what you expected help most.
 * **Signs with your own words** (plan `labels`, plan tool `add_label`): on
   the nearest free wall of a room, in the style of the direction signs.
   Test ships use them to point out what to try.
+* **Building pieces** (#24; Rooms page, "Place building pieces"; plan
+  `pieces`, plan tool `add_piece`): glass domes (full, half or saucer;
+  solid, or with iron ribs), spires and crystal shards (translucent, softly
+  lit, never flashing), columns, colonnades (a row or a ring), arches (one,
+  or an arcade), pitched, hipped and mansard roofs, glass vaults with iron
+  ribs, and strips of light. Click or drag to place; the structure takes a
+  palette paint, the glass and crystal a tint. They are hull parts, so they
+  stand outside the hull where the game refuses other parts, and they block.
+  They count against the face budget: a third of it at most, the rest of
+  the pieces' detail is thinned first, then the hull's. The build report
+  has a line for them.
 
 ## The generator (in active development)
 

@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "planview.h"
+#include "pieces.h"
 #include "names.h"
 
 #include <QHash>
@@ -70,6 +71,7 @@ void PlanView::SetMode(Mode mode)
 	if(mode != m_mode && m_buttonDoor >= 0)
 		StopButtons();
 	m_pathDrag = false;
+	m_pieceDrag = false;
 	m_mode = mode;
 	update();
 }
@@ -1128,6 +1130,7 @@ void PlanView::paintEvent(QPaintEvent*)
 
 		// Stations, berths, pads and paths placed by hand (Crew step).
 		PaintGround(p, cellPixels);
+		PaintPieces(p, cellPixels);
 		PaintCrew(p, cellPixels);
 
 		// Room names in the middle of each room.
@@ -1485,6 +1488,33 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		m_areaX1 = m_areaX0;
 		m_areaY1 = m_areaY0;
 		m_areaDrag = true;
+		update();
+		return;
+	}
+	if(m_mode == PieceMode)
+	{
+		// A click on a piece (or its end or corner) takes it away; the right
+		// button on one too. Otherwise a drag puts one in: from its point (the
+		// middle of a dome, the foot of a spire) out to its radius, from one end
+		// of a line to the other, or from one corner of a rectangle to the
+		// other; a click puts in a point piece or one of the default size.
+		const QPointF c = ToCells(ToWorld(event->pos()));
+		const int under = PieceAt(c);
+		if(under >= 0)
+		{
+			emit AboutToChange();
+			m_plan->pieces.removeAt(under);
+			emit PlanChanged(false);
+			update();
+			return;
+		}
+		if(erase)
+			return;
+		PlanPiece probe;
+		probe.kind = m_pieceKind;
+		probe.shape = m_pieceShape;
+		m_pieceA = m_pieceB = PieceSnap(c, PiecePickOf(probe) == PickRect);
+		m_pieceDrag = true;
 		update();
 		return;
 	}
@@ -2171,10 +2201,17 @@ void PlanView::mouseMoveEvent(QMouseEvent* event)
 			update();
 		return;		// The hint about the buttons stays in the status bar.
 	}
-	if(IsParkingMode() || m_mode == AreaMode || m_mode == PropMode || CrewMode())
+	if(IsParkingMode() || m_mode == AreaMode || m_mode == PropMode || m_mode == PieceMode || CrewMode())
 	{
 		m_hovering = true;
 		m_hoverWorld = ToWorld(event->pos());
+		if(m_pieceDrag)
+		{
+			PlanPiece probe;
+			probe.kind = m_pieceKind;
+			probe.shape = m_pieceShape;
+			m_pieceB = PieceSnap(ToCells(m_hoverWorld), PiecePickOf(probe) == PickRect);
+		}
 		if(m_areaDrag)
 			NearestCorner(m_hoverWorld, m_areaX1, m_areaY1, SiteBeyond());
 		if(m_pathDrag)
@@ -2230,6 +2267,51 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 				}
 				emit PlanChanged(false);
 			}
+		}
+		update();
+		return;
+	}
+	if(m_pieceDrag)
+	{
+		m_pieceDrag = false;
+		PlanPiece pc;
+		pc.deck = m_deck;
+		pc.kind = m_pieceKind;
+		pc.shape = m_pieceShape;
+		pc.style = m_pieceStyle;
+		pc.paint = m_piecePaint;
+		pc.tint = m_pieceTint;
+		pc.x = m_pieceA.x();
+		pc.y = m_pieceA.y();
+		const double length = QLineF(m_pieceA, m_pieceB).length();
+		const PiecePick pick = PiecePickOf(pc);
+		if(pick == PickRadius && length >= .4)
+			pc.size = qMax(.5, qRound(length * 2) / 2.0);
+		else if(pick == PickLine || pick == PickRect)
+		{
+			pc.x2 = m_pieceB.x();
+			pc.y2 = m_pieceB.y();
+		}
+		const QString why = PieceProblem(*m_plan, pc);
+		if(m_pieceA.x() < 0 || m_pieceA.y() < 0 || m_pieceA.x() > m_plan->Width() || m_pieceA.y() > m_plan->Depth())
+			emit Hover("A piece goes on the grid.");
+		else if(!why.isEmpty())
+			emit Hover(QString("Not placed: %1. Drag %2.").arg(why).arg(pick == PickRect ? "from one corner to the other"
+					: "from one end to the other"));
+		else
+		{
+			emit AboutToChange();
+			m_plan->pieces << PieceFilled(*m_plan, pc);
+			// The other side too, when mirroring and off the middle line.
+			const double mid = m_plan->Depth() / 2.0;
+			if(m_mirror && qAbs((pc.y + (pick == PickLine || pick == PickRect ? pc.y2 : pc.y)) / 2 - mid) > .3)
+			{
+				PlanPiece twin = m_plan->pieces.last();
+				twin.y = m_plan->Depth() - twin.y;
+				twin.y2 = twin.y2 != 0 || pick == PickLine || pick == PickRect ? m_plan->Depth() - twin.y2 : 0;
+				m_plan->pieces << twin;
+			}
+			emit PlanChanged(false);
 		}
 		update();
 		return;
@@ -3059,6 +3141,144 @@ int PlanView::PropAt(const QPointF& world) const
 		}
 	}
 	return best;
+}
+
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+// Building pieces (#24).
+
+QPointF PlanView::PieceSnap(const QPointF& cells, bool wholeCells) const
+{
+	const double step = wholeCells ? 1.0 : .5;
+	return QPointF(qRound(cells.x() / step) * step, qRound(cells.y() / step) * step);
+}
+
+// The piece whose point, end or corner (or middle) is near the cell point
+// 'c', the last one placed first.
+int PlanView::PieceAt(const QPointF& c) const
+{
+	if(!m_plan)
+		return -1;
+	for(int i = m_plan->pieces.size() - 1; i >= 0; --i)
+	{
+		const PlanPiece& pc = m_plan->pieces.at(i);
+		if(pc.deck != m_deck)
+			continue;
+		QList<QPointF> handles;
+		handles << QPointF(pc.x, pc.y);
+		const PiecePick pick = PiecePickOf(pc);
+		if(pick == PickLine || pick == PickRect)
+			handles << QPointF(pc.x2, pc.y2) << QPointF((pc.x + pc.x2) / 2, (pc.y + pc.y2) / 2);
+		if(pick == PickRect)
+			handles << QPointF(pc.x, pc.y2) << QPointF(pc.x2, pc.y);
+		for(const QPointF& h : handles)
+			if(QLineF(c, h).length() < .6)
+				return i;
+	}
+	return -1;
+}
+
+void PlanView::PaintPieces(QPainter& p, double cellPixels)
+{
+	if(!m_plan)
+		return;
+	auto colourOf = [](const QString& kind) {
+		if(kind == "dome" || kind == "frame")	return QColor(120, 200, 235);
+		if(kind == "spire" || kind == "crystal")	return QColor(170, 150, 255);
+		if(kind == "strip")						return QColor(255, 225, 140);
+		if(kind == "roof")						return QColor(200, 120, 90);
+		return QColor(215, 205, 185);			// Columns and arches.
+	};
+	auto at = [this](double x, double y) { return ToScreen(m_plan->CellPointToWorld(x, y)); };
+	auto draw = [&](const PlanPiece& raw, bool ghost) {
+		const PlanPiece pc = PieceFilled(*m_plan, raw);
+		const QColor c = colourOf(pc.kind);
+		QColor fill = c;
+		fill.setAlpha(ghost ? 40 : 70);
+		p.setPen(QPen(c, qMax(1.5, cellPixels / 12), ghost ? Qt::DashLine : Qt::SolidLine));
+		p.setBrush(fill);
+		const QPointF a = at(pc.x, pc.y), b = at(pc.x2, pc.y2);
+		QString letter = pc.kind.left(1).toUpper();
+		switch(PiecePickOf(pc))
+		{
+		case PickRect:
+			p.drawRect(QRectF(a, b).normalized());
+			if(pc.kind == "roof" || pc.kind == "frame")
+			{
+				// The ridge and the ribs' direction.
+				const QRectF r = QRectF(a, b).normalized();
+				p.drawLine(r.width() >= r.height() ? QPointF(r.left(), r.center().y()) : QPointF(r.center().x(), r.top()),
+						r.width() >= r.height() ? QPointF(r.right(), r.center().y()) : QPointF(r.center().x(), r.bottom()));
+			}
+			p.setBrush(Qt::NoBrush);
+			p.drawText(QRectF(a, b).normalized(), Qt::AlignCenter, pc.kind + (pc.shape.isEmpty() ? QString() : " - " + pc.shape));
+			break;
+		case PickLine:
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(c, qMax(2.0, cellPixels / 6), ghost ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
+			p.drawLine(a, b);
+			p.setPen(QPen(c.darker(150), 1.5));
+			p.setBrush(fill);
+			p.drawEllipse(a, qMax(3.0, cellPixels * .2), qMax(3.0, cellPixels * .2));
+			p.drawEllipse(b, qMax(3.0, cellPixels * .2), qMax(3.0, cellPixels * .2));
+			p.setPen(c);
+			p.drawText(QRectF((a + b).x() / 2 - 60, (a + b).y() / 2 - 20, 120, 18), Qt::AlignCenter, pc.kind);
+			break;
+		case PickRadius:
+		{
+			const double r = qMax(4.0, cellPixels * (pc.kind == "colonnade" || pc.kind == "dome" ? pc.size : qMax(.4, pc.size)));
+			p.drawEllipse(a, r, r);
+			p.setBrush(Qt::NoBrush);
+			p.setPen(Qt::black);
+			p.drawText(QRectF(a.x() - r, a.y() - 9, 2 * r, 18), Qt::AlignCenter, letter);
+			break;
+		}
+		default:
+		{
+			const double r = qMax(4.0, cellPixels * .3);
+			p.drawEllipse(a, r, r);
+			p.setBrush(Qt::NoBrush);
+			p.setPen(Qt::black);
+			p.drawText(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r), Qt::AlignCenter, letter);
+		}
+		}
+		p.setBrush(Qt::NoBrush);
+	};
+	for(const PlanPiece& pc : m_plan->pieces)
+		if(pc.deck == m_deck)
+			draw(pc, false);
+	if(m_pieceDrag)
+	{
+		PlanPiece pc;
+		pc.deck = m_deck;
+		pc.kind = m_pieceKind;
+		pc.shape = m_pieceShape;
+		pc.style = m_pieceStyle;
+		pc.x = m_pieceA.x();
+		pc.y = m_pieceA.y();
+		const PiecePick pick = PiecePickOf(pc);
+		const double length = QLineF(m_pieceA, m_pieceB).length();
+		if(pick == PickRadius && length >= .4)
+			pc.size = qMax(.5, qRound(length * 2) / 2.0);
+		else if(pick == PickLine || pick == PickRect)
+		{
+			pc.x2 = m_pieceB.x();
+			pc.y2 = m_pieceB.y();
+		}
+		draw(pc, true);
+	}
+	else if(m_mode == PieceMode && m_hovering)
+	{
+		const QPointF c = ToCells(m_hoverWorld);
+		const bool over = PieceAt(c) >= 0;
+		p.setPen(QPen(over ? QColor(255, 160, 60) : QColor(90, 230, 120), 1.5));
+		p.setBrush(Qt::NoBrush);
+		p.drawEllipse(m_hoverWorld.isNull() ? QPointF() : ToScreen(m_hoverWorld), qMax(4.0, cellPixels * .4), qMax(4.0, cellPixels * .4));
+		p.setPen(over ? QColor(255, 160, 60) : QColor(90, 230, 120));
+		p.drawText(QRectF(ToScreen(m_hoverWorld).x() - 250, ToScreen(m_hoverWorld).y() + cellPixels * .6 + 8, 500, 20),
+				Qt::AlignHCenter | Qt::AlignTop, over ? "click takes this away"
+				: "click or drag to place (a piece's size is set by the drag)");
+	}
 }
 
 static QColor AreaColour(const QString& kind)

@@ -1829,6 +1829,7 @@ int cmdBuildPlan(const QStringList& args)
 		out() << " (" << report.zeroGNoLadder << " without a ladder)";
 	out() << "\n";
 	out() << "Open to below: " << report.openJoins << "\n";
+	out() << "Pieces       : " << report.pieces << " (" << report.pieceFaces << " faces)\n";
 	out() << "Parking      : " << report.parking << "\n";
 	if(report.launchers)
 		out() << "Launchers    : " << report.launchers << "\n";

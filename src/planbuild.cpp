@@ -12,6 +12,7 @@
 #include "pieces.h"
 #include "decal.h"
 #include "lights.h"
+#include "interiortrim.h"
 #include "interiorstyle.h"
 #include <QElapsedTimer>
 #include <QMutexLocker>
@@ -10036,6 +10037,28 @@ static void AddPlanLights(AuDesign& design, const TriPlan& plan, const AuMatrix4
 	report.warnings << lights.warnings;
 }
 
+// The room shapes of the interior styles (#25 step 2), before the signs and
+// the lights so that they keep clear of them.
+static void AddPlanTrim(AuDesign& design, const TriPlan& plan, const QList<DeckRoom>& deckRooms, const AuMatrix4x4& turn,
+		const AuPoint& shift, PlanBuildReport& report)
+{
+	QList<TrimRoom> rooms;
+	for(const DeckRoom& dr : deckRooms)
+	{
+		if(dr.lift || dr.meshId == 0)
+			continue;
+		TrimRoom t;
+		t.room = dr.room;
+		t.deck = dr.deck;
+		t.group = dr.group;
+		rooms << t;
+	}
+	// The faces count against the plan's face budget (the user, 2026-12-14).
+	const InteriorTrimResult trim = AddInteriorTrim(design, plan, rooms, turn, shift, plan.maxFaces / 2);
+	report.notes << trim.notes;
+	report.warnings << trim.warnings;
+}
+
 // Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
 // their pictures in a slot of their own.
 static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
@@ -13545,6 +13568,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		{
 			AuMatrix4x4 noTurn;
 			noTurn.LoadIdentity();
+			AddPlanTrim(*building, plan, deckRooms, noTurn, buildingMove, report);
 			AddPlanWayfinding(*building, plan, noTurn, buildingMove, report);
 			AddPlanLights(*building, plan, noTurn, buildingMove, report);
 			if(plan.windowLining)
@@ -13678,7 +13702,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				brief.stations << StationSpec("firecontrol", unlinkedWeapons - have, where);
 		}
 		// Desks stay out of the way of doors, ladders and stairs.
-		layout.bridgeStyle = plan.bridgeStyle;
+		layout.bridgeStyle = plan.StationStyle();
 		{
 			bool known = false;
 			for(const QPair<int, QString>& choice : FireControlModules())
@@ -13819,6 +13843,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	}
 
 	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs.
+	AddPlanTrim(*design, plan, deckRooms, QuarterTurnToFore(), originShift, report);
 	AddPlanWayfinding(*design, plan, QuarterTurnToFore(), originShift, report);
 	AddPlanLights(*design, plan, QuarterTurnToFore(), originShift, report);
 

@@ -94,6 +94,8 @@ struct PlanRoom
 	// Its interior style (#25, interiorstyle.h): "" the plan's, "none" no
 	// style (the usual look), or a style's key.
 	QString	interiorStyle;
+	// Its room shapes (TriPlan::interiorShapes): "" the plan's, "on" or "off".
+	QString	shapes;
 };
 
 // A door on the edge of a cell. The edge is the one triangle 'side' of the
@@ -697,7 +699,9 @@ public:
 	bool	slopedDecks = false;
 	double	windowSillFeet = 3.0;		// Windows: from this high above the floor
 	double	windowTopFeet = 7.5;		// up to this high (less, in a low room).
-	QString	bridgeStyle = "hazeron";	// How stations look (BridgeStyles in names.h).
+	// How stations look (BridgeStyles in names.h). "auto": the console style
+	// of the interior style (StationStyle), the game's chairs with none.
+	QString	bridgeStyle = "auto";
 	bool	deskStanding = false;		// Integrated desks: the operator stands, with no stool.
 	bool	consoleHolo = false;		// Integrated desks as holographic panels, in any console style.
 	bool	statusDisplays = true;		// The game's status displays on the bridge walls (#10).
@@ -730,6 +734,11 @@ public:
 	// The rooms' look (#25, interiorstyle.h): walls, floors, ceilings, door
 	// pictures and the light colour of a style; "" for none.
 	QString	interiorStyle;
+	// Room shapes of the interior styles (#25 step 2, interiortrim.h): bevelled
+	// or rounded corners, pipes, handles, trim and light strips as parts of
+	// their own. They cost faces, so a plan asks for them; a room may say
+	// otherwise (PlanRoom::shapes).
+	bool	interiorShapes = false;
 	// How the design's own texture images are stored (#26, texcompress.h):
 	// "auto" (full colour, 256 colours near the size limit) or a key such as
 	// "full", "256", "256-flat", "grey", "2". A colour's texCompression wins.
@@ -996,6 +1005,11 @@ public:
 	int		SkylightAt(int deck, int cx, int cy) const;			// Index in skylights, -1 if none.
 	int		SkylightOn(const TriRef& t) const;					// The skylight over a triangle (its own or its cell's), -1 if none.
 	bool	SkylightFits(const PlanSkylight& window) const;		// Room (a whole cell, or the triangle) with no room beyond it; a canopy may be over hull too.
+	// The style the stations are built in: the plan's bridgeStyle, or for
+	// "auto" the console style that goes with the interior style (the user,
+	// 2026-12-14: an explicit console choice still overrides), "hazeron" (the
+	// game's chairs) when there is none.
+	QString	StationStyle() const;
 	bool	WindowIsHull(const PlanDoor& window) const
 	{
 		return window.style == "hull" || window.style == "faces" || window.style == "pane" || window.style == "slope"

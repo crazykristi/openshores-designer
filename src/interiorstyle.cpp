@@ -53,6 +53,9 @@ QList<InteriorStyle> Make()
 		s.ceiling = Tex("plaster", "#e2e8e4", "#b9c2bc", 0, 0, 1, 25103);
 		s.doors = Doors("#7f8c85", "#a3aea8", "#d6ded9", "#22343a", "#4fa3c8", "#d8b13a", "#2a2f2c", "#7ad6f0");
 		s.light = QColor("#eef8f2");
+		s.console = "upright";
+		s.trim = QColor("#8e9c95");
+		s.accent = QColor("#4fa3c8");
 		list << s;
 	}
 	{
@@ -66,6 +69,9 @@ QList<InteriorStyle> Make()
 		s.ceiling = Tex("panels", "#3b3e42", "#1f2124", 0, .05, 1, 25203);
 		s.doors = Doors("#1c1d20", "#55595e", "#6c7075", "#0d1216", "#dfe8ff", "#c8ccd2", "#101113", "#ff4a3a");
 		s.light = QColor("#f2f5ff");
+		s.console = "angular";
+		s.trim = QColor("#17181b");
+		s.accent = QColor("#dfe8ff");
 		list << s;
 	}
 	{
@@ -78,6 +84,9 @@ QList<InteriorStyle> Make()
 		s.ceiling = Tex("corrugated", "#8c8474", "#4d483f", 0, .35, 1, 25303);
 		s.doors = Doors("#5c5446", "#8e8472", "#b3a385", "#2a2a22", "#d9822b", "#d9a032", "#262219", "#f0b04a");
 		s.light = QColor("#ffe4b8");
+		s.console = "starwars";
+		s.trim = QColor("#6b604e");
+		s.accent = QColor("#d9822b");
 		list << s;
 	}
 	{
@@ -90,6 +99,9 @@ QList<InteriorStyle> Make()
 		s.ceiling = Tex("panels", "#e6e0d3", "#c4bcab", 0, 0, .5, 25403);
 		s.doors = Doors("#6e7c8e", "#a9a495", "#cbbfa6", "#1c2733", "#6aa8d8", "#d29a3c", "#2a2d33", "#8fd0ff");
 		s.light = QColor("#fff2de");
+		s.console = "curved";
+		s.trim = QColor("#8d9bb0");
+		s.accent = QColor("#6aa8d8");
 		list << s;
 	}
 	{
@@ -103,6 +115,9 @@ QList<InteriorStyle> Make()
 		s.ceiling = Tex("panels", "#33373b", "#1a1c1f", 0, .4, 2, 25503);
 		s.doors = Doors("#2a2d31", "#5a6066", "#5f656b", "#141a1e", "#e0b020", "#e0b020", "#141517", "#e0b020");
 		s.light = QColor("#eef2f8");
+		s.console = "slab";
+		s.trim = QColor("#2b2e32");
+		s.accent = QColor("#e0b020");
 		list << s;
 	}
 	return list;

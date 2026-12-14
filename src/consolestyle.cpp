@@ -155,7 +155,7 @@ ConsoleStyle HoloConsoleStyle(const ConsoleStyle& style)
 
 bool IsDeskBridgeStyle(const QString& key)
 {
-	return !key.isEmpty() && key != "hazeron";
+	return !key.isEmpty() && key != "hazeron" && key != "auto";
 }
 
 const ConsoleStyle& FindConsoleStyle(const QString& key)

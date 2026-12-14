@@ -38,7 +38,7 @@ struct SignLook
 
 SignLook LookFor(const TriPlan& plan)
 {
-	const QString& key = plan.bridgeStyle;
+	const QString key = plan.StationStyle();
 	SignLook l;
 	l.panel = QColor(24, 26, 30);
 	l.ink = QColor(232, 234, 238);

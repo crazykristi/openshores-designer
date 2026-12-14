@@ -16,19 +16,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace {
-
-// What already stands in the rooms, to keep the fittings off it: each part
-// with its box, and its triangles once they are wanted.
-struct Obstacle
-{
-	const AuScPart*	part = nullptr;
-	AuPoint			mn, mx;
-	bool			meshed = false;
-	SolidMesh		mesh;
-};
-
-QList<Obstacle> Obstacles(const AuDesign& design)
+QList<Obstacle> RoomObstacles(const AuDesign& design)
 {
 	QList<Obstacle> list;
 	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
@@ -58,7 +46,7 @@ QList<Obstacle> Obstacles(const AuDesign& design)
 
 // True when something is in the box: a part's surface passes through it, or
 // a small part (a few feet across: a lamp, a machine) holds it.
-bool Taken(QList<Obstacle>& obstacles, const AuPoint& mn, const AuPoint& mx)
+bool ObstacleHit(QList<Obstacle>& obstacles, const AuPoint& mn, const AuPoint& mx)
 {
 	for(Obstacle& o : obstacles)
 	{
@@ -81,6 +69,8 @@ bool Taken(QList<Obstacle>& obstacles, const AuPoint& mn, const AuPoint& mx)
 	}
 	return false;
 }
+
+namespace {
 
 // A closed prism, the ring 'ring' (in order round it) and the same moved by
 // 'depth', as triangles wound for the game (it sees a triangle from the side
@@ -141,7 +131,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 		return turn.Project(AuPoint(x, y, plan.DeckFloor(deck) + plan.floorFeet / 2 + up)) + shift;
 	};
 	const double clear = plan.deckFeet - plan.floorFeet;
-	QList<Obstacle> obstacles = Obstacles(design);
+	QList<Obstacle> obstacles = RoomObstacles(design);
 	// The cells whose ceiling opens (a hatch, a ladder up, a flight's opening
 	// in the floor above, a ceiling window), deck by deck: a fitting there
 	// would be on the hatch or in the hole (the user saw a strip on a hatch,
@@ -299,7 +289,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 						mx = mx.Max(p);
 					}
 				const AuPoint pad(.15, .15, 0);
-				if(Taken(obstacles, mn - pad, mx + pad))
+				if(ObstacleHit(obstacles, mn - pad, mx + pad))
 				{
 					++result.skipped;
 					continue;

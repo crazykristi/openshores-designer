@@ -392,6 +392,92 @@ public:
 	{
 		return m_Count;
 	}
+	// Adds the cubes of a row along z: bit iz of 'row' (of 'words' words) is
+	// the cube at z number zi[iz]. With 'contiguous' (zi[iz] is zi[0] + iz)
+	// the row is laid into the column a word at a time. Returns the column
+	// (made when it had none).
+	inline std::vector<quint64>* AddRow(std::vector<quint64>* column, int xi, int yi, const quint64* row, int words,
+			const int* zi, int nz, bool contiguous)
+	{
+		if(!contiguous)
+		{
+			for(int w = 0; w < words; w++)
+				for(quint64 v = row[w]; v; v &= v - 1)
+				{
+					const int iz = (w << 6) + LowestBit(v);
+					if(!Has(column, zi[iz]))
+						column = Add(column, xi, yi, zi[iz]);
+				}
+			return column;
+		}
+		const int base = zi[0];
+		if(!column)
+			column = &m_Columns[Key(xi, yi)];
+		const size_t need = size_t(base + nz + 63) >> 6;
+		if(column->size() < need)
+			column->resize(need, 0);
+		quint64* c = column->data();
+		for(int w = 0; w < words; w++)
+		{
+			const quint64 v = row[w];
+			if(!v)
+				continue;
+			const int at = base + (w << 6);
+			const int cw = at >> 6, shift = at & 63;
+			const quint64 low = v << shift;
+			m_Count += PopCount(low & ~c[cw]);
+			c[cw] |= low;
+			if(shift)
+			{
+				const quint64 high = v >> (64 - shift);
+				if(high)
+				{
+					m_Count += PopCount(high & ~c[cw + 1]);
+					c[cw + 1] |= high;
+				}
+			}
+		}
+		return column;
+	}
+	// The old way, a full point test for every cube, for checking the new
+	// count against (shipgen hull-volume-check).
+	inline void SetPointTests(bool on)
+	{
+		m_PointTests = on;
+	}
+	inline bool PointTests() const
+	{
+		return m_PointTests;
+	}
+	// For checking: one pixel in that many is taken as unsure, so its cubes
+	// get the point test (AuScSilhouette3d::MakeGrid).
+	inline void SetTestUnsure(int every)
+	{
+		m_TestUnsure = every;
+	}
+	inline int TestUnsure() const
+	{
+		return m_TestUnsure;
+	}
+	inline static int PopCount(quint64 v)
+	{
+#if defined(__GNUC__) || defined(__clang__)
+		return __builtin_popcountll(v);
+#else
+		v = v - ((v >> 1) & 0x5555555555555555ULL);
+		v = (v & 0x3333333333333333ULL) + ((v >> 2) & 0x3333333333333333ULL);
+		v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0FULL;
+		return int((v * 0x0101010101010101ULL) >> 56);
+#endif
+	}
+	inline static int LowestBit(quint64 v)
+	{
+#if defined(__GNUC__) || defined(__clang__)
+		return __builtin_ctzll(v);
+#else
+		return PopCount((v & (0 - v)) - 1);
+#endif
+	}
 
 private:
 	inline static quint64 Key(int xi, int yi)
@@ -401,6 +487,8 @@ private:
 	std::unordered_map<quint64, int> m_Axis[3];
 	std::unordered_map<quint64, std::vector<quint64> > m_Columns;
 	size_t m_Count = 0;
+	bool m_PointTests = false;
+	int m_TestUnsure = 0;
 };
 
 class AUDATA_DLL AuScParts : public QHash<quint16, AuScPart*>
@@ -740,7 +828,12 @@ public:	// Methods
 	// (shipgen: it is kept, by the shapes it depends on, and worked out
 	// again only when one of them changes.)
 	quint32 HullVolume() const;
-	quint32 HullVolumeCounted() const;
+	// shipgen: the count itself, without the kept results. 'pointTests' counts
+	// the old way, a point test for every cube (for checking the new count
+	// against); 'estimates', when given, gets the cube count, the parts'
+	// silhouette volumes and the box volume. 'testUnsure': see
+	// AuVoxelSet::SetTestUnsure.
+	quint32 HullVolumeCounted(bool pointTests = false, quint64* estimates = 0, int testUnsure = 0) const;
 
 	const AuScOldPlan* OldPlan() const;
 

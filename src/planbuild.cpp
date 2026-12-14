@@ -4278,6 +4278,17 @@ AuScDesign* BuildPlanHullDesign(const TriPlan& plan, const PlanHull& hull)
 	return design;
 }
 
+quint32 PlanHullVolume(const TriPlan& plan, const PlanHull& hull)
+{
+	if(hull.tris.isEmpty())
+		return 0;
+	std::unique_ptr<AuScDesign> design(NewPlanDesign(plan));
+	if(!AddPlanHullPart(*design, plan, hull))
+		return 0;
+	TurnToGameAxes(*design);
+	return design->Parts().HullVolume();
+}
+
 // The inside of a model found slice by slice, which needs no closed surface.
 //
 // The model is cut into thin horizontal slabs. In each slab every square of

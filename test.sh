@@ -218,6 +218,22 @@ if [ -n "$frigate" ]; then
 	fi
 fi
 
+# The hull volume counted by rows of bits (0.4.1) gives the very cubes the
+# old point test for every cube gave, on random hulls and the frigate, and
+# with pixels taken as unsure, where the rows fall back on the point test.
+if [ -n "$frigate" ]; then
+	if "$SHIPGEN" hull-volume-check --shapes 150 --seed 3 "$frigate" > "$WORK/hull-volume-check.txt" 2>&1 &&
+			grep -q '^150 of 150 random hulls counted the same both ways' "$WORK/hull-volume-check.txt" &&
+			grep -q '^same ' "$WORK/hull-volume-check.txt"; then
+		pass=$((pass+1))
+		echo "  ok    the hull volume counted by rows is the old count, cube for cube"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  the hull volume counted by rows differs from the old count"
+		grep -v '^same ' "$WORK/hull-volume-check.txt" | head -4
+	fi
+fi
+
 # A blueprint back into a plan: its hull, rooms and doors; the plan builds
 # into a blueprint the engine accepts.
 if [ -n "$frigate" ]; then

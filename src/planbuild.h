@@ -81,6 +81,12 @@ int		FirstTriangleHit(const AuScTriList& tris, const QVector3D& from, const QVec
 // A design holding only the painted hull, for showing it quickly.
 AuScDesign*	BuildPlanHullDesign(const TriPlan& plan, const PlanHull& hull);
 
+// The game's hull volume (AuScParts::HullVolume, cubic meters) of the shaped
+// hull alone, turned as in the blueprint: what the build starts from, before
+// the doors and windows are cut and the rooms put in. Quick enough to follow
+// each change of the hull (a fifth of a second for a 1.6 km ship).
+quint32	PlanHullVolume(const TriPlan& plan, const PlanHull& hull);
+
 // Where a contrail emitter ends up, in plan space (feet): on the hull's
 // aftmost surface straight aft of its triangle. False when no hull is aft of it.
 bool	ContrailEmitterAt(const TriPlan& plan, const AuScTriList& hullTris, const PlanEmitter& e, AuPoint& at);

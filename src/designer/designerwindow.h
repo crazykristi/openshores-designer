@@ -213,6 +213,10 @@ private:
 		QVector<QVector<bool> >	roomable;
 		AuScDesign*				design = 0;
 		QString					error;		// It failed (out of memory): what to say.
+		// The game's hull volume of the shaped hull (PlanHullVolume), counted
+		// here too, so that it follows each change without a build.
+		quint32					hullVolume = 0;
+		double					volumeSeconds = 0;
 	};
 	static void	RunShapeJob(ShapeJob& job, const PlanProgress& progress);
 	static void	RunShapeJobSteps(ShapeJob& job, const PlanProgress& progress);
@@ -241,6 +245,8 @@ private:
 
 	PlanHull		m_hull;
 	bool			m_hullShaped = false;
+	quint32			m_hullVolume = 0;		// Of m_hull, by the game's count (0: none yet).
+	double			m_hullVolumeSeconds = 0;
 	AuDesign*		m_design = 0;
 	PlanBuildReport	m_report;
 

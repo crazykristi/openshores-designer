@@ -23,6 +23,7 @@
 #include "austylesheet.h"
 #include <QDataStream>
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QMutex>
 #include <qsqldatabase.h>
 #include <qsqlquery.h>
@@ -5310,10 +5311,12 @@ quint32 AuScParts::HullVolume() const
 	return volume;
 }
 
-quint32 AuScParts::HullVolumeCounted() const
+quint32 AuScParts::HullVolumeCounted(bool pointTests, quint64* estimates, int testUnsure) const
 {
 	// Collect voxels from all of my hull parts.
 	AuVoxelSet voxels;
+	voxels.SetPointTests(pointTests);
+	voxels.SetTestUnsure(testUnsure);
 	//double voxelSize = 1;	// cubic feet
 	double voxelSize = FeetPerMeter();	// cubic meters
 	quint64 sumHullVol = 0;
@@ -5339,6 +5342,12 @@ quint32 AuScParts::HullVolumeCounted() const
 	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 		fprintf(stderr, "hull volume: %u cubes inside, %llu by the silhouettes, %u by the box (cubic meters)\n",
 				voxVol, (unsigned long long)sumHullVol, boxVol);
+	if(estimates)
+	{
+		estimates[0] = voxVol;
+		estimates[1] = sumHullVol;
+		estimates[2] = boxVol;
+	}
 	if(boxVol < voxVol && boxVol < sumHullVol)
 		return boxVol;					// Return box volume of hull extents.
 	else if(voxVol < sumHullVol)
@@ -9928,6 +9937,8 @@ quint32 AuScHull::HullVolume(quint16 partId, const AuScParts& parts) const
 
 quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVoxelSet& voxels, double voxelSize) const
 {
+	QElapsedTimer clock;
+	clock.start();
 	AuScFaceList faces(m_Faces);
 
 	// Build an initial silhouette. We will use it to find other parts that are inside it.
@@ -10012,12 +10023,88 @@ quint32 AuScHull::HullVolumeVoxels(quint16 partId, const AuScParts& parts, AuVox
 		fprintf(stderr, "hull volume: part %u tests %lld cubes (%d by %d by %d)\n", unsigned(partId),
 				qint64(xvox) * yvox * zvox, xvox, yvox, zvox);
 	std::vector<int> xi(xvox), yi(yvox), zi(zvox);
+	std::vector<double> xs(xvox), ys(yvox), zs(zvox);
 	for(int ix=0; ix<xvox; ix++)
-		xi[ix] = voxels.AxisIndex(0, (mymin + AuPoint(ix, 0, 0) * voxelSize).x);
+		xi[ix] = voxels.AxisIndex(0, xs[ix] = (mymin + AuPoint(ix, 0, 0) * voxelSize).x);
 	for(int iy=0; iy<yvox; iy++)
-		yi[iy] = voxels.AxisIndex(1, (mymin + AuPoint(0, iy, 0) * voxelSize).y);
+		yi[iy] = voxels.AxisIndex(1, ys[iy] = (mymin + AuPoint(0, iy, 0) * voxelSize).y);
 	for(int iz=0; iz<zvox; iz++)
-		zi[iz] = voxels.AxisIndex(2, (mymin + AuPoint(0, 0, iz) * voxelSize).z);
+		zi[iz] = voxels.AxisIndex(2, zs[iz] = (mymin + AuPoint(0, 0, iz) * voxelSize).z);
+
+	// shipgen: a cube is inside when its pixel is white in all three views,
+	// and each view's pixel depends on two of its coordinates (see
+	// AuScSilhouette3d::MakeGrid). So the cubes along z at one x and y are
+	// the top view's pixel, ANDed with the side view's row at x and the front
+	// view's row at y: a few word operations instead of a point test per
+	// cube. Cubes where a view's pixel is not certain get the point test, as
+	// before, so the set of cubes found is the same.
+	const qint64 silhouettesNs = clock.nsecsElapsed();
+	AuScSilhouette3d::Grid grid;
+	if(!voxels.PointTests() && silhouette.MakeGrid(projections, xs, ys, zs, grid, voxels.TestUnsure()))
+	{
+		const qint64 gridNs = clock.nsecsElapsed();
+		bool contiguous = true;
+		for(int iz=0; iz<zvox && contiguous; iz++)
+			contiguous = zi[iz] == zi[0] + iz;
+		const int words = grid.words;
+		std::vector<quint64> in(words), unsure(words);
+		qint64 pointTests = 0;
+		for(int ix=0; ix<xvox; ix++)
+		{
+			const quint64* xzIn = &grid.xzIn[size_t(ix) * words];
+			const quint64* xzUnsure = &grid.xzUnsure[size_t(ix) * words];
+			for(int iy=0; iy<yvox; iy++)
+			{
+				const quint8 top = grid.xy[size_t(ix) * yvox + iy];
+				if(top == 0)
+					continue;
+				const quint64* yzIn = &grid.yzIn[size_t(iy) * words];
+				const quint64* yzUnsure = &grid.yzUnsure[size_t(iy) * words];
+				bool anyIn = false, anyUnsure = false;
+				for(int w=0; w<words; w++)
+				{
+					const quint64 side = xzIn[w] | xzUnsure[w], front = yzIn[w] | yzUnsure[w];
+					if(top == 1)
+					{
+						in[w] = xzIn[w] & yzIn[w];
+						unsure[w] = side & front & (xzUnsure[w] | yzUnsure[w]);
+					}
+					else
+					{
+						// The top view's pixel itself is not certain.
+						in[w] = 0;
+						unsure[w] = side & front;
+					}
+					anyIn |= in[w] != 0;
+					anyUnsure |= unsure[w] != 0;
+				}
+				if(!anyIn && !anyUnsure)
+					continue;
+				std::vector<quint64>* column = voxels.Column(xi[ix], yi[iy]);
+				if(anyIn)
+					column = voxels.AddRow(column, xi[ix], yi[iy], in.data(), words, zi.data(), zvox, contiguous);
+				if(!anyUnsure)
+					continue;
+				for(int w=0; w<words; w++)
+					for(quint64 v = unsure[w]; v; v &= v - 1)
+					{
+						const int iz = (w << 6) + AuVoxelSet::LowestBit(v);
+						if(AuVoxelSet::Has(column, zi[iz]))
+							continue;
+						++pointTests;
+						AuPoint vox = mymin + AuPoint(ix, iy, iz) * voxelSize;
+						if(silhouette.IsInside(vox, projections))
+							column = voxels.Add(column, xi[ix], yi[iy], zi[iz]);
+					}
+			}
+		}
+		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "hull volume: part %u counted by rows, %lld cubes tested one by one; silhouettes %.3f s, "
+					"views %.3f s, rows %.3f s\n", unsigned(partId), pointTests, silhouettesNs / 1e9,
+					(gridNs - silhouettesNs) / 1e9, (clock.nsecsElapsed() - gridNs) / 1e9);
+		return silVol;
+	}
+
 	for(int ix=0; ix<xvox; ix++)
 	{
 		for(int iy=0; iy<yvox; iy++)

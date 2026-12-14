@@ -15,6 +15,7 @@
 #include <QWheelEvent>
 #include <cmath>
 #include "planbuild.h"
+#include "windowhelp.h"
 
 // Windows and balconies go only between two rooms; doors, openings, shields
 // and shield doors also out through the hull.
@@ -706,6 +707,61 @@ void PlanView::paintEvent(QPaintEvent*)
 			p.setPen(QPen(kWindow, qMax(2.0, cellPixels / 8), m_plan->WindowIsHull(window) ? Qt::DotLine : Qt::DashLine, Qt::FlatCap));
 			const QPointF e0 = ToScreen(c0), e1 = ToScreen(c1);
 			p.drawLine(e0 + (e1 - e0) * 0.1, e1 + (e0 - e1) * 0.1);
+		}
+		// Where the window tool would put a window (or take one out), and the
+		// run it would make with its neighbours.
+		if(m_mode == WindowMode && m_winHoverEdge >= 0 && !m_windowDrag && m_winHoverTri.deck == m_deck)
+		{
+			QPointF c0, c1;
+			m_plan->EdgeEnds(m_winHoverTri, m_winHoverEdge, c0, c1);
+			const QString key = m_winHoverTaking ? QString() : WindowStyleKey(*m_plan, m_windowStyle);
+			const QColor ink = m_winHoverTaking ? QColor(255, 120, 90) : QColor(110, 240, 140);
+			const double penWidth = qMax(3.0, cellPixels / 5);
+			QColor glow = ink;
+			glow.setAlpha(70);
+			p.setPen(QPen(glow, penWidth * 2.2, Qt::SolidLine, Qt::RoundCap));
+			p.drawLine(ToScreen(c0), ToScreen(c1));
+			p.setPen(QPen(ink, penWidth * .6, key == "screen" ? Qt::SolidLine : key == "frame" ? Qt::DashLine : Qt::DotLine, Qt::FlatCap));
+			p.drawLine(ToScreen(c0), ToScreen(c1));
+			const WindowJoin join = JoinedWindows(m_winHoverTri, m_winHoverEdge);
+			if(join.count > 1)
+			{
+				p.setPen(QPen(ink, qMax(2.0, cellPixels / 10)));
+				const QPointF a = ToScreen(join.from), b = ToScreen(join.to);
+				p.drawLine(a, b);
+				p.drawEllipse(a, 3.0, 3.0);
+				p.drawEllipse(b, 3.0, 3.0);
+			}
+			auto size = [](double feet) { return QString("%1 ft (%2 m)").arg(feet, 0, 'f', 1).arg(feet * .3048, 0, 'f', 1); };
+			QString text;
+			if(m_winHoverTaking)
+				text = "Click: take this window out";
+			else
+			{
+				static const QHash<QString, QString> names = { { "frame", "framed" }, { "pane", "flat pane in a recess" },
+						{ "slope", "flat pane on the slope" }, { "faces", "the hull's own faces" }, { "screen", "screen, hull left whole" } };
+				text = QString("Window, %1").arg(names.value(key));
+			}
+			text += QString(": wall %1").arg(size(sqrt(QPointF::dotProduct(c1 - c0, c1 - c0))));
+			if(join.count > 1)
+				text += join.zigzag ? QString("; joins %1 along a zigzag wall: one flat pane %2 across").arg(join.count).arg(size(join.chord))
+									: QString("; joins %1 into one window %2 long").arg(join.count).arg(size(join.chord));
+			else if(!m_plan->joinWindows)
+				text += "; stands alone (a dragged row, or Join windows on the Hull page, joins them)";
+			QFont font = p.font();
+			font.setPixelSize(12);
+			p.setFont(font);
+			const QRectF box = QFontMetricsF(font).boundingRect(QRectF(0, 0, 340, 200), Qt::AlignLeft | Qt::TextWordWrap, text).adjusted(-5, -3, 5, 3);
+			QPointF at = ToScreen((c0 + c1) / 2.0) + QPointF(14, -18);
+			QRectF placed = box.translated(at.x(), at.y() - box.height());
+			placed.moveLeft(qBound(2.0, placed.left(), width() - placed.width() - 2));
+			placed.moveTop(qBound(2.0, placed.top(), height() - placed.height() - 2));
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(15, 18, 24, 225));
+			p.drawRoundedRect(placed, 4, 4);
+			p.setBrush(Qt::NoBrush);
+			p.setPen(ink);
+			p.drawText(placed, Qt::AlignCenter | Qt::TextWordWrap, text);
 		}
 		for(const PlanSkylight& window : m_plan->skylights)
 		{
@@ -1462,6 +1518,7 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		m_windowAdding = !had;
 		m_windowRow = m_plan->NewWindowRow();
 		DragWindow(w, we);
+		m_winHoverEdge = -1;
 		emit PlanChanged(false);
 		update();
 		return;
@@ -2105,6 +2162,121 @@ void PlanView::DragWindow(const TriRef& w, int we)
 	}
 }
 
+// What the mouse is over with the window tool: the wall edge a click would
+// put a window on (or take one from).
+void PlanView::UpdateWindowHover(const QPoint& pos)
+{
+	m_winHoverEdge = -1;
+	TriRef t, w;
+	int we;
+	if(!TriangleAt(pos, t) || !WindowEdgeAt(ToWorld(pos), t, w, we))
+		return;
+	m_winHoverTaking = m_plan->WindowAt(w.deck, w.cx, w.cy, w.k, we) >= 0;
+	if(!m_winHoverTaking && !WindowOuter(w, we))
+		return;
+	m_winHoverTri = w;
+	m_winHoverEdge = we;
+}
+
+// The windows a window on this edge would be one with, as the build joins
+// them (planbuild.cpp, the window runs): windows end to end on one wall, when
+// Join windows is on; along a zigzag wall one flat pane, when that is on too.
+PlanView::WindowJoin PlanView::JoinedWindows(const TriRef& w, int we) const
+{
+	struct Edge { QPointF p, q; int room; bool hull, screen; };
+	auto edgeOf = [this](const PlanDoor& d, bool newOne) {
+		Edge e;
+		const TriRef a(d.deck, d.cx, d.cy, d.side);
+		m_plan->EdgeEnds(a, d.edge, e.p, e.q);
+		const TriRef b = m_plan->Across(a, d.edge);
+		e.room = m_plan->Room(a) >= 0 ? m_plan->Room(a) : m_plan->Room(b);
+		e.hull = m_plan->WindowIsHull(d);
+		e.screen = d.style == "screen";
+		Q_UNUSED(newOne);
+		return e;
+	};
+	PlanDoor mine;
+	mine.deck = w.deck;
+	mine.cx = w.cx;
+	mine.cy = w.cy;
+	mine.side = w.k;
+	mine.edge = we;
+	mine.style = m_windowStyle;
+	const int existing = m_plan->WindowAt(w.deck, w.cx, w.cy, w.k, we);
+	if(existing >= 0)
+		mine = m_plan->windows.at(existing);
+	const Edge first = edgeOf(mine, true);
+	QList<Edge> chain;
+	chain << first;
+	WindowJoin join;
+	join.from = first.p;
+	join.to = first.q;
+	if(m_plan->joinWindows)
+	{
+		QList<Edge> others;
+		for(int i = 0; i < m_plan->windows.size(); ++i)
+		{
+			const PlanDoor& d = m_plan->windows.at(i);
+			if(d.deck != w.deck || i == existing)
+				continue;
+			const Edge e = edgeOf(d, false);
+			if(e.room == first.room && e.hull == first.hull && e.screen == first.screen)
+				others << e;
+		}
+		auto close = [](const QPointF& a, const QPointF& b) { return (a - b).manhattanLength() < 1e-6; };
+		auto cross = [](const QPointF& u, const QPointF& v) { return u.x() * v.y() - u.y() * v.x(); };
+		const QPointF dir = first.q - first.p;
+		bool grew = true;
+		while(grew)
+		{
+			grew = false;
+			for(int i = 0; i < others.size(); ++i)
+			{
+				const Edge& e = others[i];
+				bool next = false;
+				for(const Edge& r : chain)
+					next = next || close(e.p, r.p) || close(e.p, r.q) || close(e.q, r.p) || close(e.q, r.q);
+				if(!next)
+					continue;
+				const bool straight = fabs(cross(dir, e.q - e.p)) < 1e-6 && fabs(cross(dir, e.p - first.p)) < 1e-6;
+				if(!straight && !m_plan->flatWindows)
+					continue;
+				if(!straight)
+					join.zigzag = true;
+				chain << others.takeAt(i);
+				grew = true;
+				break;
+			}
+		}
+		// The ends of the run: the two points furthest apart.
+		double best = -1;
+		QList<QPointF> pts;
+		for(const Edge& e : chain)
+			pts << e.p << e.q;
+		for(const QPointF& a : pts)
+			for(const QPointF& b : pts)
+			{
+				const QPointF d = a - b;
+				const double len = QPointF::dotProduct(d, d);
+				if(len > best)
+				{
+					best = len;
+					join.from = a;
+					join.to = b;
+				}
+			}
+	}
+	join.count = chain.size();
+	for(const Edge& e : chain)
+	{
+		const QPointF d = e.q - e.p;
+		join.length += sqrt(QPointF::dotProduct(d, d));
+	}
+	const QPointF d = join.to - join.from;
+	join.chord = sqrt(QPointF::dotProduct(d, d));
+	return join;
+}
+
 void PlanView::mouseMoveEvent(QMouseEvent* event)
 {
 	if(m_panning)
@@ -2170,6 +2342,11 @@ void PlanView::mouseMoveEvent(QMouseEvent* event)
 		if(m_buttonHover || was)
 			update();
 		return;		// The hint about the buttons stays in the status bar.
+	}
+	if(m_mode == WindowMode)
+	{
+		UpdateWindowHover(event->pos());
+		update();
 	}
 	if(IsParkingMode() || m_mode == AreaMode || m_mode == PropMode || CrewMode())
 	{
@@ -2617,6 +2794,7 @@ void PlanView::keyPressEvent(QKeyEvent* event)
 void PlanView::leaveEvent(QEvent* event)
 {
 	m_hovering = false;
+	m_winHoverEdge = -1;
 	update();
 	QWidget::leaveEvent(event);
 }

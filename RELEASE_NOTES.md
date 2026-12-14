@@ -43,6 +43,16 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Window methods explained** (Rooms page, "Place windows" and "Place
+  ceiling windows"; Hull page, "Hull window glass"): under each Glass choice
+  a small cross-section of wall, hull and glass and a short text say what
+  the choice does to the hull and the room's wall, how it looks from inside
+  and outside, and when to pick it. "As the ship" and "Follow the hull" show
+  what they come to with the Hull page's settings. The tools for doors,
+  windows between rooms, balconies, openings, shields and shield doors say
+  in a line what they do. With the window tool, the plan outlines the wall
+  edge under the mouse in the style it will have and says how long the
+  window or the joined run is.
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control
   and engineer station placed by hand.

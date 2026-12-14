@@ -87,6 +87,15 @@ int main(int argc, char* argv[])
 	parser.addOption(exportOption);
 	QCommandLineOption shotOption(QStringList() << "screenshot", "Save a picture of the window and quit.", "file.png");
 	parser.addOption(shotOption);
+	// For pictures of the tools: the room tool by its key, the window glass, and where on the plan view the mouse is.
+	QCommandLineOption toolOption(QStringList() << "tool", "", "key");
+	QCommandLineOption glassOption(QStringList() << "glass", "", "style");
+	QCommandLineOption hoverOption(QStringList() << "hover-at", "", "x,y");
+	for(QCommandLineOption* o : { &toolOption, &glassOption, &hoverOption })
+	{
+		o->setFlags(QCommandLineOption::HiddenFromHelp);
+		parser.addOption(*o);
+	}
 	QCommandLineOption modelOption(QStringList() << "from-model", "Start a new plan from a 3D model (STL, 3DS, OBJ, and FBX, glTF and more when built with Assimp).", "model");
 	parser.addOption(modelOption);
 	QCommandLineOption lengthOption(QStringList() << "length", "With --from-model: the length in feet.", "feet");
@@ -184,6 +193,12 @@ int main(int argc, char* argv[])
 	}
 	if(parser.isSet(stepOption))
 		window.ShowStep(parser.value(stepOption).toInt() - 1);
+	if(parser.isSet(toolOption))
+	{
+		const QStringList at = parser.value(hoverOption).split(',');
+		window.ScriptRoomTool(parser.value(toolOption), parser.value(glassOption),
+				at.size() == 2 ? QPoint(at[0].toInt(), at[1].toInt()) : QPoint(-1, -1));
+	}
 	if(parser.isSet(buildOption))
 	{
 		const bool stats = parser.isSet(statsOption);

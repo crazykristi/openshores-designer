@@ -2468,6 +2468,20 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		windowArray.append(o);
 	}
 	root["windows"] = windowArray;
+	if(!labels.isEmpty())
+	{
+		QJsonArray labelArray;
+		for(const PlanLabel& l : labels)
+		{
+			QJsonObject o;
+			o["deck"] = l.deck;
+			o["x"] = l.cx;
+			o["y"] = l.cy;
+			o["text"] = l.text;
+			labelArray << o;
+		}
+		root["labels"] = labelArray;
+	}
 
 	QJsonArray ladderArray;
 	for(const PlanLadder& l : ladders)
@@ -3030,6 +3044,18 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			w.style.clear();
 		w.skip = o["skip"].toBool();
 		plan.windows << w;
+	}
+	plan.labels.clear();
+	for(const QJsonValue& v : root["labels"].toArray())
+	{
+		const QJsonObject o = v.toObject();
+		PlanLabel l;
+		l.deck = o["deck"].toInt();
+		l.cx = o["x"].toInt();
+		l.cy = o["y"].toInt();
+		l.text = o["text"].toString().trimmed();
+		if(!l.text.isEmpty())
+			plan.labels << l;
 	}
 	plan.ladders.clear();
 	for(const QJsonValue& v : root["ladders"].toArray())

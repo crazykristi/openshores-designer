@@ -64,6 +64,9 @@ plan file (`.json`) and what you expected help most.
   from outside nothing shows. Whatever lies between the wall and the hull
   and is drawn from inside (another room's floor or ceiling, a part of odd
   shape) stands in the view; the designer says so when a screen is placed.
+* **Signs with your own words** (plan `labels`, plan tool `add_label`): on
+  the nearest free wall of a room, in the style of the direction signs.
+  Test ships use them to point out what to try.
 
 ## The generator (in active development)
 

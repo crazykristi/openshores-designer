@@ -9772,7 +9772,8 @@ static void AddPlanLights(AuDesign& design, const TriPlan& plan, const AuMatrix4
 static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
 		PlanBuildReport& report)
 {
-	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many")
+	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many"
+			&& plan.labels.isEmpty())
 		return;
 	const int slot = FreeTextureSlot(design, plan);
 	if(slot < 0)
@@ -9794,8 +9795,8 @@ static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMat
 		stored.save(qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING"));
 	design.SetTexturePalette(palette);
 	report.notes << QString("Wayfinding (texture slot %1): %2 direction sign(s), %3 deck plan(s) from %4 "
-			"picture(s), %5 holographic display(s).").arg(slot).arg(way.signs).arg(way.plans).arg(way.pictures)
-			.arg(way.holoPlanes);
+			"picture(s), %5 holographic display(s), %6 sign(s) of the plan's own.").arg(slot).arg(way.signs).arg(way.plans)
+			.arg(way.pictures).arg(way.holoPlanes).arg(way.labels);
 }
 
 static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, const QList<DeckRoom>& deckRooms,

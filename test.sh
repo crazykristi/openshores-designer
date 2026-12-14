@@ -1922,18 +1922,19 @@ d[1]['kind'] = 'shieldDoor'
 d[2]['kind'] = 'shield'
 for w in p['windows']:
     w['style'] = 'screen'
+p['labels'] = [{'deck': 0, 'x': 6, 'y': 7, 'text': 'TEST: OPENING|walk through'}]
 json.dump(p, open(sys.argv[2], 'w'))
 PY
-	"$SHIPGEN" plan-tool "$WORK/plan/shield.json" get_plan '{}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/shield.json" add_label '{"text": "TEST: SCREENS", "room": "Bridge 1"}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/plan/shield.json" --out "$WORK/plan/shield.SoH" > "$WORK/plan/shield.txt" 2>&1
 	"$SHIPGEN" inspect "$WORK/plan/shield.SoH" > "$WORK/plan/shield.parts" 2>&1
 	if grep -q '^Errors (0):' "$WORK/plan/shield.txt" &&
 			grep -qE '^Openings *: 2 \(1 with a shield\), shield doors 1' "$WORK/plan/shield.txt" &&
-			grep -qE '^Screens *: [1-9]' "$WORK/plan/shield.txt" &&
+			grep -qE '^Screens *: [1-9]' "$WORK/plan/shield.txt" && grep -q ' 2 sign(s) of the plan.s own' "$WORK/plan/shield.txt" &&
 			grep -qE '^  Automatic Door: 1 ' "$WORK/plan/shield.parts" && ! grep -qE '^  Window: ' "$WORK/plan/shield.parts" &&
 			python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sorted(x.get('kind','') for x in d['doors']) == ['open']*3 + ['shield', 'shieldDoor'] and any(w.get('style') == 'screen' for w in d['windows']) else 1)" "$WORK/plan/shield.json"; then
 		pass=$((pass+1))
-		echo "  ok    openings with no door, shields, shield doors and screens"
+		echo "  ok    openings with no door, shields, shield doors and screens; signs of the plan's own"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  openings, shields, shield doors and screens"

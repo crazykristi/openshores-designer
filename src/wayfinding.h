@@ -37,6 +37,7 @@ struct WayfindingResult
 	int			plans = 0;			// Deck plans placed.
 	int			pictures = 0;		// Distinct deck plan pictures.
 	int			holoPlanes = 0;		// Holographic displays on the bridges (#28).
+	int			labels = 0;			// Signs with words of the plan's own (TriPlan::labels).
 	QImage		atlas;				// For the slot; null when nothing was placed.
 	QStringList	notes;
 };

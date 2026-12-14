@@ -1073,7 +1073,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 {
 	WayfindingResult result;
 	const bool holo = plan.holoDisplays == "few" || plan.holoDisplays == "many";
-	if(!plan.directionSigns && !plan.deckPlans && !holo)
+	if(!plan.directionSigns && !plan.deckPlans && !holo && plan.labels.isEmpty())
 		return result;
 	const SignLook look = LookFor(plan);
 	auto toDesign = [&](int deck, const QPointF& w, double up) {
@@ -1207,7 +1207,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 				}
 	if(anchors.isEmpty() && junctions.isEmpty())
 	{
-		if(!holo)
+		if(!holo && plan.labels.isEmpty())
 		{
 			result.notes << "Wayfinding: no lift doors, ladders, stairs or branching halls to put signs by.";
 			return result;
@@ -1560,6 +1560,69 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		}
 	}
 	result.signs += hanging;
+
+	// Signs with words of the plan's own (TriPlan::labels): a heading row for
+	// each line, on the free wall of the room nearest the cell's middle.
+	for(const PlanLabel& label : plan.labels)
+	{
+		TriRef start;
+		bool found = false;
+		for(int k = 0; k < 4 && !found; ++k)
+		{
+			const TriRef t(label.deck, label.cx, label.cy, k);
+			if(plan.Valid(t) && plan.Room(t) >= 0 && walk.Node(t) >= 0)
+			{
+				start = t;
+				found = true;
+			}
+		}
+		if(!found)
+		{
+			result.notes << QString("Sign \"%1\": cell %2,%3 of deck %4 is not in a room; it was left out.")
+					.arg(label.text).arg(label.cx).arg(label.cy).arg(label.deck + 1);
+			continue;
+		}
+		// Lines of at most 18 letters, broken at spaces, at most five.
+		QStringList lines;
+		for(const QString& part : label.text.toUpper().split('|'))
+		{
+			QString line;
+			for(const QString& word : part.simplified().split(' ', Qt::SkipEmptyParts))
+			{
+				if(!line.isEmpty() && line.size() + 1 + word.size() > 18)
+				{
+					lines << line;
+					line.clear();
+				}
+				line += (line.isEmpty() ? "" : " ") + word;
+			}
+			if(!line.isEmpty())
+				lines << line;
+		}
+		lines = lines.mid(0, 5);
+		if(lines.isEmpty())
+			continue;
+		const double clear = plan.deckFeet - plan.floorFeet;
+		const double height = rowFeet * lines.size();
+		const double bottom = qMax(3.6, qMin(5.0, clear - .4 - height));
+		const QPointF centre = plan.CellCentre(label.cx, label.cy);
+		Spot spot;
+		if(!firstClear(FindWalls(plan, walk, start, centre, signWidth, taken, 0), bottom, height, .14, spot))
+		{
+			result.notes << QString("Sign \"%1\": no free wall in its room.").arg(label.text);
+			continue;
+		}
+		Panel panel;
+		for(const QString& line : lines)
+			panel.rows << atlas.Add(QString("label:%1").arg(line), [&] { return HeadingPicture(look, line); });
+		panel.spot = spot;
+		panel.height = height;
+		panel.bottom = bottom;
+		panels << panel;
+		taken << spot;
+		++result.labels;
+	}
+
 	if(panels.isEmpty())
 	{
 		result.notes << "Wayfinding: no free wall by the lift doors, ladders and stairs for a sign.";

@@ -174,6 +174,18 @@ struct PlanDoor
 	bool	HasLeaf() const		{ return kind.isEmpty() || kind == "shieldDoor"; }
 };
 
+// A sign with words of its own on a wall (the user, 2026-12-14: test ships
+// point out what to test). It goes on the free wall of the room nearest the
+// middle of cell cx,cy of 'deck', in the style of the direction signs; '|'
+// starts a new line.
+struct PlanLabel
+{
+	int		deck = 0;
+	int		cx = 0;
+	int		cy = 0;
+	QString	text;
+};
+
 // A door in the floor between a cell of one deck and the same cell of the
 // deck above (a hatch): a door in the ceiling of the lower room and the floor
 // of the upper one. Hatches with the same row (one drag) are one door; a
@@ -736,6 +748,7 @@ public:
 	QList<PlanRoom>		rooms;
 	QList<PlanDoor>		doors;
 	QList<PlanDoor>		windows;		// On edges between a room and the outside.
+	QList<PlanLabel>	labels;			// Signs with words of their own.
 	QList<PlanLadder>	ladders;
 	QList<PlanHatch>	hatches;		// Doors in floors and ceilings.
 	QList<PlanLine>		lines;			// Straight edges and slopes the hull follows.

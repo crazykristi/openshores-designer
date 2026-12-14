@@ -468,6 +468,16 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
+		p["text"] = Prop("string", "The sign's words; '|' starts a new line (lines of at most 18 letters, five lines).");
+		p["room"] = Prop("string", "The room it goes in, by its middle; or give deck, x and y instead.");
+		p["deck"] = DeckProp("The deck.");
+		p["x"] = Prop("integer", "With y: the cell it goes by.");
+		p["y"] = Prop("integer", "With x: the cell it goes by.");
+		tools << Tool("add_label", "Puts a sign with words of its own on the nearest free wall of a room, in the style "
+					  "of the direction signs: to name a place, or to point out what to look at on a test ship.", p, { "text" });
+	}
+	{
+		QJsonObject p;
 		p["lower"] = Prop("string", "The name of the room on the lower deck (as get_plan lists it).");
 		p["deck"] = DeckProp("The lower deck, when the rooms meet on more than one pair of decks (one room drawn on several "
 							 "decks joined to itself, say). The lowest pair that fits if left out.");
@@ -1598,6 +1608,65 @@ PlanToolResult AddDoor(TriPlan& plan, const QJsonObject& args)
 	if(width > n)
 		res.text += QString(" The wall they share is only %1 cells long there.").arg(run.size());
 	res.text += tall;
+	return res;
+}
+
+// A sign with words of its own (TriPlan::labels) in a room, by its middle
+// cell on the deck, or at a cell given.
+PlanToolResult AddLabel(TriPlan& plan, const QJsonObject& args)
+{
+	const QString text = StrArg(args, "text").trimmed();
+	if(text.isEmpty())
+		throw Fail{ "text is the sign's words." };
+	PlanLabel label;
+	label.text = text;
+	if(Has(args, "x") && Has(args, "y"))
+	{
+		label.deck = DeckArg(plan, args);
+		label.cx = IntArg(args, "x", 0);
+		label.cy = IntArg(args, "y", 0);
+	}
+	else
+	{
+		const int room = RoomArg(plan, args, "room");
+		const int onlyDeck = Has(args, "deck") ? DeckArg(plan, args) : -1;
+		// The room's cell nearest its middle on its first (or the given) deck.
+		QList<QPoint> cells;
+		int deck = -1;
+		for(int d = 0; d < plan.Decks() && deck < 0; ++d)
+		{
+			if(onlyDeck >= 0 && d != onlyDeck)
+				continue;
+			for(int cy = 0; cy < plan.Depth(); ++cy)
+				for(int cx = 0; cx < plan.Width(); ++cx)
+					for(int k = 0; k < 4; ++k)
+						if(plan.Room(TriRef(d, cx, cy, k)) == room)
+						{
+							cells << QPoint(cx, cy);
+							deck = d;
+							break;
+						}
+		}
+		if(cells.isEmpty())
+			throw Fail{ QString("%1 has no cells%2.").arg(RoomName(plan, room)).arg(onlyDeck >= 0 ? " on that deck" : "") };
+		QPointF mid(0, 0);
+		for(const QPoint& c : cells)
+			mid += c;
+		mid /= cells.size();
+		QPoint best = cells.first();
+		for(const QPoint& c : cells)
+			if(QPointF::dotProduct(c - mid, c - mid) < QPointF::dotProduct(best - mid, best - mid))
+				best = c;
+		label.deck = deck;
+		label.cx = best.x();
+		label.cy = best.y();
+	}
+	plan.labels << label;
+	PlanToolResult res;
+	res.changed = true;
+	res.deck = label.deck;
+	res.text = QString("Put the sign \"%1\" on deck %2 by cell %3,%4 (on the nearest free wall of its room when built).")
+			.arg(text).arg(label.deck + 1).arg(label.cx).arg(label.cy);
 	return res;
 }
 
@@ -3604,6 +3673,8 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = AddDoor(plan, args);
 		else if(name == "add_window")
 			res = AddWindow(plan, args);
+		else if(name == "add_label")
+			res = AddLabel(plan, args);
 		else if(name == "connect_decks")
 			res = ConnectDecks(plan, args);
 		else if(name == "add_hatch")

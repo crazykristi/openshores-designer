@@ -60,8 +60,44 @@ plan file (`.json`) and what you expected help most.
   1,451 s (151 s with the first speedups alone), in 6 GB instead of 13 GB.
   The blueprint is the same, byte for byte.
 
-## Experimental in 0.4.1
+## New in 0.4.1
 
+* **Openings with no door** (Rooms page, "Place openings"): an opening
+  that is always there and that everyone walks through. Drag it along a
+  whole wall to take the wall away between two rooms. In the hull, a wide
+  one takes vehicles, as a bay door does.
+* **Shields** ("Place shields"): an opening with a glowing, nearly clear
+  field of light in it, as at a docking bay. People and vehicles pass
+  through it. **Shield doors** ("Place shield doors") look the same but
+  open and close as doors do. The colour and how solid they look are on
+  the Hull page, under Shields. The game counts only real doors as hull
+  doors, so a ship whose only way in is a shield gets its warning "No hull
+  doors".
+* **Screens**: a window style (Glass: "Screen") for a room deep inside the
+  ship, such as an armoured bridge. Only the room's wall is cut; the hull
+  stays whole, with a faint glowing pane facing into the room. The game
+  draws the hull from outside only, so from inside the room looks out and
+  from outside nothing shows. Whatever lies between the wall and the hull
+  and is drawn from inside (another room's floor or ceiling, a part of odd
+  shape) stands in the view; the designer says so when a screen is placed.
+* **Signs with your own words** (plan `labels`, plan tool `add_label`): on
+  the nearest free wall of a room, in the style of the direction signs.
+  Test ships use them to point out what to try.
+* **Signs outdoors**: a plan label (add_label) in a cell outside every room
+  stands on a post of its own there, a hull part a little larger than a wall
+  sign, looking the way `face` (S, E, N or W) says; it is read on the ground,
+  on a roof or a walkway beside a building piece.
+* **Building pieces** (#24; Rooms page, "Place building pieces"; plan
+  `pieces`, plan tool `add_piece`): glass domes (full, half or saucer;
+  solid, or with iron ribs), spires and crystal shards (translucent, softly
+  lit, never flashing), columns, colonnades (a row or a ring), arches (one,
+  or an arcade), pitched, hipped and mansard roofs, glass vaults with iron
+  ribs, and strips of light. Click or drag to place; the structure takes a
+  palette paint, the glass and crystal a tint. They are hull parts, so they
+  stand outside the hull where the game refuses other parts, and they block.
+  They count against the face budget: a third of it at most, the rest of
+  the pieces' detail is thinned first, then the hull's. The build report
+  has a line for them.
 * **Arches snap to doors** (piece tool, "Snap arches to doors", on by
   default): clicking an arch by a door fits it to that doorway: the arch takes
   the door's width, its height and its place from the door, with its piers just
@@ -71,22 +107,23 @@ plan file (`.json`) and what you expected help most.
   `"door": 3` (a door's number) or `"door": "nearest"` (the door nearest x, y)
   for an arch, and the piece keeps its ends and height, so the plan builds the
   same afterwards.
-* **Signs outdoors**: a plan label (add_label) in a cell outside every room
-  stands on a post of its own there, a hull part a little larger than a wall
-  sign, looking the way `face` (S, E, N or W) says; it is read on the ground,
-  on a roof or a walkway beside a building piece.
 * **Pieces in separate parts**: a piece can be built with each of its solids
   (the bands and piers of an arch, the ribs of a dome) in a hull part of its
   own (add_piece `"split": true`), to compare with the usual one part.
-* **Acceptance test ships for the building pieces**: a small set of
-  blueprints with a numbered sign by each piece to check, saying what to look
-  for.
-
+* **Models made for printing as the hull**: a model of many pieces pushed
+  into each other (with holes, or faces turned the wrong way round) has
+  each piece closed and all of them joined into one surface, so the hull
+  keeps the model's own sharp faces instead of being rebuilt from small
+  cubes. Pieces that cannot be closed are left out; the build report says
+  how many.
 * **Bands with no thickness are kept** (models made for printing, joined
   into one surface): a band of a single surface, which is no solid and which
   the join used to leave out (a destroyer model lost 520 of them), is now
   drawn as a plain part seen from both sides, like the flat sheets. It adds
   no hull volume; the build report counts the bands.
+
+## Experimental in 0.4.1
+
 * **Fill hollow models** (Hull page, under "Built from"; plan tool setting
   `modelFillHollow`): for models made for 3D printing that are hollow
   inside. Keeps only the outside skin and fills everything inside it solid,
@@ -118,7 +155,6 @@ plan file (`.json`) and what you expected help most.
   cut and the rooms put in, so the built blueprint's figure can differ a
   little (the Battlecrab: 3,043,952 m³ shaped, 3,099,129 m³ built; the
   Vorlon carriers: the same).
-
 * **Room shapes for the interior styles** (Build page, "Room shapes of the
   style"; Rooms page, "Room shapes" for one room): the style's own shapes in
   the rooms, as parts of their own for the eye, so doors, windows, desks and
@@ -143,44 +179,6 @@ plan file (`.json`) and what you expected help most.
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control
   and engineer station placed by hand.
-* **Openings with no door** (Rooms page, "Place openings"): an opening
-  that is always there and that everyone walks through. Drag it along a
-  whole wall to take the wall away between two rooms. In the hull, a wide
-  one takes vehicles, as a bay door does.
-* **Shields** ("Place shields"): an opening with a glowing, nearly clear
-  field of light in it, as at a docking bay. People and vehicles pass
-  through it. **Shield doors** ("Place shield doors") look the same but
-  open and close as doors do. The colour and how solid they look are on
-  the Hull page, under Shields. The game counts only real doors as hull
-  doors, so a ship whose only way in is a shield gets its warning "No hull
-  doors".
-* **Screens**: a window style (Glass: "Screen") for a room deep inside the
-  ship, such as an armoured bridge. Only the room's wall is cut; the hull
-  stays whole, with a faint glowing pane facing into the room. The game
-  draws the hull from outside only, so from inside the room looks out and
-  from outside nothing shows. Whatever lies between the wall and the hull
-  and is drawn from inside (another room's floor or ceiling, a part of odd
-  shape) stands in the view; the designer says so when a screen is placed.
-* **Signs with your own words** (plan `labels`, plan tool `add_label`): on
-  the nearest free wall of a room, in the style of the direction signs.
-  Test ships use them to point out what to try.
-* **Building pieces** (#24; Rooms page, "Place building pieces"; plan
-  `pieces`, plan tool `add_piece`): glass domes (full, half or saucer;
-  solid, or with iron ribs), spires and crystal shards (translucent, softly
-  lit, never flashing), columns, colonnades (a row or a ring), arches (one,
-  or an arcade), pitched, hipped and mansard roofs, glass vaults with iron
-  ribs, and strips of light. Click or drag to place; the structure takes a
-  palette paint, the glass and crystal a tint. They are hull parts, so they
-  stand outside the hull where the game refuses other parts, and they block.
-  They count against the face budget: a third of it at most, the rest of
-  the pieces' detail is thinned first, then the hull's. The build report
-  has a line for them.
-* **Models made for printing as the hull**: a model of many pieces pushed
-  into each other (with holes, or faces turned the wrong way round) has
-  each piece closed and all of them joined into one surface, so the hull
-  keeps the model's own sharp faces instead of being rebuilt from small
-  cubes. Bands of a single surface with no thickness, and pieces that
-  cannot be closed, are left out; the build report says how many.
 
 ## The generator (in active development)
 

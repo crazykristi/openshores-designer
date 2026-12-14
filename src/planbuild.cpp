@@ -49,6 +49,7 @@
 #include "interior.h"
 #include "names.h"
 #include "shipgen.h"
+#include "meshunion.h"
 
 #ifdef SHIPGEN_HAVE_MANIFOLD
 // The Manifold library's C interface (Apache-2.0): its C++ one needs C++17.
@@ -5272,7 +5273,7 @@ static AuScTriList TakeSheets(const AuScTriList& tris, AuScTriList& sheets, int*
 // put over.
 static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList& modelTris, IndexedMesh& mesh,
 		QString& why, QVector<char>* standOut = 0, QVector<AuPoint>* seams = 0, int* holesClosed = 0,
-		AuScTriList* sheetsOut = 0)
+		AuScTriList* sheetsOut = 0, MeshUnionReport* unionReport = 0)
 {
 	// Flat sheets (solar wings) taken out first: not part of the hull.
 	AuScTriList sheetTris;
@@ -5722,6 +5723,76 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 		}
 		if(open == 0 && round == 1 && holesClosed)
 			*holesClosed = firstOpen;
+	}
+	// Still open: a model of many pieces pushed into each other (made for
+	// printing), each piece closed and all of them joined into one surface
+	// (the user, 2026-12-12: a destroyer of 4,257 pieces came out crumpled
+	// from the grid of cubes).
+	if(open > 0 && MeshUnionAvailable())
+	{
+		QVector<AuPoint> points;
+		QVector<int> corners;
+		MeshUnionReport report;
+		// A piece closed as the whole model is: lids, slits zipped, where it
+		// touches itself pulled apart. Its faces come turned outward sheet by
+		// sheet (OrientSheets); the lids are turned with them again. Lids in
+		// the plane of each hole first (LidHoles), then to each hole's middle
+		// (FillHoles).
+		auto closePiece = [&](const AuScTriList& facing, QVector<AuPoint>& pv, QVector<int>& pf) {
+			const IndexedMesh keep = mesh;
+			const QVector<AuPoint> keepSeams = seamPoints;
+			bool closed = false;
+			for(const bool flat : { true, false })
+			{
+				const AuScTriList lidded = OrientSheets(flat ? LidHoles(facing) : FillHoles(facing, true));
+				weldAll(lidded, 1e-7);
+				zipSlits();
+				bool balanced = false;
+				int left = countOpen(mesh, &balanced);
+				if(facing.size() >= 1000 && !qgetenv("SHIPGEN_DEBUG").isEmpty())
+					fprintf(stderr, "union: piece of %d faces: %d open, balanced %d\n", int(facing.size()), left, int(balanced));
+				if(left > 0 && balanced && splitTouching())
+					left = 0;
+				if((closed = left == 0))
+				{
+					pv = mesh.v;
+					pf = mesh.f;
+					break;
+				}
+			}
+			mesh = keep;
+			seamPoints = keepSeams;
+			return closed;
+		};
+		if(UnionPieces(tris, points, corners, report, closePiece))
+		{
+			// Manifold's own corners: closed as they are. Places with more than
+			// one corner (where joined pieces only touch) are seams, held
+			// while simplifying, as between pieces pulled apart.
+			mesh = IndexedMesh();
+			mesh.v = points;
+			mesh.f = corners;
+			bool balanced = false;
+			open = countOpen(mesh, &balanced);
+			QHash<QString, int> at;
+			int seamCount = 0;
+			for(const AuPoint& p : points)
+			{
+				const QString key = QString("%1 %2 %3").arg(p.x, 0, 'g', 12).arg(p.y, 0, 'g', 12).arg(p.z, 0, 'g', 12);
+				if(++at[key] == 2)
+				{
+					seamPoints << p;
+					++seamCount;
+				}
+			}
+			if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+				fprintf(stderr, "direct model: joined %d pieces (%d lidded, %d left out): %d faces, %d open, %d seam places\n",
+						report.pieces, report.lidded, report.dropped, mesh.Faces(), open, seamCount);
+			if(open == 0 && unionReport)
+				*unionReport = report;
+		}
+		else if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "direct model: pieces not joined: %s\n", qPrintable(report.why));
 	}
 	if(open > 0)
 	{
@@ -7393,6 +7464,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 		QVector<char> standOut;
 		int holesClosed = 0;
 		AuScTriList sheets;
+		MeshUnionReport joinedPieces;
 		// A model of more than a million faces (a scan, or a model made for
 		// printing) is not tried as it is: making so many faces one closed
 		// surface took minutes and gigabytes, only for the hull to come from
@@ -7404,8 +7476,26 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 					.arg(tris->size()).arg(kMostOwnFaces);
 		if(tris && from != "grid" && tris->size() <= kMostOwnFaces
 				&& DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0,
-				&seamPoints, &holesClosed, &sheets))
+				&seamPoints, &holesClosed, &sheets, &joinedPieces))
 		{
+			if(joinedPieces.pieces > 0)
+			{
+				QStringList first;
+				if(joinedPieces.turned)
+					first << QString("%1 with faces turned the right way round").arg(joinedPieces.turned);
+				if(joinedPieces.lidded)
+					first << QString("%1 with lids over holes").arg(joinedPieces.lidded);
+				if(joinedPieces.split)
+					first << QString("%1 folded into itself, sheet by sheet").arg(joinedPieces.split);
+				out.notes << QString("The model is %1 piece(s) pushed into each other (as models for printing are): they were "
+									 "joined into one surface%2%3%4.").arg(joinedPieces.pieces)
+								 .arg(first.isEmpty() ? QString() : QString(", closed first: %1").arg(first.join(", ")))
+								 .arg(joinedPieces.thin ? QString("; %1 band(s) of a single surface with no thickness were left "
+																  "out").arg(joinedPieces.thin) : QString())
+								 .arg(joinedPieces.dropped ? QString("; %1 that could not be closed (%2 of the model's %3 faces) "
+																	 "were left out").arg(joinedPieces.dropped)
+															 .arg(joinedPieces.droppedFaces).arg(joinedPieces.faces) : QString());
+			}
 			directModel = true;
 			modelFaces = mesh.Faces();
 			if(!sheets.isEmpty())

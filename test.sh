@@ -2467,6 +2467,50 @@ PYEOF
 		echo "  FAIL  a model in touching pieces with holes ($touchParts of $touchAll parts closed)"
 		grep -E 'Note: The (model|hull)|pieces|lids' "$WORK/plan/touching.txt" | head -4
 	fi
+	# A model made for printing (the user, 2026-12-14): pieces pushed into
+	# each other, one with two faces turned the wrong way round and one a
+	# tube with open ends. Each piece is closed (faces turned, lids on), and
+	# with the Manifold library they are joined into one surface: the model's
+	# own faces, one closed part, every face facing out.
+	python3 - "$WORK/plan/kit.stl" <<'PYEOF'
+import struct, sys
+tris = []
+def box(x0, y0, z0, x1, y1, z1, caps=True, turn=()):
+	p = [(x, y, z) for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)]
+	quads = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3)]
+	if caps:
+		quads += [(0, 4, 6, 2), (1, 3, 7, 5)]
+	for i, (a, b, c, d) in enumerate(quads):
+		if i in turn:
+			a, b, c, d = d, c, b, a
+		tris.append((p[a], p[b], p[c]))
+		tris.append((p[a], p[c], p[d]))
+box(0, 0, 0, 80, 40, 30)
+box(60, 10, 5, 120, 30, 25, turn=(0, 2))		# Pushed into the first, two faces the wrong way round.
+box(-40, 5, 10, 10, 35, 20, caps=False)		# A tube with open ends, pushed in from the other side.
+with open(sys.argv[1], "wb") as f:
+	f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
+	for t in tris:
+		f.write(struct.pack("<3f", 0, 0, 0))
+		for v in t:
+			f.write(struct.pack("<3f", *v))
+		f.write(b"\0\0")
+PYEOF
+	"$SHIPGEN" plan-from-model "$WORK/plan/kit.stl" "$WORK/plan/kit.json" --length 160 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/kit.json" --out "$WORK/plan/kit.SoH" --no-furnish > "$WORK/plan/kit.txt" 2>&1
+	kitFacing=$("$SHIPGEN" facing-check "$WORK/plan/kit.SoH" 2>&1)
+	if grep -q 'pushed into each other' "$WORK/plan/kit.txt" && grep -q 'its own faces' "$WORK/plan/kit.txt" &&
+			echo "$kitFacing" | grep -q '^[0-9]* hull triangles, 0 facing into the solid' &&
+			[ "$(echo "$kitFacing" | grep -c '^part ')" = 1 ] &&
+			"$SHIPGEN" inspect "$WORK/plan/kit.SoH" 2>&1 | qgrep 'closed solid'; then
+		pass=$((pass+1))
+		echo "  ok    a model of pieces pushed into each other is joined into one closed surface, facing out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a model of pieces pushed into each other is not one closed surface facing out"
+		grep -E 'Note: The (model|hull)|pieces' "$WORK/plan/kit.txt" | head -4
+		echo "$kitFacing" | tail -2
+	fi
 	# The model as the hull: the open test box's plan remembers the model,
 	# and the hull is built from the model's sliced solid, closed.
 	"$SHIPGEN" build-plan "$WORK/plan/open.json" --out "$WORK/plan/open-model.SoH" --no-furnish > "$WORK/plan/open-model.txt" 2>&1

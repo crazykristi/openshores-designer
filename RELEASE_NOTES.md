@@ -67,6 +67,12 @@ plan file (`.json`) and what you expected help most.
 * **Signs with your own words** (plan `labels`, plan tool `add_label`): on
   the nearest free wall of a room, in the style of the direction signs.
   Test ships use them to point out what to try.
+* **Models made for printing as the hull**: a model of many pieces pushed
+  into each other (with holes, or faces turned the wrong way round) has
+  each piece closed and all of them joined into one surface, so the hull
+  keeps the model's own sharp faces instead of being rebuilt from small
+  cubes. Bands of a single surface with no thickness, and pieces that
+  cannot be closed, are left out; the build report says how many.
 
 ## The generator (in active development)
 

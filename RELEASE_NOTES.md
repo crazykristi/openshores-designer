@@ -124,6 +124,16 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Apply a style paints the design** (Paint page; plan tool `apply_style`
+  with `paint` palette, all or unpainted): besides adding a style's palette,
+  it can lay the paints on by reading the plan, so it works on hand drawn
+  designs: windows on every deck with rooms, bands on a building's ground
+  deck, setbacks and every few floors (a stripe round a ship), accent on a
+  building's outside corners (a ship's bridge and pods), the roof on the
+  tops, and thin neon along the roofline. You choose: repaint everything,
+  paint only what still has the base coat (your own paint stays), or add only
+  the palette. One undo takes it back, and the message says what went where.
+  Generated buildings with a look are painted by the same rules.
 * **Fill hollow models** (Hull page, under "Built from"; plan tool setting
   `modelFillHollow`): for models made for 3D printing that are hollow
   inside. Keeps only the outside skin and fills everything inside it solid,

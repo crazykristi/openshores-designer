@@ -28,6 +28,7 @@
 #include "plantools.h"
 #include "shipgen.h"
 #include "styleguide.h"
+#include "stylepaint.h"
 
 // Qt 5 has no hash for points; cells go in sets.
 inline uint qHash(const QPoint& p, uint seed = 0)
@@ -5043,7 +5044,28 @@ struct Builder
 			if(!paints.at(i).contains("role") && !lookRoles.at(i).isEmpty())
 				paints[i]["role"] = lookRoles.at(i);
 		QHash<QString, int> role;
-		if(paints.isEmpty())
+		// A building with a look is painted by the shared painter (stylepaint.h),
+		// which reads the plan: the same rules as the designer's "Apply a style".
+		const bool shared = building && !look.isEmpty() && !paints.isEmpty();
+		if(shared)
+		{
+			const int start = plan.palette.size();
+			const StylePaintResult sp = PaintPlanWithStyle(plan, look, STYLEPAINT_ALL, [&](int d, int cx, int cy) {
+				return solid.value(d).contains(QPoint(cx, cy));
+			});
+			if(!sp.ok)
+				log << "Paint: " + sp.error;
+			const QStringList names = StyleGuidePaintRoles(look);
+			for(int i = 0; sp.ok && i < names.size(); ++i)
+			{
+				const QString& r = names.at(i);
+				if(r.isEmpty())
+					continue;
+				role.insert(role.contains(r) ? r + "2" : r, i == 0 ? 0 : start + i - 1);
+			}
+			paints.clear();
+		}
+		else if(paints.isEmpty())
 		{
 			QJsonObject hull, stripe, empire;
 			hull["role"] = "base"; hull["name"] = "Hull"; hull["colour"] = "#969ba5";
@@ -5086,7 +5108,7 @@ struct Builder
 		auto roomed = [&](int d) {
 			return cv.decks.at(d).rooms && d < corridor.size() && !corridor.at(d).isEmpty();
 		};
-		if(building)
+		if(building && !shared)
 		{
 			for(int d = 0; d < decks; ++d)
 			{
@@ -5114,7 +5136,7 @@ struct Builder
 									plan.SetPaint(TriRef(d, cx, cy, k), accent);
 						}
 		}
-		else
+		else if(!building)
 		{
 			// A stripe round the hull two thirds of the way forward.
 			if(bands >= 0)
@@ -5149,7 +5171,7 @@ struct Builder
 		// The look's neon: round the edge of each top floor (where no floor
 		// with rooms is above), and up the corner nearest the front right.
 		const int neon = role.value("neon", -1), neon2 = role.contains("neon2") ? role.value("neon2") : neon;
-		if(building && cv.neonEdge && neon >= 0)
+		if(building && !shared && cv.neonEdge && neon >= 0)
 		{
 			QPoint corner(-1, -1);
 			double best = 1e30;

@@ -7,6 +7,7 @@
 #include "texcompress.h"
 #include "plangen.h"
 #include "styleguide.h"
+#include "stylepaint.h"
 #include "proctex.h"
 #include "pieces.h"
 
@@ -724,6 +725,20 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
+		p["style"] = Choice(StyleGuideStyles(), "The style (style_guide lists them).");
+		p["paint"] = Choice({ "palette", "all", "unpainted" }, "palette: only add the style's palette, the first paint becoming "
+							"the base coat (as set_paint would). all: also repaint the whole hull with it. unpainted: also "
+							"paint, but only the triangles that still have the base coat (paint 0), so paint drawn by hand "
+							"stays. Default palette.");
+		tools << Tool("apply_style", "Adds a style's palette (style_guide) to the plan and, with paint all or unpainted, lays "
+					  "it on the hull by reading the plan: the base coat everywhere, windows on every deck with rooms, "
+					  "bands on the ground deck, the setbacks and every 4th to 6th deck of a tall building (a stripe round "
+					  "a ship), accent on a building's outside corners or a ship's bridge and pods, the roof on the "
+					  "tops, and thin neon along a building's roofline. A paint the style does not have is skipped.",
+					  p, { "style" });
+	}
+	{
+		QJsonObject p;
 		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "parking",
 						   "weapons", "pieces" }, "What to take away.");
 		p["room"] = Prop("string", "Only those in or on the walls of this room.");
@@ -812,7 +827,8 @@ QString PlanToolsGuide()
 		"deck needs ladders or stairs to the rest of the ship as well as a lift stop.\n"
 		"Paint: set_paint adds colours, empire colours and library textures (list_choices textures) to the palette, with "
 		"entry 0 the base coat; paint_hull puts one on a box of cells over a range of decks (a waterline band, deck "
-		"tops, a stripe); picture view 3d shows it.\n"
+		"tops, a stripe); picture view 3d shows it. apply_style paints a whole style (style_guide) on the design in one "
+		"step: paint unpainted keeps what is already painted by hand, all repaints everything.\n"
 		"The expected stats are only a guide worked out with the game's own code; the game can change, so the player must "
 		"always check the design in the game before building it.";
 }
@@ -3926,6 +3942,20 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = SetPaint(plan, args);
 		else if(name == "paint_hull")
 			res = PaintHull(plan, args);
+		else if(name == "apply_style")
+		{
+			StylePaintMode mode = STYLEPAINT_PALETTE;
+			const QString m = StrArg(args, "paint");
+			if(!m.isEmpty() && !StylePaintModeFromName(m, mode))
+				throw Fail{ "paint is palette, all or unpainted." };
+			const StylePaintResult r = PaintPlanWithStyle(plan, StrArg(args, "style"), mode);
+			if(!r.ok)
+				throw Fail{ r.error };
+			res.changed = true;
+			res.text = QString("Applied the style %1 (%2). %3").arg(StrArg(args, "style"), StylePaintModeName(mode), r.Summary());
+			if(mode == STYLEPAINT_PALETTE)
+				res.text += " How to lay it on: " + r.layOn;
+		}
 		else if(name == "copy_paint")
 		{
 			const int deck = DeckArg(plan, args);

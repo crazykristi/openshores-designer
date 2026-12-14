@@ -1453,6 +1453,47 @@ MCP
 		grep -E 'Errors|error' "$WORK/plan/ai-build.txt" | head -5
 		cut -c1-300 "$WORK/plan/mcp-out.jsonl" | head -12
 	fi
+	# Apply a style (apply_style, stylepaint.h): the palette alone as before,
+	# the whole hull, only what still has the base coat (a hand painted patch
+	# stays), and a generated ship that is painted exactly as it was.
+	SP="$WORK/plan/style"
+	mkdir -p "$SP"
+	"$SHIPGEN" plan-tool "$SP/raw.json" new_plan '{"kind":"building","name":"Style","sizeX":30,"sizeY":24,"decks":6,"cellFeet":5,"deckFeet":10}' --new > /dev/null 2>&1
+	for d in 1 2 3 4 5 6; do
+		"$SHIPGEN" plan-tool "$SP/raw.json" add_room "{\"type\":\"Hall\",\"label\":\"S$d\",\"deck\":$d,\"x\":4,\"y\":4,\"sizeX\":20,\"sizeY\":14}" > /dev/null 2>&1
+		[ $d -gt 1 ] && "$SHIPGEN" plan-tool "$SP/raw.json" connect_decks "{\"lower\":\"S$((d-1))\",\"upper\":\"S$d\"}" > /dev/null 2>&1
+	done
+	"$SHIPGEN" plan-tool "$SP/raw.json" add_door '{"from":"S1","to":"outside","side":"starboard"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$SP/raw.json" set_paint '{"name":"My blue","colour":"#2255cc"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$SP/raw.json" paint_hull '{"paint":"My blue","deck":2,"toDeck":3,"x":4,"y":4,"sizeX":5,"sizeY":14}' > /dev/null 2>&1
+	for m in palette all unpainted; do
+		cp "$SP/raw.json" "$SP/$m.json"
+		"$SHIPGEN" plan-tool "$SP/$m.json" apply_style "{\"style\":\"Cyberpunk_Neon-noir\",\"paint\":\"$m\"}" > "$SP/$m.txt" 2>&1
+		"$SHIPGEN" plan-tool "$SP/$m.json" get_plan > "$SP/$m-plan.txt" 2>&1
+	done
+	"$SHIPGEN" plan-tool "$SP/raw.json" get_plan > "$SP/raw-plan.txt" 2>&1
+	blue_raw="$(grep '"My blue"' "$SP/raw-plan.txt" | grep -o 'on [0-9]* hull' )"
+	"$SHIPGEN" generate-plan "$SP/ship.json" --kind ship --style cruiser --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
+	shipsum="$(sha256sum "$SP/ship.json" | cut -d' ' -f1)"
+	# (Changed only on purpose: the ship's paint is the one tried in the game.)
+	if [ -n "$blue_raw" ] &&
+			qgrep 'Applied the style Cyberpunk_Neon-noir (palette)' "$SP/palette.txt" &&
+			! qgrep 'Painted ' "$SP/palette.txt" &&
+			[ "$(grep '"My blue"' "$SP/palette-plan.txt" | grep -o 'on [0-9]* hull')" = "$blue_raw" ] &&
+			qgrep '"Black plate".* on [0-9]* hull' "$SP/palette-plan.txt" &&
+			qgrep 'Painted [0-9]* hull triangle(s):.*windows.*bands.*neon' "$SP/all.txt" &&
+			qgrep '"My blue".* on 0 hull' "$SP/all-plan.txt" &&
+			qgrep 'Painted [0-9]* hull triangle(s):' "$SP/unpainted.txt" &&
+			[ "$(grep '"My blue"' "$SP/unpainted-plan.txt" | grep -o 'on [0-9]* hull')" = "$blue_raw" ] &&
+			[ "$shipsum" = "6c78bb7b278feb0336b8c0e677d8b66a03f64248e6ff303652a17f24e18def8a" ]; then
+		pass=$((pass+1))
+		echo "  ok    apply_style: palette only, all, only the unpainted (hand paint kept), generated ship unchanged"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  apply_style (palette, all, unpainted, or the generated ship changed: $shipsum)"
+		head -3 "$SP/palette.txt" "$SP/all.txt" "$SP/unpainted.txt"
+		echo "blue before: $blue_raw"
+	fi
 	# The military bases: the same drawing as a weapons base, with a weapon
 	# emitter drawn and a shield station placed by hand, and as a shield
 	# base. Each gets its station, the weapons base a fire control station

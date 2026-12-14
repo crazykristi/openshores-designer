@@ -54,6 +54,7 @@
 #include <QToolButton>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -86,6 +87,7 @@
 #include "paint.h"
 #include "proctex.h"
 #include "styleguide.h"
+#include "stylepaint.h"
 #include "planview.h"
 #include "stats.h"
 #include "preview.h"
@@ -2602,28 +2604,56 @@ QWidget* DesignerWindow::MakePaintPage()
 	QPushButton* style = new QPushButton("Apply a style...");
 	style->setToolTip("Adds the palette of a style (cozy neon, brutalist, art deco and more) to this one: the base "
 					  "coat and the colours to paint bands, trim, windows and neon with, most of them textures made "
-					  "for the design.");
+					  "for the design. It can also lay them on the design for you: windows on decks with rooms, bands, "
+					  "corners, roof and neon, all of the design or only what still has the base coat.");
 	layout->addWidget(style);
 	connect(style, &QPushButton::clicked, this, [this]() {
-		bool ok = false;
-		const QString key = QInputDialog::getItem(this, "Apply a style", "Style:", StyleGuideStyles(), 0, false, &ok);
-		if(!ok)
+		QDialog dialog(this);
+		dialog.setWindowTitle("Apply a style");
+		QVBoxLayout* box = new QVBoxLayout(&dialog);
+		box->addWidget(new QLabel("Style:"));
+		QComboBox* styles = new QComboBox;
+		styles->addItems(StyleGuideStyles());
+		box->addWidget(styles);
+		box->addWidget(new QLabel("What to paint:"));
+		QRadioButton* keep = new QRadioButton("Paint only what still has the base coat (keeps your own paint)");
+		keep->setToolTip("The style's bands, windows, accent, roof and neon go on only where the hull still has the "
+						 "base coat. Anything painted with another paint, by hand or from an earlier style, stays.");
+		QRadioButton* all = new QRadioButton("Repaint the whole design");
+		all->setToolTip("Every hull triangle gets the style's paint, over whatever it had.");
+		QRadioButton* palette = new QRadioButton("Only add the palette");
+		palette->setToolTip("Adds the style's paints to the palette and makes the first one the base coat. "
+							"Nothing is painted with the others.");
+		keep->setChecked(true);
+		box->addWidget(keep);
+		box->addWidget(all);
+		box->addWidget(palette);
+		QLabel* note = new QLabel("The style is laid on by reading the design: windows on decks with rooms, bands on the "
+								  "ground, the setbacks and every few floors (a stripe on a ship), accent on corners (or "
+								  "the bridge and pods), the roof, thin neon on the roofline. One undo takes it back.");
+		note->setWordWrap(true);
+		box->addWidget(note);
+		QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+		connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+		box->addWidget(buttons);
+		if(dialog.exec() != QDialog::Accepted)
 			return;
-		QString layOn;
-		const QList<QJsonObject> paints = StyleGuidePalette(key, &layOn);
+		const QString key = styles->currentText();
+		const StylePaintMode mode = all->isChecked() ? STYLEPAINT_ALL : palette->isChecked() ? STYLEPAINT_PALETTE
+																							   : STYLEPAINT_UNPAINTED;
 		TriPlan plan = m_plan;
-		for(const QJsonObject& args : paints)
+		const StylePaintResult res = PaintPlanWithStyle(plan, key, mode);
+		if(!res.ok)
 		{
-			const PlanToolResult res = RunPlanTool(plan, "set_paint", args);
-			if(!res.ok)
-			{
-				QMessageBox::warning(this, "Apply a style", res.text);
-				return;
-			}
+			QMessageBox::warning(this, "Apply a style", res.error);
+			return;
 		}
 		ApplyAiChange(plan, false, false, -1, QString("Applied the style %1.").arg(key));
-		QMessageBox::information(this, "Apply a style", QString("The palette of %1 is added; its first colour is "
-				"now the base coat. Paint the rest on with the paint tools:\n\n%2").arg(key, layOn));
+		QString text = res.Summary();
+		if(mode == STYLEPAINT_PALETTE)
+			text += "\n\nPaint the rest on with the paint tools:\n\n" + res.layOn;
+		QMessageBox::information(this, "Apply a style", text);
 	});
 	m_livery = new QCheckBox("Livery: keep this colour's edges sharp");
 	m_livery->setToolTip("For a painted pattern, stripe or insignia that has to stay clear. On a hull shaped from a "

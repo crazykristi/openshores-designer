@@ -1514,6 +1514,10 @@ QWidget* DesignerWindow::MakeRoomPage()
 	auto textureBox = [this](const QString& tip, const QString& none = "Same as the ship") {
 		QComboBox* box = new QComboBox;
 		box->setIconSize(QSize(32, 32));
+		// Not as wide as the longest texture name: that made the Rooms panel
+		// wider than its box, and the texts under the tools were cut off.
+		box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		box->setMinimumContentsLength(12);
 		box->addItem(none, -1);
 		for(const QPair<int, QString>& texture : InteriorTextures())
 			box->addItem(GameTextureIcon(texture.first), texture.second, texture.first);
@@ -1531,6 +1535,8 @@ QWidget* DesignerWindow::MakeRoomPage()
 	form->addRow("Floor", m_roomFloorTex);
 	form->addRow("Ceiling", m_roomCeilingTex);
 	m_roomInteriorStyle = new QComboBox;
+	m_roomInteriorStyle->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLength);
+	m_roomInteriorStyle->setMinimumContentsLength(12);
 	m_roomInteriorStyle->addItem("Same as the ship", QString());
 	m_roomInteriorStyle->addItem("None (the usual look)", QString("none"));
 	for(const InteriorStyle& s : InteriorStyles())
@@ -1731,6 +1737,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 		h->addWidget(m_stairSlope);
 		form->addRow("Stairs", row);
 		m_stairInfo = new QLabel;
+		m_stairInfo->setWordWrap(true);		// Unwrapped it made the Rooms panel wider than its box.
 		m_stairInfo->setToolTip(tip);
 		form->addRow("", m_stairInfo);
 		connect(m_stairKind, QOverload<int>::of(&QComboBox::activated), this, [this]() { UpdateStairStyle(); });

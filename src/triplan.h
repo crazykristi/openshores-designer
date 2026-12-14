@@ -853,6 +853,21 @@ public:
 	// cells. It keeps the plan's memory and the drawing in bounds; bigger
 	// cells make a longer ship.
 	enum { kMaxCells = 400 };
+	// Very long ships (the user, 2026-12-14: 1.6 km and more): where a ship
+	// would not fit the grid or would need too many decks at the sizes asked
+	// for, the cells and the decks grow instead of the ends being cut off.
+	// The most decks a model or a style makes before the deck height grows,
+	// and the biggest cell and deck there are (the designer's own limits).
+	enum { kMostDecksBeforeGrowing = 100 };
+	static const double kBiggestCellFeet, kBiggestDeckFeet;
+	// The cell size for a ship 'extentFeet' long in its longest direction:
+	// 'cellFeet' itself when the grid (kMaxCells, with 'marginCells' of empty
+	// cells round the ship) holds it, else the next 2.5 ft step up that does,
+	// at most kBiggestCellFeet (a ship still too long is cut off, as before).
+	static double CellFeetToFit(double extentFeet, double cellFeet, int marginCells = 2);
+	// The same for the decks: 'deckFeet' when 'heightFeet' makes at most
+	// kMostDecksBeforeGrowing decks of it, else the next foot up that does.
+	static double DeckFeetToFit(double heightFeet, double deckFeet);
 	// Building mode: the plan is a building, not a ship. Deck 1 stands on
 	// the ground; the build makes a building blueprint (AuBdDesign) and
 	// furnishes it from 'building' (industry, structure, volumes, parking)

@@ -90,6 +90,32 @@ QString ColourName(const QColor& c)
 
 }	// namespace
 
+const double TriPlan::kBiggestCellFeet = 40.0;
+const double TriPlan::kBiggestDeckFeet = 40.0;
+
+double TriPlan::CellFeetToFit(double extentFeet, double cellFeet, int marginCells)
+{
+	auto fits = [&](double cell) { return int(std::ceil(extentFeet / cell - 1e-9)) + marginCells <= int(kMaxCells); };
+	if(cellFeet <= 0 || fits(cellFeet))
+		return cellFeet;
+	// Steps of 2.5 ft, so that the cells stay on round numbers (5, 7.5, 10, 12.5, 15).
+	double cell = std::ceil(cellFeet / 2.5 + 1e-9) * 2.5;
+	while(cell < kBiggestCellFeet && !fits(cell))
+		cell += 2.5;
+	return qMin(cell, double(kBiggestCellFeet));
+}
+
+double TriPlan::DeckFeetToFit(double heightFeet, double deckFeet)
+{
+	auto fits = [&](double deck) { return int(std::ceil(heightFeet / deck - .2)) <= int(kMostDecksBeforeGrowing); };
+	if(deckFeet <= 0 || fits(deckFeet))
+		return deckFeet;
+	double deck = std::ceil(deckFeet + 1e-9);
+	while(deck < kBiggestDeckFeet && !fits(deck))
+		deck += 1.0;
+	return qMin(deck, double(kBiggestDeckFeet));
+}
+
 TriPlan::TriPlan()
 {
 	PlanPaint base;

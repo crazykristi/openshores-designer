@@ -104,6 +104,11 @@ QList<QPair<QString, QString> > FtlDriveChoices();
 // The engine module for a key; CID_Invalid for "none" or an unknown key.
 COMMODITYID FtlDriveModule(const QString& key);
 
+// The volume the build gives each FTL drive and each weapon bay left on
+// auto, from the hull volume (cubic meters), as AllocateVolumes works it out.
+quint32 AutoFtlDriveVolume(quint32 hullVolume);
+quint32 AutoWeaponBayVolume(quint32 hullVolume);
+
 // Shares the hull volume out between the systems again, for a design whose
 // hull changed after it was furnished (the stations stay as they are).
 void AllocateSystemVolumes(AuScDesign& design, const Brief& brief, QStringList& notes);

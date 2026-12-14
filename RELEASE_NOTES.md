@@ -32,16 +32,37 @@ plan file (`.json`) and what you expected help most.
   * keeps the result by a fingerprint of the hull, doors, windows and
     rooms.
 
+* **And then 35 times faster again: 0.22 s** for the same count (7.8 s
+  before; 119.5 s in 0.4.0), with the same volume and the very same cubes.
+  A cube is inside when its pixel is white in all three views, and each
+  view's pixel depends on two of its three coordinates. So the cubes along
+  one column are the top view's pixel ANDed with a row of the side view and
+  a row of the front view: a few word operations for a column instead of a
+  test for each of its cubes (444 million tests for the Battlecrab). A pixel
+  that could tip over a rounding edge gets the old test, cube by cube. Now
+  the silhouettes take most of the time, not the cubes. The Vorlon carrier
+  at 1,200 ft counts in 0.07 s instead of 0.19 s; small ships stay at about
+  0.05 s.
+
   How it works, and how OpenShores could take it over: the wiki page
   [The hull volume](https://github.com/crazykristi/openshores-designer/wiki/Hull-volume-calculation).
 * **Placing a hull door** no longer counts the whole hull volume again.
 * **A model of more than a million faces** goes to the grid at once,
   instead of spending minutes and gigabytes trying it as the hull first.
-* Together: a 1.6 km Battlecrab with 118 decks builds in 151 s instead of
-  1,451 s, in 6 GB instead of 13 GB. The blueprint is the same, byte for
-  byte.
+* Together: a 1.6 km Battlecrab with 118 decks builds in 120 s instead of
+  1,451 s (151 s with the first speedups alone), in 6 GB instead of 13 GB.
+  The blueprint is the same, byte for byte.
 
 ## Experimental in 0.4.1
+
+* **The hull volume as you draw** (Hull page, and System volumes on the
+  Build page): the game's own count of the shaped hull, done again after
+  each change, on the shaping thread, and with it the volume each FTL drive
+  and weapon bay gets when left on auto, and how much of the hull the
+  volumes set by hand take. It is the hull before the doors and windows are
+  cut and the rooms put in, so the built blueprint's figure can differ a
+  little (the Battlecrab: 3,043,952 m³ shaped, 3,099,129 m³ built; the
+  Vorlon carriers: the same).
 
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control

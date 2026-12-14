@@ -1289,6 +1289,17 @@ static bool PlaceRooms(const QList<RoomSpec>& rooms, double usableLength, double
 
 static bool ApplyHandSystemVolumes(AuScDesign& design, const ModuleSpec& hand, QStringList& warnings, qint64 modulesGrew);
 
+quint32 AutoFtlDriveVolume(quint32 hullVolume)
+{
+	const double ftlUnitsCuFt = pow(.75 * hullVolume * CubicFeetPerCubicMeter() * PI, 1./3.) * 256.;
+	return quint32(ceil(ftlUnitsCuFt / CubicFeetPerCubicMeter())) + 1;
+}
+
+quint32 AutoWeaponBayVolume(quint32 hullVolume)
+{
+	return qMax(1u, quint32(hullVolume * .02));
+}
+
 static void AllocateVolumes(AuScDesign& design, const Brief& brief, const QList<quint16>& ftlParts,
 		QList<quint16> weaponParts, const QSet<QString>& placedStationTypes, QStringList& warnings,
 		const QHash<quint16, quint32>& partVolumes = QHash<quint16, quint32>())
@@ -1311,13 +1322,13 @@ static void AllocateVolumes(AuScDesign& design, const Brief& brief, const QList<
 
 		// The FTL drive.
 		const double ftlUnitsCuFt = pow(.75 * hullVolume * CubicFeetPerCubicMeter() * PI, 1./3.) * 256.;
-		const quint32 ftlVolume = quint32(ceil(ftlUnitsCuFt / CubicFeetPerCubicMeter())) + 1;
+		const quint32 ftlVolume = AutoFtlDriveVolume(hullVolume);
 		for(quint16 id : ftlParts)
 			design.SetFTLDriveVolume(id, ftlVolume);
 
 		// Weapon bay. It needs sensors to aim it, so it is only fitted when
 		// there is a sensor station.
-		const quint32 weaponVolume = qMax(1u, quint32(hullVolume * .02));
+		const quint32 weaponVolume = AutoWeaponBayVolume(hullVolume);
 		if(weaponParts.isEmpty() || !placedStationTypes.contains("sensor"))
 		{
 			weaponParts.clear();

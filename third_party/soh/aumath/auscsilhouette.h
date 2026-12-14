@@ -11,6 +11,7 @@
 #include "aupoint.h"
 #include "aumatrix4x4.h"
 #include <QImage>
+#include <vector>
 
 using namespace std;
 
@@ -104,6 +105,28 @@ public:	// Methods
 	void MakeProjections(Projections& p) const;
 	bool IsInside(const AuPoint& loc, const Projections& p) const;
 
+	// shipgen: IsInside for every point of a grid xs by ys by zs, worked out
+	// view by view. The top view's pixel depends on x and y, the side view's
+	// on x and z, the front view's on y and z; the third coordinate comes in
+	// only through rotations by pi/2, whose cosine is not quite 0. Each step
+	// of AuMatrix4x4::Project and the rounding to a pixel is monotonic in
+	// each coordinate, so a pixel that is the same at both ends of the third
+	// coordinate's range is the same for every value in between. Where it is
+	// not, the answer is "unsure" and the caller asks IsInside for each point.
+	struct Grid
+	{
+		int words = 0;						// 64-bit words in a row along z.
+		std::vector<quint8> xy;				// Per x and y: 0 outside, 1 inside, 2 unsure.
+		std::vector<quint64> xzIn, xzUnsure;	// Per x, a row along z.
+		std::vector<quint64> yzIn, yzUnsure;	// Per y, a row along z.
+	};
+	// False when the projections divide by w, where the reasoning above
+	// does not hold; then ask IsInside for each point. 'testUnsure' (for
+	// checking only) also calls one pixel in that many unsure, so that the
+	// point tests for them get checked too.
+	bool MakeGrid(const Projections& p, const std::vector<double>& xs, const std::vector<double>& ys,
+			const std::vector<double>& zs, Grid& g, int testUnsure = 0) const;
+
 	// Returns true if a face is hit when moving from 'fromLoc' to 'toLoc'.
 	// If hit, 'hitNormal' is set to the vector pointing out from the surface that is hit, if any.
 	// Returns false if no surface is hit and 'hitNormal' is unchanged.
@@ -127,6 +150,8 @@ private:
 	static bool IsPointInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& model);
 	static AuMatrix4x4 SilhouetteProjection(const QImage& img, const AuMatrix4x4& model);
 	static bool IsProjectedInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& proj);
+	static void ProjectedPixel(const AuPoint& loc, const AuMatrix4x4& proj, int& px, int& py);
+	static bool IsWhite(const QImage& img, int px, int py);
 
 	static void PaintSilhouette(QImage& img, const AuScTriList& tris, const AuMatrix4x4& model, float width, float height,
 			float margin);

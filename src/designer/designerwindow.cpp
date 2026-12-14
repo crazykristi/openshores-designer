@@ -2217,10 +2217,35 @@ void DesignerWindow::RefreshVolumeBox()
 		m_volumeNow[i]->setToolTip("Cubic meters in the built blueprint.");
 	}
 	RefreshStationVolumes(sc);
+	QStringList lines;
 	if(sc)
-		m_volumeTotal->setText(QString("Hull %L1 m\u00b3; these systems %L2 m\u00b3.").arg(sc->HullVolume()).arg(sum));
+		lines << QString::fromUtf8("Built blueprint: hull %L1 m\u00b3; these systems %L2 m\u00b3.").arg(sc->HullVolume()).arg(sum);
 	else
-		m_volumeTotal->setText("Build the blueprint to see the volumes it has.");
+		lines << "Build the blueprint to see the volumes it has.";
+	// The shaped hull's volume follows each change of the hull (counted with
+	// the shaping, on its thread), and with it what the build gives the
+	// systems that go by the hull volume alone.
+	if(m_hullVolume)
+	{
+		quint64 byHand = 0;
+		for(const HandModuleKey& k : keys)
+			if(QString(k.key) != "ftlDrive" && QString(k.key) != "weaponBay")
+				byHand += m_plan.handModules.*k.field;
+		QString line = QString::fromUtf8("Hull as shaped now: %L1 m\u00b3%2. Left on auto, each FTL drive gets %L3 m\u00b3 "
+				"and each weapon bay %L4 m\u00b3.").arg(m_hullVolume).arg(m_shapeStale ? " (before the latest changes)" : "")
+				.arg(m_plan.handModules.ftlDrive ? m_plan.handModules.ftlDrive : AutoFtlDriveVolume(m_hullVolume))
+				.arg(m_plan.handModules.weaponBay ? m_plan.handModules.weaponBay : AutoWeaponBayVolume(m_hullVolume));
+		if(byHand)
+			line += QString::fromUtf8(" Set by hand: %L1 m\u00b3 (%2% of the hull)%3.").arg(byHand)
+					.arg(100.0 * byHand / m_hullVolume, 0, 'f', 1)
+					.arg(byHand > m_hullVolume ? ", more than the hull holds" : "");
+		lines << line;
+	}
+	m_volumeTotal->setText(lines.join("\n"));
+	m_volumeTotal->setToolTip(QString("The shaped hull's volume is the game's own count (AuScParts::HullVolume) of the "
+			"hull alone, counted again after each change in %1 s. The build cuts the doors and windows and puts the "
+			"rooms in, which can change it a little; the built blueprint's figure is the one that counts.")
+			.arg(m_hullVolumeSeconds, 0, 'f', 2));
 	m_updating = was;
 }
 
@@ -6162,6 +6187,12 @@ void DesignerWindow::RunShapeJobSteps(ShapeJob& job, const PlanProgress& progres
 		if(progress)
 			progress("Finding where rooms fit inside the hull", 0, 0);
 		job.roomable = RoomableTriangles(job.plan, job.hull);
+		if(progress)
+			progress("Counting the hull volume", 0, 0);
+		QElapsedTimer clock;
+		clock.start();
+		job.hullVolume = PlanHullVolume(job.plan, job.hull);
+		job.volumeSeconds = clock.nsecsElapsed() / 1e9;
 	}
 	if(job.makeDesign)
 	{
@@ -6232,6 +6263,8 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 	}
 	m_hull = job.hull;
 	m_hullShaped = !m_hull.tris.isEmpty();
+	m_hullVolume = m_hullShaped ? job.hullVolume : 0;
+	m_hullVolumeSeconds = job.volumeSeconds;
 	// The roomable triangles fit the plan they were found for; after a
 	// resize while shaping they wait for the next round.
 	m_view->SetHullTris(m_hull.tris);
@@ -6259,9 +6292,13 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 	QString info = m_hullShaped ? QString("%1 faces (%2 before the flat areas were merged), %3")
 			.arg(m_hull.tris.size()).arg(m_hull.rawTriangles).arg(m_hull.closed ? "closed" : "NOT closed")
 			: QString("No hull yet.");
+	if(m_hullVolume)
+		info += QString::fromUtf8("\nHull volume: %L1 m\u00b3, the game's own count of the shaped hull (the built "
+				"blueprint can differ a little where doors and windows are cut).").arg(m_hullVolume);
 	if(!m_hull.notes.isEmpty())
 		info += "\n" + m_hull.notes.join("\n");
 	m_hullInfo->setText(info);
+	RefreshVolumeBox();
 	if(m_frameAfterShape)
 	{
 		m_frameAfterShape = false;

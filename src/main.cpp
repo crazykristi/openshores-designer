@@ -1762,6 +1762,7 @@ int cmdBuildPlan(const QStringList& args)
 {
 	QString planFile, outFile;
 	int panels = -1, faces = -1, gridHull = -1;
+	bool hullVolumeOnly = false;
 	PlanBuildOptions options;
 	for(int i = 0; i < args.size(); ++i)
 	{
@@ -1775,6 +1776,7 @@ int cmdBuildPlan(const QStringList& args)
 		else if(a == "--grid-hull")				gridHull = 1;
 		else if(a == "--model-hull")			gridHull = 0;
 		else if(a == "--faces" && i + 1 < args.size())	faces = args.at(++i).toInt();
+		else if(a == "--hull-volume")			hullVolumeOnly = true;
 		else if(planFile.isEmpty() && !a.startsWith("--"))	planFile = a;
 		else
 		{
@@ -1785,7 +1787,7 @@ int cmdBuildPlan(const QStringList& args)
 	if(planFile.isEmpty())
 	{
 		err() << "usage: shipgen build-plan <plan.json> [--out <file.SoH>] [--no-furnish] [--no-paths] [--no-ramps] [--no-hull-clearance]\n"
-				 "         [--panels <n>] [--faces <budget>] [--grid-hull|--model-hull]\n";
+				 "         [--panels <n>] [--faces <budget>] [--grid-hull|--model-hull] [--hull-volume]\n";
 		return 2;
 	}
 	TriPlan plan;
@@ -1801,6 +1803,20 @@ int cmdBuildPlan(const QStringList& args)
 		plan.model.asHull = plan.model.IsSet() && gridHull == 0;
 	if(faces > 0)
 		plan.maxFaces = faces;
+	if(hullVolumeOnly)
+	{
+		// What the designer shows as it goes: the shaped hull's volume, no build.
+		QElapsedTimer clock;
+		clock.start();
+		const PlanHull hull = BuildPlanHull(plan);
+		const double shaped = clock.nsecsElapsed() / 1e9;
+		clock.restart();
+		const quint32 volume = PlanHullVolume(plan, hull);
+		out() << "Shaped hull volume: " << volume << " cubic meters (" << hull.tris.size() << " faces; shaped in "
+			  << QString::number(shaped, 'f', 2) << " s, counted in " << QString::number(clock.nsecsElapsed() / 1e9, 'f', 3)
+			  << " s)\n";
+		return volume ? 0 : 1;
+	}
 	if(outFile.isEmpty())
 		outFile = QFileInfo(planFile).dir().filePath(SanitiseName(plan.name) + ".SoH");
 
@@ -1878,6 +1894,154 @@ int cmdBuildPlan(const QStringList& args)
 	out() << (saved ? "\nsaved as " : "\ncould not write ") << outFile << "\n";
 	delete design;
 	return saved ? (report.ok ? 0 : 3) : 1;
+}
+
+// The hull volume counted the new way (rows of bits, AuScSilhouette3d::MakeGrid)
+// and the old way (a point test for every cube), on random hulls and on the
+// blueprints given: the cube counts and the results have to be the same.
+int cmdHullVolumeCheck(const QStringList& args)
+{
+	int shapes = 200;
+	quint32 seed = 1;
+	QStringList files;
+	for(int i = 0; i < args.size(); ++i)
+	{
+		if(args[i] == "--shapes" && i + 1 < args.size())
+			shapes = args[++i].toInt();
+		else if(args[i] == "--seed" && i + 1 < args.size())
+			seed = args[++i].toUInt();
+		else
+			files << args[i];
+	}
+	int failed = 0;
+	auto compare = [&failed](const AuScParts& parts, const QString& what) {
+		quint64 fresh[3] = { 0, 0, 0 }, old[3] = { 0, 0, 0 };
+		QElapsedTimer t;
+		t.start();
+		const quint32 a = parts.HullVolumeCounted(false, fresh);
+		const double ta = t.nsecsElapsed() / 1e9;
+		t.restart();
+		const quint32 b = parts.HullVolumeCounted(true, old);
+		const double tb = t.nsecsElapsed() / 1e9;
+		// And with one pixel in seven taken as unsure, so that the point
+		// tests the rows fall back on are checked as well.
+		quint64 mixed[3] = { 0, 0, 0 };
+		const quint32 c = parts.HullVolumeCounted(false, mixed, 7);
+		const bool same = a == b && c == b && fresh[0] == old[0] && fresh[1] == old[1] && fresh[2] == old[2]
+				&& mixed[0] == old[0];
+		if(!same)
+			++failed;
+		return QString("%1 %2: %3 m3 (cubes %4, silhouettes %5, box %6), old way %7 m3 (cubes %8); %9 s against %10 s")
+				.arg(same ? "same" : "DIFFERENT").arg(what).arg(a).arg(fresh[0]).arg(fresh[1]).arg(fresh[2]).arg(b)
+				.arg(old[0]).arg(ta, 0, 'f', 3).arg(tb, 0, 'f', 3);
+	};
+	for(const QString& file : files)
+	{
+		AuDesign* design = LoadForTool(file);
+		if(!design)
+		{
+			err() << "could not load: " << file << "\n";
+			return 1;
+		}
+		out() << compare(design->Parts(), QFileInfo(file).fileName()) << "\n";
+		delete design;
+	}
+
+	// Random hulls: boxes on the half-meter grid (their faces fall on pixel
+	// edges, where rounding decides), turned boxes, and lumpy ellipsoids,
+	// one to three overlapping parts, a few meters to a hundred and more.
+	quint64 state = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+	auto next = [&state]() {
+		state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+		return double(state >> 11) / double(1ULL << 53);
+	};
+	const double m = FeetPerMeter();
+	int sameCount = 0;
+	for(int n = 0; n < shapes; ++n)
+	{
+		AuScParts parts;
+		const int count = 1 + int(next() * 3);
+		QStringList kinds;
+		for(int k = 0; k < count; ++k)
+		{
+			const int kind = int(next() * 3);
+			const double size = (next() < .15 ? 60 + next() * 90 : 2 + next() * 30) * m;
+			AuPoint centre((next() - .5) * size, (next() - .5) * size, (next() - .5) * size);
+			AuMatrix4x4 turn;
+			QVector<AuPoint> corners;
+			QVector<int> tris;
+			if(kind == 0 || kind == 1)
+			{
+				// A box; for kind 0 on the half-meter grid and not turned.
+				AuPoint half(size * (.2 + next() * .5), size * (.2 + next() * .5), size * (.2 + next() * .5));
+				if(kind == 0)
+				{
+					auto snap = [m](double v) { return round(v / (m / 2)) * (m / 2); };
+					centre = AuPoint(snap(centre.x), snap(centre.y), snap(centre.z));
+					half = AuPoint(snap(half.x) + m / 2, snap(half.y) + m / 2, snap(half.z) + m / 2);
+				}
+				else
+				{
+					turn.RotateZ(next() * 2 * PI);
+					turn.RotateX(next() * 2 * PI);
+				}
+				for(int c = 0; c < 8; ++c)
+					corners << AuPoint(c & 1 ? half.x : -half.x, c & 2 ? half.y : -half.y, c & 4 ? half.z : -half.z);
+				const int quads[6][4] = { {0,2,3,1}, {4,5,7,6}, {0,1,5,4}, {2,6,7,3}, {0,4,6,2}, {1,3,7,5} };
+				for(const auto& q : quads)
+					tris << q[0] << q[1] << q[2] << q[0] << q[2] << q[3];
+			}
+			else
+			{
+				// A lumpy ellipsoid.
+				const int rings = 6 + int(next() * 10), segments = 6 + int(next() * 14);
+				const AuPoint radius(size * (.2 + next() * .5), size * (.2 + next() * .5), size * (.2 + next() * .5));
+				turn.RotateY(next() * 2 * PI);
+				corners << AuPoint(0, 0, radius.z) << AuPoint(0, 0, -radius.z);
+				for(int r = 1; r < rings; ++r)
+					for(int sg = 0; sg < segments; ++sg)
+					{
+						const double a = PI * r / rings, b = 2 * PI * sg / segments, lump = .8 + next() * .4;
+						corners << AuPoint(radius.x * sin(a) * cos(b) * lump, radius.y * sin(a) * sin(b) * lump,
+								radius.z * cos(a));
+					}
+				auto at = [segments](int r, int sg) { return 2 + (r - 1) * segments + (sg % segments); };
+				for(int sg = 0; sg < segments; ++sg)
+				{
+					tris << 0 << at(1, sg) << at(1, sg + 1);
+					tris << 1 << at(rings - 1, sg + 1) << at(rings - 1, sg);
+					for(int r = 1; r < rings - 1; ++r)
+						tris << at(r, sg) << at(r + 1, sg) << at(r + 1, sg + 1) << at(r, sg) << at(r + 1, sg + 1) << at(r, sg + 1);
+				}
+			}
+			AuScFaceList faceList;
+			for(int i = 0; i + 2 < tris.size(); i += 3)
+			{
+				const AuPoint a = turn.Project(corners[tris[i]]) + centre, b = turn.Project(corners[tris[i + 1]]) + centre,
+						c = turn.Project(corners[tris[i + 2]]) + centre;
+				AuPoint normal = (b - a).Cross(c - a);
+				if(normal.Length() < 1e-9)
+					continue;
+				normal = normal / normal.Length();
+				faceList.AddFace(AuScFaceTri(AuScPoint(a, 0.f, 0.f, normal), AuScPoint(b, 0.f, 0.f, normal),
+						AuScPoint(c, 0.f, 0.f, normal)));
+			}
+			OrientAsHull(faceList);
+			AuScHull hull;
+			hull.AddFaces(faceList);
+			if(hull.IsValid())
+				parts.AddPart(hull);
+			kinds << (kind == 0 ? "grid box" : kind == 1 ? "turned box" : "ellipsoid");
+		}
+		const QString line = compare(parts, QString("shape %1 (%2)").arg(n).arg(kinds.join(", ")));
+		if(line.startsWith("same"))
+			++sameCount;
+		else
+			out() << line << "\n";
+	}
+	if(shapes > 0)
+		out() << sameCount << " of " << shapes << " random hulls counted the same both ways\n";
+	return failed ? 1 : 0;
 }
 
 int cmdInspect(const QStringList& args)
@@ -3534,6 +3698,8 @@ void usage()
 	out() << "shipgen " SHIPGEN_VERSION " - Shores of Hazeron layout generator\n\n";
 	out() << "usage:\n";
 	out() << "  shipgen inspect   <design.SoH>\n";
+	out() << "  shipgen hull-volume-check [<design.SoH> ...] [--shapes N] [--seed S]  the hull volume counted by rows\n"
+			 "                     against the old point test per cube, on random hulls and the blueprints given\n";
 	out() << "  shipgen audit     <design.SoH>    rooms against the hull triangles\n";
 	out() << "  shipgen path-check <design.SoH>  the walk paths as networks: how many, how big, which rooms\n";
 	out() << "  shipgen tris     <design.SoH> <part> [state] [--uv]  every triangle of one part (a door: closed, or the state given); --uv: faces with texture slots and coordinates\n"
@@ -3569,6 +3735,7 @@ void usage()
 	out() << "                     a triangle plan from a blueprint: its hull, rooms, doors, ladders and lifts\n";
 	out() << "  shipgen build-plan   <plan.json> [--out <file.SoH>] [--no-furnish] [--no-paths] [--no-ramps] [--no-hull-clearance]\n";
 	out() << "                     turn a triangle plan (from shipgen-designer) into a blueprint\n";
+	out() << "                     (--hull-volume: only the shaped hull's volume, as the designer shows it)\n";
 	out() << "  shipgen validate  <design.SoH>\n";
 	out() << "  shipgen stats     <design.SoH> [--q N] [--html]   expected stats, berths and materials\n";
 	out() << "  shipgen plan-tool <plan.json> <tool> [<json arguments>] [--new]   one of the simple plan tools the\n"
@@ -3924,6 +4091,7 @@ int main(int argc, char* argv[])
 	}
 
 	if(command == "inspect")			return cmdInspect(rest);
+	if(command == "hull-volume-check")	return cmdHullVolumeCheck(rest);
 	if(command == "audit")				return cmdAudit(rest);
 	if(command == "facing-check")		return cmdFacingCheck(rest);
 	if(command == "path-check")			return cmdPathCheck(rest);

@@ -154,13 +154,118 @@ AuMatrix4x4 AuScSilhouette3d::SilhouetteProjection(const QImage& img, const AuMa
 
 bool AuScSilhouette3d::IsProjectedInSilhouette(const AuPoint& loc, const QImage& img, const AuMatrix4x4& proj)
 {
+	int px, py;
+	ProjectedPixel(loc, proj, px, py);
+	return IsWhite(img, px, py);
+}
+
+void AuScSilhouette3d::ProjectedPixel(const AuPoint& loc, const AuMatrix4x4& proj, int& px, int& py)
+{
 	AuPoint locXY(proj.Project(loc).Rounded());
-	QPoint qlocXY((int)locXY.x, (int)locXY.y);
-	if(qlocXY.x() < 0 || qlocXY.x() >= img.width())
+	px = (int)locXY.x;
+	py = (int)locXY.y;
+}
+
+bool AuScSilhouette3d::IsWhite(const QImage& img, int px, int py)
+{
+	if(px < 0 || px >= img.width())
 		return false;
-	if(qlocXY.y() < 0 || qlocXY.y() >= img.height())
+	if(py < 0 || py >= img.height())
 		return false;
-	return img.pixel(qlocXY) == qRgb(255,255,255);
+	return img.pixel(px, py) == qRgb(255,255,255);
+}
+
+bool AuScSilhouette3d::MakeGrid(const Projections& p, const std::vector<double>& xs, const std::vector<double>& ys,
+		const std::vector<double>& zs, Grid& g, int testUnsure) const
+{
+	// Project divides by w unless the bottom row is 0 0 0 1; a division
+	// would make the pixel depend on all three coordinates at once.
+	const AuMatrix4x4* m[3] = { &p.xy, &p.xz, &p.yz };
+	for(const AuMatrix4x4* mi : m)
+	{
+		const double* c = mi->GLMatrix();
+		if(c[3] != 0 || c[7] != 0 || c[11] != 0 || c[15] != 1)
+			return false;
+	}
+	const int nx = int(xs.size()), ny = int(ys.size()), nz = int(zs.size());
+	g.words = (nz + 63) / 64;
+	g.xy.assign(size_t(nx) * ny, 0);
+	g.xzIn.assign(size_t(nx) * g.words, 0);
+	g.xzUnsure.assign(size_t(nx) * g.words, 0);
+	g.yzIn.assign(size_t(ny) * g.words, 0);
+	g.yzUnsure.assign(size_t(ny) * g.words, 0);
+	if(!IsValid() || nx == 0 || ny == 0 || nz == 0)
+		return true;
+
+	// The extents tests of IsInside, one coordinate each.
+	std::vector<bool> xIn(nx), yIn(ny), zIn(nz);
+	for(int i = 0; i < nx; i++)
+		xIn[i] = !(xs[i] <= m_YZMin || xs[i] >= m_YZMax);
+	for(int i = 0; i < ny; i++)
+		yIn[i] = !(ys[i] <= m_XZMin || ys[i] >= m_XZMax);
+	for(int i = 0; i < nz; i++)
+		zIn[i] = !(zs[i] <= m_XYMin || zs[i] >= m_XYMax);
+
+	// The grid's values grow with their index (each is min + i * size), so
+	// the first and last are the ends of the range.
+	// 0 outside, 1 inside, 2 unsure: the pixel at one end of the third
+	// coordinate's range is not the one at the other end.
+	quint32 testState = 12345;
+	auto look = [testUnsure, &testState](const QImage& img, const AuMatrix4x4& proj, const AuPoint& a, const AuPoint& b) -> quint8 {
+		int ax, ay, bx, by;
+		ProjectedPixel(a, proj, ax, ay);
+		ProjectedPixel(b, proj, bx, by);
+		if(ax != bx || ay != by)
+			return 2;
+		if(testUnsure > 0)
+		{
+			testState = testState * 1103515245u + 12345u;
+			if((testState >> 8) % quint32(testUnsure) == 0)
+				return 2;
+		}
+		return IsWhite(img, ax, ay) ? 1 : 0;
+	};
+	for(int ix = 0; ix < nx; ix++)
+	{
+		if(!xIn[ix])
+			continue;
+		for(int iy = 0; iy < ny; iy++)
+			if(yIn[iy])
+				g.xy[size_t(ix) * ny + iy] = look(m_XYSilhouette, p.xy, AuPoint(xs[ix], ys[iy], zs.front()),
+						AuPoint(xs[ix], ys[iy], zs.back()));
+		quint64* in = &g.xzIn[size_t(ix) * g.words];
+		quint64* unsure = &g.xzUnsure[size_t(ix) * g.words];
+		for(int iz = 0; iz < nz; iz++)
+		{
+			if(!zIn[iz])
+				continue;
+			const quint8 v = look(m_XZSilhouette, p.xz, AuPoint(xs[ix], ys.front(), zs[iz]),
+					AuPoint(xs[ix], ys.back(), zs[iz]));
+			if(v == 1)
+				in[iz >> 6] |= quint64(1) << (iz & 63);
+			else if(v == 2)
+				unsure[iz >> 6] |= quint64(1) << (iz & 63);
+		}
+	}
+	for(int iy = 0; iy < ny; iy++)
+	{
+		if(!yIn[iy])
+			continue;
+		quint64* in = &g.yzIn[size_t(iy) * g.words];
+		quint64* unsure = &g.yzUnsure[size_t(iy) * g.words];
+		for(int iz = 0; iz < nz; iz++)
+		{
+			if(!zIn[iz])
+				continue;
+			const quint8 v = look(m_YZSilhouette, p.yz, AuPoint(xs.front(), ys[iy], zs[iz]),
+					AuPoint(xs.back(), ys[iy], zs[iz]));
+			if(v == 1)
+				in[iz >> 6] |= quint64(1) << (iz & 63);
+			else if(v == 2)
+				unsure[iz >> 6] |= quint64(1) << (iz & 63);
+		}
+	}
+	return true;
 }
 
 bool AuScSilhouette3d::IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPoint& hitLoc, AuPoint& hitNormal) const

@@ -37,6 +37,13 @@ plan file (`.json`) and what you expected help most.
 * **Placing a hull door** no longer counts the whole hull volume again.
 * **A model of more than a million faces** goes to the grid at once,
   instead of spending minutes and gigabytes trying it as the hull first.
+* **Painting no longer shapes the hull again.** The hull is kept by a
+  fingerprint of everything it is shaped from (the plan without its pure
+  paint), together with where rooms fit in it. A new colour, finish, texture,
+  brush stroke or decal only paints the faces again; a livery cut or a
+  change of which cell has which colour still shapes the hull, as the merging
+  of flat areas follows the colour edges. The blueprint is the same, byte for
+  byte, as a full build.
 * Together: a 1.6 km Battlecrab with 118 decks builds in 151 s instead of
   1,451 s, in 6 GB instead of 13 GB. The blueprint is the same, byte for
   byte.

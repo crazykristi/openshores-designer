@@ -12,6 +12,8 @@
 #include "decal.h"
 #include "lights.h"
 #include "interiorstyle.h"
+#include <QElapsedTimer>
+#include <QMutexLocker>
 #include "windowleak.h"
 #include "sohfile.h"
 #include <atomic>
@@ -7328,7 +7330,7 @@ static QString SeamKey(const AuPoint& p)
 	return QString("%1,%2,%3").arg(qRound64(p.x * 1e4)).arg(qRound64(p.y * 1e4)).arg(qRound64(p.z * 1e4));
 }
 
-PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
+static PlanHull BuildPlanHullFresh(const TriPlan& plan, const PlanProgress& progress)
 {
 	PlanHull out;
 	QSet<int> liveryPaints;		// Their edges are held still (PlanPaint::livery).
@@ -7932,7 +7934,7 @@ PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
 	return out;
 }
 
-QVector<QVector<bool> > RoomableTriangles(const TriPlan& plan, const PlanHull& hull)
+static QVector<QVector<bool> > RoomableTrianglesFresh(const TriPlan& plan, const PlanHull& hull)
 {
 	QVector<QVector<bool> > out(plan.Decks());
 	const SolidMesh solid(hull.tris);
@@ -7970,6 +7972,118 @@ QVector<QVector<bool> > RoomableTriangles(const TriPlan& plan, const PlanHull& h
 	}
 	return out;
 }
+
+// The last few hulls shaped, by what they were shaped from (the user,
+// 2026-12-14: painting should not shape the hull again; on a big ship that
+// takes minutes). A hull depends on the plan less its pure paint
+// (TriPlan::HullFingerprint), so a new colour, finish, texture, brush stroke
+// or decal finds it here and only the faces are painted again. A livery cut
+// or a change of which cell has which colour changes the fingerprint (the
+// merging of flat areas keeps colour edges), and shapes the hull anew.
+// The rooms' fit inside it (RoomableTriangles) is kept with it.
+namespace {
+struct HullCacheEntry
+{
+	QByteArray	key;
+	PlanHull	hull;
+	bool		haveRoomable = false;
+	QVector<QVector<bool> >	roomable;
+};
+QMutex g_hullCacheLock;
+QList<HullCacheEntry> g_hullCache;		// Newest first.
+const int kHullCacheSize = 4;
+bool g_hullCacheOn = true;
+bool g_hullCacheReused = false;
+}
+
+void SetHullCache(bool on)
+{
+	QMutexLocker lock(&g_hullCacheLock);
+	g_hullCacheOn = on;
+	g_hullCache.clear();
+}
+
+bool HullCacheReused()
+{
+	QMutexLocker lock(&g_hullCacheLock);
+	return g_hullCacheReused;
+}
+
+PlanHull BuildPlanHull(const TriPlan& plan, const PlanProgress& progress)
+{
+	QElapsedTimer timer;
+	timer.start();
+	QByteArray key;
+	{
+		QMutexLocker lock(&g_hullCacheLock);
+		if(g_hullCacheOn)
+		{
+			key = plan.HullFingerprint();
+			for(int i = 0; i < g_hullCache.size(); ++i)
+				if(g_hullCache.at(i).key == key)
+				{
+					g_hullCache.move(i, 0);
+					g_hullCacheReused = true;
+					if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+						fprintf(stderr, "hull: kept from the last shaping (%lld ms)\n", timer.elapsed());
+					if(progress)
+						progress("Using the hull shaped before", 0, 0);
+					return g_hullCache.first().hull;
+				}
+		}
+		g_hullCacheReused = false;
+	}
+	PlanHull hull = BuildPlanHullFresh(plan, progress);
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+		fprintf(stderr, "hull: shaped (%lld ms)\n", timer.elapsed());
+	if(!key.isEmpty())
+	{
+		QMutexLocker lock(&g_hullCacheLock);
+		HullCacheEntry entry;
+		entry.key = key;
+		entry.hull = hull;
+		g_hullCache.prepend(entry);
+		while(g_hullCache.size() > kHullCacheSize)
+			g_hullCache.removeLast();
+	}
+	return hull;
+}
+
+QVector<QVector<bool> > RoomableTriangles(const TriPlan& plan, const PlanHull& hull)
+{
+	QElapsedTimer timer;
+	timer.start();
+	QByteArray key;
+	{
+		QMutexLocker lock(&g_hullCacheLock);
+		if(g_hullCacheOn)
+		{
+			key = plan.HullFingerprint();
+			for(const HullCacheEntry& e : g_hullCache)
+				if(e.key == key && e.haveRoomable && e.hull.tris.size() == hull.tris.size())
+				{
+					if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+						fprintf(stderr, "roomable: kept (%lld ms)\n", timer.elapsed());
+					return e.roomable;
+				}
+		}
+	}
+	const QVector<QVector<bool> > out = RoomableTrianglesFresh(plan, hull);
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+		fprintf(stderr, "roomable: found (%lld ms)\n", timer.elapsed());
+	if(!key.isEmpty())
+	{
+		QMutexLocker lock(&g_hullCacheLock);
+		for(HullCacheEntry& e : g_hullCache)
+			if(e.key == key && e.hull.tris.size() == hull.tris.size())
+			{
+				e.roomable = out;
+				e.haveRoomable = true;
+			}
+	}
+	return out;
+}
+
 
 // Where a ray from 'from' along 'dir' meets triangle abc (Moller and
 // Trumbore): the distance along it, or a negative number when it misses.

@@ -68,6 +68,12 @@ struct PlanHull
 typedef std::function<bool(const QString& step, int done, int total)> PlanProgress;
 
 PlanHull	BuildPlanHull(const TriPlan& plan, const PlanProgress& progress = PlanProgress());
+// BuildPlanHull keeps the last few hulls by what they were shaped from
+// (TriPlan::HullFingerprint), so a change of paint alone does not shape it
+// again. Off, it always shapes. HullCacheReused: whether the last call
+// found its hull kept.
+void	SetHullCache(bool on);
+bool	HullCacheReused();
 
 // The paint brushed in the 3D view (TriPlan::strokes), laid on the hull's
 // triangles: each stamp paints the first triangle met by rays from its eye

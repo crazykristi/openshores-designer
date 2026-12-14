@@ -28,7 +28,9 @@
 #ifndef SHIPGEN_TRIPLAN_H
 #define SHIPGEN_TRIPLAN_H
 
+#include <QByteArray>
 #include <QColor>
+#include <QJsonObject>
 #include <QList>
 #include <QPoint>
 #include <QPointF>
@@ -1001,6 +1003,10 @@ public:
 	int		CellRoom(int deck, int cx, int cy) const;
 
 	bool	Save(const QString& fileName, QString& error) const;
+	QJsonObject	ToJson() const;
+	// A hash of everything the hull is shaped from: the plan without the paint
+	// that only colours it (see BuildPlanHull's cache).
+	QByteArray	HullFingerprint() const;
 	bool	Load(const QString& fileName, QString& error);
 
 	// A small ship to start from, so that the tool has something to show.

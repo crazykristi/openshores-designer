@@ -1760,13 +1760,15 @@ int cmdGeneratePlan(const QStringList& args)
 
 int cmdBuildPlan(const QStringList& args)
 {
-	QString planFile, outFile;
+	QString planFile, outFile, afterFile;
 	int panels = -1, faces = -1, gridHull = -1;
 	PlanBuildOptions options;
 	for(int i = 0; i < args.size(); ++i)
 	{
 		const QString& a = args.at(i);
 		if(a == "--out" && i + 1 < args.size())	outFile = args.at(++i);
+		else if(a == "--after" && i + 1 < args.size())	afterFile = args.at(++i);
+		else if(a == "--no-hull-cache")			SetHullCache(false);
 		else if(a == "--no-furnish")			options.furnish = false;
 		else if(a == "--no-paths")				options.walkPaths = false;
 		else if(a == "--no-ramps")				options.ramps = false;
@@ -1784,7 +1786,7 @@ int cmdBuildPlan(const QStringList& args)
 	}
 	if(planFile.isEmpty())
 	{
-		err() << "usage: shipgen build-plan <plan.json> [--out <file.SoH>] [--no-furnish] [--no-paths] [--no-ramps] [--no-hull-clearance]\n"
+		err() << "usage: shipgen build-plan <plan.json> [--out <file.SoH>] [--after <earlier-plan.json>] [--no-hull-cache] [--no-furnish] [--no-paths] [--no-ramps] [--no-hull-clearance]\n"
 				 "         [--panels <n>] [--faces <budget>] [--grid-hull|--model-hull]\n";
 		return 2;
 	}
@@ -1804,8 +1806,33 @@ int cmdBuildPlan(const QStringList& args)
 	if(outFile.isEmpty())
 		outFile = QFileInfo(planFile).dir().filePath(SanitiseName(plan.name) + ".SoH");
 
+	// --after <plan>: that plan is built first, as the designer has built the
+	// ship before the paint changed, and then this one in the same run: the
+	// hull kept from the first is used again when only paint differs (the
+	// check that a repaint equals a full build, test.sh).
+	if(!afterFile.isEmpty())
+	{
+		TriPlan before;
+		if(!before.Load(afterFile, error))
+		{
+			err() << error << "\n";
+			return 1;
+		}
+		PlanBuildReport beforeReport;
+		QElapsedTimer beforeClock;
+		beforeClock.start();
+		delete BuildPlanDesign(before, options, beforeReport);
+		if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+			fprintf(stderr, "build-plan: the earlier plan took %lld ms\n", beforeClock.elapsed());
+	}
 	PlanBuildReport report;
+	QElapsedTimer buildClock;
+	buildClock.start();
 	AuDesign* design = BuildPlanDesign(plan, options, report);
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
+		fprintf(stderr, "build-plan: the plan took %lld ms\n", buildClock.elapsed());
+	if(!afterFile.isEmpty())
+		out() << "Hull cache   : " << (HullCacheReused() ? "kept" : "shaped again") << "\n";
 	out() << "Plan         : " << plan.name << " (" << plan.Width() << " x " << plan.Depth() << " cells of "
 		  << plan.cellFeet << " feet, " << plan.Decks() << " decks)\n";
 	out() << "Hull         : " << report.hullFaces << " faces, about " << qRound(report.hullVolumeM3) << " cubic meters\n";

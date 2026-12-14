@@ -609,6 +609,10 @@ struct PlanModel
 	//  "parts"  - the model's own faces, and what stands out of it (hull drawn
 	//             by hand, rooms poking out) as hull parts of their own.
 	QString	hullFrom = "fit";
+	// For a model made for 3D printing, hollow inside: only its outside skin
+	// is kept and everything inside it is solid, so the model's own faces can
+	// be the hull (else such a model comes from the grid). Off by default.
+	bool	fillHollow = false;
 	// Flipped with the plan after it was placed (TriPlan::Flip): x, y or z
 	// mirrored about the grid's centre (z about half of 'height').
 	bool	mirrorX = false;

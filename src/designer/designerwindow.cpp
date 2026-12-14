@@ -1149,6 +1149,12 @@ QWidget* DesignerWindow::MakeHullPage()
 	m_modelHullFrom->setToolTip("What a sharp model hull is built from. Hover over a choice in the list for how it works.");
 	m_modelHullFromLabel = new QLabel("Built from");
 	form->addRow(m_modelHullFromLabel, m_modelHullFrom);
+	m_modelFillHollow = new QCheckBox("Fill hollow models");
+	m_modelFillHollow->setToolTip("Fill hollow models: for models made for 3D printing that are hollow inside. Keeps only "
+								  "the outside skin and fills everything inside it solid, so the hull uses the model's own "
+								  "faces instead of the grid. Inner tubes, cavities and rooms inside the model are lost. "
+								  "Off: such models use the blockier grid hull.");
+	form->addRow(m_modelFillHollow);
 	m_slopedDecks = new QCheckBox("Slope the hull between decks");
 	m_slopedDecks->setToolTip("Where a deck is narrower than the one below, the hull slopes up to it instead of "
 							  "stepping in (and under a wider deck it slopes down). The drawn triangles stay the "
@@ -1181,6 +1187,7 @@ QWidget* DesignerWindow::MakeHullPage()
 	connect(m_hullStyle, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	connect(m_modelHullShape, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	connect(m_modelHullFrom, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
+	connect(m_modelFillHollow, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
 	return page;
 }
 
@@ -4016,6 +4023,9 @@ void DesignerWindow::RefreshAll()
 	m_modelHullFrom->setVisible(m_plan.model.IsSet());
 	m_modelHullFromLabel->setVisible(m_plan.model.IsSet());
 	m_modelHullFrom->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
+	m_modelFillHollow->setChecked(m_plan.model.fillHollow);
+	m_modelFillHollow->setVisible(m_plan.model.IsSet());
+	m_modelFillHollow->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
 	if(m_plan.model.IsSet())
 		m_modelHull->setText(QString("Use the 3D model as the hull (%1)").arg(QFileInfo(m_plan.model.file).fileName()));
 	m_slopedDecks->setChecked(m_plan.slopedDecks);
@@ -5862,6 +5872,8 @@ void DesignerWindow::OnSettingsChanged()
 	m_modelHullShape->setEnabled(m_plan.model.asHull);
 	m_plan.model.hullFrom = m_modelHullFrom->currentData().toString();
 	m_modelHullFrom->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
+	m_plan.model.fillHollow = m_modelFillHollow->isChecked();
+	m_modelFillHollow->setEnabled(m_plan.model.asHull && m_plan.model.sharp);
 	m_plan.slopedDecks = m_slopedDecks->isChecked();
 	m_plan.roofsWalkable = m_roofsWalkable->isChecked();
 	m_plan.hullStyle = m_hullStyle->currentData().toString();

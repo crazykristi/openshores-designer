@@ -2391,6 +2391,8 @@ QJsonObject TriPlan::ToJson() const
 			m["sharp"] = true;
 		if(model.hullFrom != "fit")
 			m["hullFrom"] = model.hullFrom;
+		if(model.fillHollow)
+			m["fillHollow"] = true;
 		if(model.quarterTurns)
 			m["quarterTurns"] = model.quarterTurns;
 		if(model.mirrorX || model.mirrorY || model.mirrorZ)
@@ -3044,6 +3046,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.model.hullFrom = m["hullFrom"].toString("fit");
 		if(plan.model.hullFrom != "grid" && plan.model.hullFrom != "parts" && plan.model.hullFrom != "joined")
 			plan.model.hullFrom = "fit";
+		plan.model.fillHollow = m["fillHollow"].toBool();
 		const QJsonArray mirror = m["mirror"].toArray();
 		plan.model.mirrorX = mirror.size() > 0 && mirror.at(0).toBool();
 		plan.model.mirrorY = mirror.size() > 1 && mirror.at(1).toBool();

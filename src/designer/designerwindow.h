@@ -316,6 +316,7 @@ private:
 	QLabel*			m_modelHullShapeLabel = 0;
 	QComboBox*		m_modelHullFrom = 0;		// What a sharp model hull is built from (PlanModel::hullFrom).
 	QLabel*			m_modelHullFromLabel = 0;
+	QCheckBox*		m_modelFillHollow = 0;		// PlanModel::fillHollow.
 	QDoubleSpinBox*	m_windowSill = 0;
 	QDoubleSpinBox*	m_windowTop = 0;
 	QCheckBox*		m_joinWindows = 0;

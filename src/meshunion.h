@@ -6,6 +6,7 @@
 // openings), with the Manifold library when shipgen is built with it.
 
 #include <QString>
+#include <QPair>
 #include <QVector>
 #include <functional>
 
@@ -19,6 +20,7 @@ struct MeshUnionReport
 	int		lidded = 0;			// Of those, closed with lids first.
 	int		split = 0;			// Of those, closed sheet by sheet (where they fold into themselves).
 	int		thin = 0;			// Left out: bands of a single surface, with no thickness.
+	int		thinFaces = 0;		// Their faces, kept when asked (UnionPieces' 'thinOut'), each once.
 	int		dropped = 0;		// Left out: no closed solid could be made of them.
 	int		droppedFaces = 0;	// Their faces.
 	int		faces = 0;			// The model's faces, all pieces.
@@ -49,9 +51,14 @@ AuScTriList	LidHoles(const AuScTriList& tris);
 // 'closer', when given, closes a piece that is not closed: its corners and
 // three per face, true when closed (corners in one place may be apart, where
 // the piece touches itself); without it, or when it fails, the lids are put
-// on here.
+// on here. 'thinOut', when given, gets the faces of the bands of a single
+// surface with no thickness (MeshUnionReport::thin), each face once: no
+// solid, so they are not in the joined surface, but they can be drawn.
+// 'plug', when given, is boxes (low, high corners) joined with the pieces: they
+// fill what the pieces leave hollow.
 typedef std::function<bool(const AuScTriList& piece, QVector<AuPoint>& points, QVector<int>& corners)> PieceCloser;
 bool	UnionPieces(const AuScTriList& tris, QVector<AuPoint>& points, QVector<int>& corners, MeshUnionReport& report,
-		const PieceCloser& closer = PieceCloser());
+		const PieceCloser& closer = PieceCloser(), AuScTriList* thinOut = 0,
+		const QVector<QPair<AuPoint, AuPoint> >* plug = 0);
 
 #endif

@@ -4324,6 +4324,13 @@ public:
 			return false;
 		return m_cells[(qint64(iz) * m_ny + iy) * m_nx + ix] != CELL_OUT;
 	}
+	// Blocks that fill the model's inside, for "fill hollow models": every
+	// square at least 'depth' squares in from the outside (the distance
+	// counted along the grid's lines, the grid's own edge being outside),
+	// grown by one square, so that they reach the model's own walls but stop
+	// short of its outer surface (which lies within the outer squares). Runs
+	// of squares joined into as few boxes as possible, as (low, high) corners.
+	QVector<QPair<AuPoint, AuPoint> > FillBoxes(int depth) const;
 	double	Step() const { return m_step; }
 	// The box the grid covers.
 	void	Extents(AuPoint& lo, AuPoint& hi) const
@@ -4345,6 +4352,119 @@ private:
 	QVector<quint8>		m_cells;
 	qint64				m_surface = 0, m_inside = 0;
 };
+
+QVector<QPair<AuPoint, AuPoint> > SliceSolid::FillBoxes(int depth) const
+{
+	QVector<QPair<AuPoint, AuPoint> > boxes;
+	const qint64 nx = m_nx, ny = m_ny, nz = m_nz;
+	if(nx * ny * nz == 0)
+		return boxes;
+	auto at = [&](qint64 x, qint64 y, qint64 z) { return (z * ny + y) * nx + x; };
+	// How far each square is from the outside: two passes over the grid
+	// give the exact distance along its lines.
+	QVector<quint8> dist(nx * ny * nz);
+	for(qint64 i = 0; i < dist.size(); ++i)
+		dist[i] = m_cells[i] == CELL_OUT ? 0 : 250;
+	for(qint64 z = 0; z < nz; ++z)
+		for(qint64 y = 0; y < ny; ++y)
+			for(qint64 x = 0; x < nx; ++x)
+			{
+				quint8& d = dist[at(x, y, z)];
+				if(x == 0 || y == 0 || z == 0)
+					d = qMin<quint8>(d, 1);
+				if(x > 0)
+					d = qMin<quint8>(d, dist[at(x - 1, y, z)] + 1);
+				if(y > 0)
+					d = qMin<quint8>(d, dist[at(x, y - 1, z)] + 1);
+				if(z > 0)
+					d = qMin<quint8>(d, dist[at(x, y, z - 1)] + 1);
+			}
+	for(qint64 z = nz - 1; z >= 0; --z)
+		for(qint64 y = ny - 1; y >= 0; --y)
+			for(qint64 x = nx - 1; x >= 0; --x)
+			{
+				quint8& d = dist[at(x, y, z)];
+				if(x == nx - 1 || y == ny - 1 || z == nz - 1)
+					d = qMin<quint8>(d, 1);
+				if(x < nx - 1)
+					d = qMin<quint8>(d, dist[at(x + 1, y, z)] + 1);
+				if(y < ny - 1)
+					d = qMin<quint8>(d, dist[at(x, y + 1, z)] + 1);
+				if(z < nz - 1)
+					d = qMin<quint8>(d, dist[at(x, y, z + 1)] + 1);
+			}
+	auto deep = [&](qint64 x, qint64 y, qint64 z) {
+		return x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz && dist[at(x, y, z)] >= depth;
+	};
+	auto plugged = [&](qint64 x, qint64 y, qint64 z) {
+		return deep(x, y, z) || deep(x - 1, y, z) || deep(x + 1, y, z) || deep(x, y - 1, z) || deep(x, y + 1, z)
+				|| deep(x, y, z - 1) || deep(x, y, z + 1);
+	};
+	// Runs along x, joined across y (rows with the same run), then across z.
+	struct Box { int x0, x1, y0, y1, z0, z1; };
+	QVector<Box> open;		// Boxes whose last layer is the previous z.
+	QHash<quint64, int> openAt;
+	auto keyOf = [](int x0, int x1, int y0, int y1) {
+		return (quint64(quint16(x0)) << 48) | (quint64(quint16(x1)) << 32) | (quint64(quint16(y0)) << 16) | quint64(quint16(y1));
+	};
+	QVector<Box> done;
+	QVector<Box> layer;
+	for(qint64 z = 0; z < nz; ++z)
+	{
+		layer.clear();
+		QHash<quint64, int> rowOpen;		// Run (x0, x1) -> its box in 'layer'.
+		for(qint64 y = 0; y < ny; ++y)
+		{
+			QHash<quint64, int> now;
+			for(qint64 x = 0; x < nx;)
+			{
+				if(!plugged(x, y, z))
+				{
+					++x;
+					continue;
+				}
+				const qint64 x0 = x;
+				while(x < nx && plugged(x, y, z))
+					++x;
+				const quint64 key = (quint64(x0) << 32) | quint64(x);
+				auto it = rowOpen.constFind(key);
+				if(it != rowOpen.constEnd())
+				{
+					layer[it.value()].y1 = int(y) + 1;
+					now.insert(key, it.value());
+				}
+				else
+				{
+					layer << Box{ int(x0), int(x), int(y), int(y) + 1, int(z), int(z) + 1 };
+					now.insert(key, layer.size() - 1);
+				}
+			}
+			rowOpen = now;
+		}
+		// Across z: the same footprint as a box that ended at the layer below.
+		QHash<quint64, int> nextOpen;
+		for(const Box& b : layer)
+		{
+			const quint64 key = keyOf(b.x0, b.x1, b.y0, b.y1);
+			auto it = openAt.constFind(key);
+			if(it != openAt.constEnd() && open[it.value()].z1 == int(z))
+			{
+				open[it.value()].z1 = int(z) + 1;
+				nextOpen.insert(key, it.value());
+			}
+			else
+			{
+				open << b;
+				nextOpen.insert(key, open.size() - 1);
+			}
+		}
+		openAt = nextOpen;
+	}
+	done = open;
+	for(const Box& b : done)
+		boxes << qMakePair(m_origin + AuPoint(b.x0, b.y0, b.z0) * m_step, m_origin + AuPoint(b.x1, b.y1, b.z1) * m_step);
+	return boxes;
+}
 
 // Marks every square of slab 'iz' that the convex polygon (a triangle cut to
 // the slab, seen from above; it may have collapsed to a segment or a point)
@@ -4688,6 +4808,94 @@ static QHash<QString, std::shared_ptr<AuScTriList> >& ModelTris()
 	return tris;
 }
 
+// A model of more than this many faces (a scan, or a model made for printing:
+// the Shadow battlecrab's 9.3 million) is thinned when it is read, to about
+// a million (a binary stl is clustered as it is read, never held whole): the
+// slicing and the hull never see that detail, and holding the faces took 6
+// GB (14 December 2026). Thinned to 400,000 the hull came out 19% fuller;
+// at a million, 2%.
+static const int kThinAbove = 1000000;
+static const int kThinTo = 1200000;
+
+// The faces above which a model is thinned: kThinAbove, or what the
+// SHIPGEN_THIN_ABOVE environment variable says (to try it on a small model).
+static int ThinTo()
+{
+	bool ok = false;
+	const int to = qgetenv("SHIPGEN_THIN_TO").toInt(&ok);
+	return ok && to > 0 ? to : kThinTo;
+}
+static int ThinAbove()
+{
+	bool ok = false;
+	const int above = qgetenv("SHIPGEN_THIN_ABOVE").toInt(&ok);
+	return ok && above > 0 ? above : kThinAbove;
+}
+
+// 'tris' (as read, before PlaceModel) thinned by clustering, its corners
+// snapped onto a grid. The grid starts at a sixteenth of a cell, half the
+// slicing's cube (so the surface moves by less than one cube), and grows
+// until the faces come within kThinTo. 'usedTolerance' gets the grid.
+static void ThinHugeModel(AuScTriList& tris, const PlanModel& model, double cellFeet, double& usedTolerance)
+{
+	const double scale = qMax(1e-9, qAbs(model.scale));
+	double tolerance = cellFeet / 16 / scale;
+	AuScTriList thinned = ClusterMesh(tris, tolerance);
+	for(int round = 0; round < 6 && thinned.size() > ThinTo(); ++round)
+	{
+		tolerance *= qSqrt(double(thinned.size()) / (ThinTo() * 0.75)) * 1.02;
+		thinned = ClusterMesh(tris, tolerance);
+	}
+	tris = thinned;
+	usedTolerance = tolerance;
+}
+
+// What the build report says about a thinned model, by ModelKey.
+static QHash<QString, QString>& ModelThinNotes()
+{
+	static QHash<QString, QString> notes;
+	return notes;
+}
+// The faces a model had before it was thinned, by ModelKey.
+static QHash<QString, int>& ModelOriginalFaces()
+{
+	static QHash<QString, int> faces;
+	return faces;
+}
+
+// The model read and thinned if it is huge, but not yet placed. A binary
+// stl is clustered as it is read, so that its faces are never all held.
+static bool LoadModelForPlan(const TriPlan& plan, AuScTriList& tris, QString& error)
+{
+	const int above = ThinAbove();
+	int original = 0;
+	double used = 0;
+	const double scale = qMax(1e-9, qAbs(plan.model.scale));
+	const int streamed = ReadBinaryStlClustered(plan.model.file, above, ThinTo(), plan.cellFeet / 16 / scale, tris, original, used,
+			error);
+	if(streamed < 0)
+		return false;
+	if(streamed == 0)
+	{
+		if(!LoadMeshFile(plan.model.file, tris, error))
+			return false;
+		original = tris.size();
+		if(original > above)
+			ThinHugeModel(tris, plan.model, plan.cellFeet, used);
+	}
+	if(original > above)
+	{
+		const QString key = ModelKey(plan.model, plan.cellFeet);
+		ModelOriginalFaces().insert(key, original);
+		ModelThinNotes().insert(key, QString("The model %1 has %2 faces, more than %3: it was simplified to %4 faces before "
+											 "the hull was built (corners snapped onto a grid of %5 ft), which the hull "
+											 "does not show.")
+				.arg(QFileInfo(plan.model.file).fileName()).arg(original).arg(above).arg(tris.size())
+				.arg(used * scale, 0, 'f', 2));
+	}
+	return true;
+}
+
 static std::shared_ptr<SliceSolid> ModelSolidFor(const TriPlan& plan, QString& error,
 		const PlanProgress& progress = PlanProgress())
 {
@@ -4699,7 +4907,7 @@ static std::shared_ptr<SliceSolid> ModelSolidFor(const TriPlan& plan, QString& e
 	if(progress)
 		progress(QString("Reading the model %1").arg(name), 0, 0);
 	AuScTriList tris;
-	if(!LoadMeshFile(plan.model.file, tris, error))
+	if(!LoadModelForPlan(plan, tris, error))
 		return std::shared_ptr<SliceSolid>();
 	PlaceModel(tris, plan.model);
 	AuPoint mn, mx;
@@ -4728,7 +4936,7 @@ static std::shared_ptr<AuScTriList> ModelTrisFor(const TriPlan& plan)
 		return ModelTris().value(key);
 	AuScTriList tris;
 	QString error;
-	if(!LoadMeshFile(plan.model.file, tris, error))
+	if(!LoadModelForPlan(plan, tris, error))
 		return std::shared_ptr<AuScTriList>();
 	PlaceModel(tris, plan.model);
 	std::shared_ptr<AuScTriList> shared = std::make_shared<AuScTriList>(tris);
@@ -5296,7 +5504,7 @@ static AuScTriList TakeSheets(const AuScTriList& tris, AuScTriList& sheets, int*
 // put over.
 static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const AuScTriList& modelTris, IndexedMesh& mesh,
 		QString& why, QVector<char>* standOut = 0, QVector<AuPoint>* seams = 0, int* holesClosed = 0,
-		AuScTriList* sheetsOut = 0, MeshUnionReport* unionReport = 0)
+		AuScTriList* sheetsOut = 0, MeshUnionReport* unionReport = 0, bool fillHollow = false, QString* fillNote = 0)
 {
 	// Flat sheets (solar wings) taken out first: not part of the hull.
 	AuScTriList sheetTris;
@@ -5751,11 +5959,18 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 	// printing), each piece closed and all of them joined into one surface
 	// (the user, 2026-12-12: a destroyer of 4,257 pieces came out crumpled
 	// from the grid of cubes).
-	if(open > 0 && MeshUnionAvailable())
+	// (Also when it is closed already, for "fill hollow models": its pieces
+	// may be hollow shells that only the join, with the inside filled, makes
+	// one solid. Then the closed surface is kept if the join does not close.)
+	const bool wasClosed = open == 0;
+	const IndexedMesh closedMesh = wasClosed && fillHollow ? mesh : IndexedMesh();
+	const QVector<AuPoint> closedSeams = seamPoints;
+	if((open > 0 || fillHollow) && MeshUnionAvailable())
 	{
 		QVector<AuPoint> points;
 		QVector<int> corners;
 		MeshUnionReport report;
+		AuScTriList bands;		// Bands of a single surface: drawn, not part of the hull.
 		// A piece closed as the whole model is: lids, slits zipped, where it
 		// touches itself pulled apart. Its faces come turned outward sheet by
 		// sheet (OrientSheets); the lids are turned with them again. Lids in
@@ -5787,7 +6002,10 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 			seamPoints = keepSeams;
 			return closed;
 		};
-		if(UnionPieces(tris, points, corners, report, closePiece))
+		QVector<QPair<AuPoint, AuPoint> > plug;
+		if(fillHollow)
+			plug = solid.FillBoxes(3);
+		if(UnionPieces(tris, points, corners, report, closePiece, &bands, fillHollow ? &plug : 0))
 		{
 			// Manifold's own corners: closed as they are. Places with more than
 			// one corner (where joined pieces only touch) are seams, held
@@ -5813,9 +6031,23 @@ static bool DirectModelMesh(const TriPlan& plan, const SliceSolid& solid, const 
 						report.pieces, report.lidded, report.dropped, mesh.Faces(), open, seamCount);
 			if(open == 0 && unionReport)
 				*unionReport = report;
+			if(open == 0 && sheetsOut)
+				sheetsOut->append(bands);
+			if(open == 0 && fillHollow && fillNote)
+				*fillNote = QString("Fill hollow models: the inside of the model was filled solid with %1 block(s) of the "
+									"slices' grid, kept clear of its outer surface (the model's own skin stays the hull "
+									"outside; inner cavities and rooms are lost).").arg(plug.size());
 		}
 		else if(!qgetenv("SHIPGEN_DEBUG").isEmpty())
 			fprintf(stderr, "direct model: pieces not joined: %s\n", qPrintable(report.why));
+		if(wasClosed && fillHollow && open > 0)
+		{
+			mesh = closedMesh;
+			seamPoints = closedSeams;
+			open = 0;
+			if(fillNote)
+				fillNote->clear();
+		}
 	}
 	if(open > 0)
 	{
@@ -7450,6 +7682,13 @@ static PlanHull BuildPlanHullFresh(const TriPlan& plan, const PlanProgress& prog
 		if(!modelSolid)
 			out.notes << QString("The model %1 could not be read (%2), so the hull is made from the drawn triangles.")
 					.arg(plan.model.file, error);
+		else
+		{
+			QMutexLocker locked(&ModelCacheLock());
+			out.notes << ModelThinNotes().value(ModelKey(plan.model, plan.cellFeet));
+			if(out.notes.last().isEmpty())
+				out.notes.removeLast();
+		}
 	}
 	IndexedMesh mesh;
 	bool directModel = false;		// The model's own faces (DirectModelMesh), not a grid copy.
@@ -7493,18 +7732,25 @@ static PlanHull BuildPlanHullFresh(const TriPlan& plan, const PlanProgress& prog
 		int holesClosed = 0;
 		AuScTriList sheets;
 		MeshUnionReport joinedPieces;
+		QString fillNote;
 		// A model of more than a million faces (a scan, or a model made for
 		// printing) is not tried as it is: making so many faces one closed
 		// surface took minutes and gigabytes, only for the hull to come from
 		// the grid in the end, far over the face budget as it was (a model
 		// of 9.3 million faces, 12 December 2026).
 		const int kMostOwnFaces = 1000000;
-		if(tris && from != "grid" && tris->size() > kMostOwnFaces)
+		int ownFaces = tris ? tris->size() : 0;
+		{
+			// A model thinned as it was read (ThinHugeModel) counts by its faces before.
+			QMutexLocker locked(&ModelCacheLock());
+			ownFaces = qMax(ownFaces, ModelOriginalFaces().value(ModelKey(plan.model, plan.cellFeet)));
+		}
+		if(tris && from != "grid" && ownFaces > kMostOwnFaces)
 			why = QString("it has %1 faces, more than the %2 that can be made into one surface in good time")
-					.arg(tris->size()).arg(kMostOwnFaces);
-		if(tris && from != "grid" && tris->size() <= kMostOwnFaces
+					.arg(ownFaces).arg(kMostOwnFaces);
+		if(tris && from != "grid" && ownFaces <= kMostOwnFaces
 				&& DirectModelMesh(plan, *modelSolid, *tris, mesh, why, withParts ? &standOut : 0,
-				&seamPoints, &holesClosed, &sheets, &joinedPieces))
+				&seamPoints, &holesClosed, &sheets, &joinedPieces, plan.model.fillHollow, &fillNote))
 		{
 			if(joinedPieces.pieces > 0)
 			{
@@ -7518,23 +7764,28 @@ static PlanHull BuildPlanHullFresh(const TriPlan& plan, const PlanProgress& prog
 				out.notes << QString("The model is %1 piece(s) pushed into each other (as models for printing are): they were "
 									 "joined into one surface%2%3%4.").arg(joinedPieces.pieces)
 								 .arg(first.isEmpty() ? QString() : QString(", closed first: %1").arg(first.join(", ")))
-								 .arg(joinedPieces.thin ? QString("; %1 band(s) of a single surface with no thickness were left "
-																  "out").arg(joinedPieces.thin) : QString())
+								 .arg(joinedPieces.thin ? QString("; %1 band(s) of a single surface with no thickness (%2 "
+																  "triangle(s)) are no solid: they were kept as a plain part seen from both "
+																  "sides, which adds no hull volume").arg(joinedPieces.thin)
+												  .arg(joinedPieces.thinFaces) : QString())
 								 .arg(joinedPieces.dropped ? QString("; %1 that could not be closed (%2 of the model's %3 faces) "
 																	 "were left out").arg(joinedPieces.dropped)
 															 .arg(joinedPieces.droppedFaces).arg(joinedPieces.faces) : QString());
 			}
 			directModel = true;
 			modelFaces = mesh.Faces();
+			if(!fillNote.isEmpty())
+				out.notes << fillNote;
 			if(!sheets.isEmpty())
 			{
 				out.sheets = sheets;
 				for(const AuScTri& t : sheets)
 					out.sheetPaint << HullPaintNear(plan, (AuPoint(t.V0()) + AuPoint(t.V1()) + AuPoint(t.V2())) / 3.0,
 							qMax(0.0, plan.skinFeet) + plan.cellFeet);
-				out.notes << QString("The model's flat sheets with no thickness (such as solar wings), %1 triangle(s): no hull "
-									 "can hold them, so they are a plain part seen from both sides, which adds no hull volume.")
-								 .arg(sheets.size());
+				if(sheets.size() > joinedPieces.thinFaces)
+					out.notes << QString("The model's flat sheets with no thickness (such as solar wings), %1 triangle(s): no hull "
+										 "can hold them, so they are a plain part seen from both sides, which adds no hull volume.")
+									 .arg(sheets.size() - joinedPieces.thinFaces);
 			}
 			if(holesClosed > 0)
 				out.notes << QString("The model had holes (%1 open edges, such as the open ends of tubes): lids were put "

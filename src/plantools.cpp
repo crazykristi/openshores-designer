@@ -244,6 +244,11 @@ QJsonArray PlanToolDefinitions()
 									"poking out) as hull parts of their own; joined adds it joined to the model in one "
 									"surface; grid always rebuilds the model from cubes "
 									"(rounds edges a little, works for open models).");
+		p["modelFillHollow"] = Prop("boolean", "For a plan whose sharp 3D model is the hull: fill hollow models. For models "
+									"made for 3D printing that are hollow inside: keeps only the outside skin and fills "
+									"everything inside it solid, so the hull uses the model's own faces instead of the "
+									"grid. Inner tubes, cavities and rooms inside the model are lost. Off (the default): "
+									"such models use the blockier grid hull.");
 		p["smoothing"] = Prop("integer", "How much the hull edges are rounded, 0 to 10.");
 		p["slopedDecks"] = Prop("boolean", "The hull slopes between decks of different sizes instead of stepping.");
 		p["roofsWalkable"] = Prop("boolean", "Every top of the hull with no deck over it that people can get onto (by a "
@@ -3190,6 +3195,11 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			if(s != "fit" && s != "parts" && s != "joined" && s != "grid")
 				throw Fail{ "modelHullFrom is fit, parts, joined or grid." };
 			plan.model.hullFrom = s;
+			hull = true;
+		}
+		else if(key == "modelFillHollow")
+		{
+			plan.model.fillHollow = BoolArg(args, "modelFillHollow", plan.model.fillHollow);
 			hull = true;
 		}
 		else if(key == "hullStyle")

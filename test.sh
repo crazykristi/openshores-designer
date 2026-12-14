@@ -2603,6 +2603,117 @@ PYEOF
 		grep -E 'Note: The (model|hull)|pieces' "$WORK/plan/kit.txt" | head -4
 		echo "$kitFacing" | tail -2
 	fi
+	# Bands with no thickness, and hollow models (the user, 2026-12-14). A model
+	# made for printing with a ring of a hundredth of a foot (no solid, which
+	# the join leaves out): its faces are kept as a plain part seen from both
+	# sides ("Model Sheets"), the hull stays one closed surface facing out. A
+	# hollow print shell (four walls round an empty middle, open top and
+	# bottom, pushed into each other at the corners): the grid by default
+	# (the walls hold a third of what the slices do), and with "fill hollow
+	# models" its inside is filled and the model's own faces are the hull.
+	cat > "$WORK/plan/printgen.py" <<'PYEOF'
+import struct, sys, math
+tris = []
+def box(x0, y0, z0, x1, y1, z1, caps=True):
+	p = [(x, y, z) for z in (z0, z1) for y in (y0, y1) for x in (x0, x1)]
+	quads = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3)]
+	if caps:
+		quads += [(0, 4, 6, 2), (1, 3, 7, 5)]
+	for a, b, c, d in quads:
+		tris.append((p[a], p[b], p[c]))
+		tris.append((p[a], p[c], p[d]))
+def band(cx, cy, r, z0, z1, n=16, t=0.01):
+	# A closed ring of a hundredth of a foot (a band with no thickness to speak of).
+	def P(rr, a, z):
+		return (cx + rr * math.cos(a), cy + rr * math.sin(a), z)
+	for i in range(n):
+		a0 = 2 * math.pi * i / n; a1 = 2 * math.pi * (i + 1) / n
+		ro, ri = r + t, r
+		# outer wall, outward
+		tris.append((P(ro, a0, z0), P(ro, a1, z0), P(ro, a1, z1))); tris.append((P(ro, a0, z0), P(ro, a1, z1), P(ro, a0, z1)))
+		# inner wall, inward
+		tris.append((P(ri, a0, z0), P(ri, a1, z1), P(ri, a1, z0))); tris.append((P(ri, a0, z0), P(ri, a0, z1), P(ri, a1, z1)))
+		# top annulus, up
+		tris.append((P(ri, a0, z1), P(ri, a1, z1), P(ro, a1, z1))); tris.append((P(ri, a0, z1), P(ro, a1, z1), P(ro, a0, z1)))
+		# bottom annulus, down
+		tris.append((P(ri, a0, z0), P(ro, a1, z0), P(ri, a1, z0))); tris.append((P(ri, a0, z0), P(ro, a0, z0), P(ro, a1, z0)))
+which = sys.argv[2]
+if which == "bands":
+	box(0, 0, 0, 80, 40, 30)
+	box(60, 10, 5, 120, 30, 25)
+	box(-40, 5, 10, 10, 35, 20, caps=False)
+	band(40, 20, 12, 30, 48)
+else:
+	# A ring of four walls round an empty middle, open top and bottom (a
+	# hollow print shell), the walls pushed into each other at the corners,
+	# and a tube with open ends beside it.
+	box(0, 0, 0, 100, 8, 40)
+	box(0, 92, 0, 100, 100, 40)
+	box(0, 4, 0, 8, 96, 40)
+	box(92, 4, 0, 100, 96, 40)
+	box(-60, 40, 15, -10, 60, 25, caps=False)
+with open(sys.argv[1], "wb") as f:
+	f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
+	for t in tris:
+		f.write(struct.pack("<3f", 0, 0, 0))
+		for v in t:
+			f.write(struct.pack("<3f", *v))
+		f.write(b"\0\0")
+PYEOF
+	python3 "$WORK/plan/printgen.py" "$WORK/plan/bands.stl" bands
+	python3 "$WORK/plan/printgen.py" "$WORK/plan/hollow.stl" hollow
+	"$SHIPGEN" plan-from-model "$WORK/plan/bands.stl" "$WORK/plan/bands.json" --length 160 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/bands.json" --out "$WORK/plan/bands.SoH" --no-furnish > "$WORK/plan/bands.txt" 2>&1
+	bandsFacing=$("$SHIPGEN" facing-check "$WORK/plan/bands.SoH" 2>&1)
+	bandsSheet=$("$SHIPGEN" parts "$WORK/plan/bands.SoH" 2>&1 | sed -n 's/.*Model Sheets\]  \([0-9]*\) tris.*/\1/p')
+	if grep -q 'band(s) of a single surface with no thickness (128 triangle(s)) are no solid: they were kept as a plain part' "$WORK/plan/bands.txt" &&
+			grep -q 'its own faces' "$WORK/plan/bands.txt" && [ "${bandsSheet:-0}" -eq 256 ] &&
+			echo "$bandsFacing" | grep -q '^[0-9]* hull triangles, 0 facing into the solid' &&
+			echo "$bandsFacing" | grep -q '^Other meshes and decals: 0 triangle(s) seen from the back' &&
+			"$SHIPGEN" inspect "$WORK/plan/bands.SoH" 2>&1 | qgrep 'closed solid'; then
+		pass=$((pass+1))
+		echo "  ok    bands with no thickness are kept as a plain part seen from both sides, not lost ($bandsSheet triangles)"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  bands with no thickness are not kept as a plain part"
+		grep -E 'Note: The (model|hull)' "$WORK/plan/bands.txt" | head -4
+		echo "$bandsFacing" | tail -2
+	fi
+	"$SHIPGEN" plan-from-model "$WORK/plan/hollow.stl" "$WORK/plan/hollow.json" --length 160 > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/hollow.json" --out "$WORK/plan/hollow.SoH" --no-furnish > "$WORK/plan/hollow.txt" 2>&1
+	cp "$WORK/plan/hollow.json" "$WORK/plan/hollow-fill.json"
+	"$SHIPGEN" plan-tool "$WORK/plan/hollow-fill.json" set_settings '{"modelFillHollow":true}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/hollow-fill.json" --out "$WORK/plan/hollow-fill.SoH" --no-furnish > "$WORK/plan/hollow-fill.txt" 2>&1
+	hollowFacing=$("$SHIPGEN" facing-check "$WORK/plan/hollow-fill.SoH" 2>&1)
+	if grep -q 'open panels round its inside' "$WORK/plan/hollow.txt" && ! grep -q 'Fill hollow models' "$WORK/plan/hollow.txt" &&
+			! grep -q 'fillHollow' "$WORK/plan/hollow.json" && grep -q '"fillHollow": true' "$WORK/plan/hollow-fill.json" &&
+			grep -q 'Fill hollow models: the inside of the model was filled solid' "$WORK/plan/hollow-fill.txt" &&
+			grep -q 'its own faces' "$WORK/plan/hollow-fill.txt" && ! grep -q 'open panels round its inside' "$WORK/plan/hollow-fill.txt" &&
+			echo "$hollowFacing" | grep -q '^[0-9]* hull triangles, 0 facing into the solid' &&
+			"$SHIPGEN" inspect "$WORK/plan/hollow-fill.SoH" 2>&1 | qgrep 'closed solid'; then
+		pass=$((pass+1))
+		echo "  ok    a hollow model uses the grid, and its own faces with 'fill hollow models'"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  fill hollow models"
+		grep -hE 'Note: The (model|hull)|Fill hollow' "$WORK/plan/hollow.txt" "$WORK/plan/hollow-fill.txt" | head -6
+		echo "$hollowFacing" | tail -2
+	fi
+	# A model of very many faces is thinned as it is read (the bound is
+	# SHIPGEN_THIN_ABOVE here, a million faces otherwise), with a note; a
+	# model under the bound is read as it was, with no note.
+	SHIPGEN_THIN_ABOVE=6 SHIPGEN_THIN_TO=100 "$SHIPGEN" build-plan "$WORK/plan/frommodel.json" --out "$WORK/plan/thin.SoH" --no-furnish > "$WORK/plan/thin.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/frommodel.json" --out "$WORK/plan/thin-not.SoH" --no-furnish > "$WORK/plan/thin-not.txt" 2>&1
+	if grep -q 'has 12 faces, more than 6: it was simplified to' "$WORK/plan/thin.txt" && grep -q '^Hull ' "$WORK/plan/thin.txt" &&
+			"$SHIPGEN" inspect "$WORK/plan/thin.SoH" 2>&1 | qgrep 'closed solid' &&
+			! grep -q 'it was simplified to' "$WORK/plan/thin-not.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a model of too many faces is thinned as it is read, with a note"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a huge model is not thinned"
+		grep -hE 'simplified|^Hull ' "$WORK/plan/thin.txt" "$WORK/plan/thin-not.txt" | head -4
+	fi
 	# The model as the hull: the open test box's plan remembers the model,
 	# and the hull is built from the model's sliced solid, closed.
 	"$SHIPGEN" build-plan "$WORK/plan/open.json" --out "$WORK/plan/open-model.SoH" --no-furnish > "$WORK/plan/open-model.txt" 2>&1

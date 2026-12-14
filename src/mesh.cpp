@@ -989,6 +989,102 @@ QString ModelFileFilter()
 	return QString("3D models (%1)").arg(patterns.join(' '));
 }
 
+int ReadBinaryStlClustered(const QString& fileName, int above, int target, double tolerance, AuScTriList& tris,
+		int& originalFaces, double& usedTolerance, QString& error)
+{
+	originalFaces = 0;
+	if(QFileInfo(fileName).suffix().toLower() != "stl" || !IsBinaryStl(fileName))
+		return 0;
+	QFile file(fileName);
+	if(!file.open(QFile::ReadOnly))
+		return 0;
+	const QByteArray head = file.read(84);
+	const quint32 count = quint32(quint8(head[80])) | quint32(quint8(head[81])) << 8
+			| quint32(quint8(head[82])) << 16 | quint32(quint8(head[83])) << 24;
+	originalFaces = int(count);
+	if(int(count) <= above || tolerance <= 0)
+		return 0;
+	file.close();
+	usedTolerance = tolerance;
+	for(int round = 0; round < 8; ++round)
+	{
+		if(!file.open(QFile::ReadOnly))
+		{
+			error = QString("could not open %1").arg(fileName);
+			return -1;
+		}
+		file.seek(84);
+		QHash<quint64, int> cells;
+		QVector<qint32> cellCoords;			// Three per cell.
+		QVector<int> corners;				// Three cells per face kept.
+		const int mask = 0x1FFFFF;			// 21 bits per axis, as ClusterMesh.
+		auto cellOf = [&](float fx, float fy, float fz) {
+			const int qx = int(floor(double(fx) / usedTolerance));
+			const int qy = int(floor(double(fy) / usedTolerance));
+			const int qz = int(floor(double(fz) / usedTolerance));
+			quint64 key = (quint64(quint32(qx) & mask) << 42) | (quint64(quint32(qy) & mask) << 21) | quint64(quint32(qz) & mask);
+			for(int probe = 0; probe < 64; ++probe)
+			{
+				auto it = cells.constFind(key);
+				if(it == cells.constEnd())
+				{
+					const int slot = cellCoords.size() / 3;
+					cells.insert(key, slot);
+					cellCoords << qx << qy << qz;
+					return slot;
+				}
+				const int slot = it.value();
+				if(cellCoords[slot * 3] == qx && cellCoords[slot * 3 + 1] == qy && cellCoords[slot * 3 + 2] == qz)
+					return slot;
+				key = key * 6364136223846793005ULL + 1442695040888963407ULL;
+			}
+			return 0;		// Give up on this corner.
+		};
+		const int chunk = 20000;
+		QByteArray buffer;
+		quint32 done = 0;
+		while(done < count)
+		{
+			const quint32 now = qMin<quint32>(chunk, count - done);
+			buffer = file.read(qint64(now) * 50);
+			if(buffer.size() != qint64(now) * 50)
+			{
+				error = QString("could not read %1").arg(fileName);
+				return -1;
+			}
+			for(quint32 i = 0; i < now; ++i)
+			{
+				float f[12];
+				memcpy(f, buffer.constData() + qint64(i) * 50, sizeof(f));		// Little endian, as the machines it runs on.
+				// The corners in the order ReadBinaryStl puts them: 1, 3, 2.
+				const int a = cellOf(f[3], f[4], f[5]), b = cellOf(f[9], f[10], f[11]), c = cellOf(f[6], f[7], f[8]);
+				if(a == b || b == c || a == c)
+					continue;
+				corners << a << b << c;
+			}
+			done += now;
+		}
+		file.close();
+		if(corners.size() / 3 > target && round < 7)
+		{
+			usedTolerance *= qSqrt(double(corners.size() / 3) / (target * 0.75)) * 1.02;
+			continue;
+		}
+		tris = AuScTriList();
+		tris.reserve(corners.size() / 3);
+		for(int i = 0; i + 2 < corners.size(); i += 3)
+		{
+			double p[3][3];
+			for(int j = 0; j < 3; ++j)
+				for(int k = 0; k < 3; ++k)
+					p[j][k] = (cellCoords[corners[i + j] * 3 + k] + .5) * usedTolerance;
+			tris.append(MakeTri(p));
+		}
+		return 1;
+	}
+	return 0;
+}
+
 bool LoadMeshFile(const QString& fileName, AuScTriList& tris, QString& error)
 {
 	const QString suffix = QFileInfo(fileName).suffix().toLower();

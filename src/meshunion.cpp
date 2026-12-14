@@ -4,6 +4,8 @@
 #include <QHash>
 #include <QMap>
 #include <QPointF>
+#include <QSet>
+#include <QStringList>
 #include <QVector>
 #include <algorithm>
 #include <cmath>
@@ -614,7 +616,7 @@ ManifoldManifold* ToManifold(const AuScTriList& piece, double thinnest, int* thi
 #endif
 
 bool UnionPieces(const AuScTriList& tris, QVector<AuPoint>& points, QVector<int>& corners, MeshUnionReport& report,
-		const PieceCloser& closer)
+		const PieceCloser& closer, AuScTriList* thinOut, const QVector<QPair<AuPoint, AuPoint> >* plug)
 {
 	points.clear();
 	corners.clear();
@@ -622,6 +624,8 @@ bool UnionPieces(const AuScTriList& tris, QVector<AuPoint>& points, QVector<int>
 #ifndef SHIPGEN_HAVE_MANIFOLD
 	Q_UNUSED(tris);
 	Q_UNUSED(closer);
+	Q_UNUSED(thinOut);
+	Q_UNUSED(plug);
 	report.why = "shipgen was built without the Manifold library";
 	return false;
 #else
@@ -767,6 +771,25 @@ bool UnionPieces(const AuScTriList& tris, QVector<AuPoint>& points, QVector<int>
 		if(thinShells > 0)
 		{
 			++report.thin;
+			// Kept for the caller to draw (a plain part, as the sheets are),
+			// each face once: a closed band has every face twice, one
+			// turned over.
+			if(thinOut)
+			{
+				QSet<QString> seen;
+				for(const AuScTri& t : piece)
+				{
+					QStringList corners3;
+					for(const AuPoint& p : { AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()) })
+						corners3 << QString("%1 %2 %3").arg(p.x, 0, 'g', 12).arg(p.y, 0, 'g', 12).arg(p.z, 0, 'g', 12);
+					corners3.sort();
+					if(seen.contains(corners3.join('|')))
+						continue;
+					seen.insert(corners3.join('|'));
+					thinOut->append(t);
+					++report.thinFaces;
+				}
+			}
 			continue;
 		}
 		++report.dropped;
@@ -787,6 +810,17 @@ bool UnionPieces(const AuScTriList& tris, QVector<AuPoint>& points, QVector<int>
 		report.why = "none of its pieces could be closed";
 		return false;
 	}
+	// Blocks filling the inside (the caller's "fill hollow models").
+	if(plug)
+		for(const QPair<AuPoint, AuPoint>& box : *plug)
+		{
+			ManifoldManifold* cube = manifold_cube(manifold_alloc_manifold(), box.second.x - box.first.x,
+					box.second.y - box.first.y, box.second.z - box.first.z, 0);
+			ManifoldManifold* put = manifold_translate(manifold_alloc_manifold(), cube, box.first.x, box.first.y, box.first.z);
+			manifold_delete_manifold(cube);
+			manifold_manifold_vec_push_back(solids, put);
+			manifold_delete_manifold(put);
+		}
 	ManifoldManifold* joined = manifold_batch_boolean(manifold_alloc_manifold(), solids, MANIFOLD_ADD);
 	manifold_delete_manifold_vec(solids);
 	if(manifold_status(joined) != MANIFOLD_NO_ERROR || manifold_is_empty(joined))

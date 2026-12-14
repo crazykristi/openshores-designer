@@ -40,6 +40,16 @@ QStringList	ModelSuffixes();	// The model files LoadMeshFile reads, lower case.
 QString	ModelFileFilter();	// For a file dialog: "3D models (*.stl *.obj ...)".
 bool	LoadMeshFile(const QString& fileName, AuScTriList& tris, QString& error);
 
+// A binary stl of more than 'above' faces read straight into a clustered
+// model (as ClusterMesh does it, on a grid of 'tolerance', grown until
+// about 'target' faces are left), without ever holding the faces it had: a
+// model of 9 million faces took 6 GB to read. 'originalFaces' gets the
+// faces the file has. Returns 1 when done (in 'tris'), 0 when this does not
+// apply (not a binary stl, or no more than 'above' faces: read it with
+// LoadMeshFile), -1 on an error. 'usedTolerance' gets the grid used.
+int	ReadBinaryStlClustered(const QString& fileName, int above, int target, double tolerance, AuScTriList& tris,
+		int& originalFaces, double& usedTolerance, QString& error);
+
 // Writes a model out as a binary stl or an obj file. The format follows the
 // name of the file.
 bool	SaveMeshFile(const QString& fileName, const AuScTriList& tris, QString& error);

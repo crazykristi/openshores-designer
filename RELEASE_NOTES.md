@@ -62,6 +62,24 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Bands with no thickness are kept** (models made for printing, joined
+  into one surface): a band of a single surface, which is no solid and which
+  the join used to leave out (a destroyer model lost 520 of them), is now
+  drawn as a plain part seen from both sides, like the flat sheets. It adds
+  no hull volume; the build report counts the bands.
+* **Fill hollow models** (Hull page, under "Built from"; plan tool setting
+  `modelFillHollow`): for models made for 3D printing that are hollow
+  inside. Keeps only the outside skin and fills everything inside it solid,
+  so the hull uses the model's own faces instead of the grid. Inner tubes,
+  cavities and rooms inside the model are lost. Off by default: such models
+  use the blockier grid hull. The build report says when it was used.
+* **Models of more than a million faces are thinned as they are read**: a
+  binary STL is snapped onto a grid of a sixteenth of a cell (grown until
+  about a million faces are left) while it is read, so the faces are never
+  all held. The Shadow Battlecrab (9.3 million faces) builds in 1.3 GB
+  instead of 6.2 GB, with a hull volume 2% off the unthinned one. Models of
+  up to a million faces are read as before; the build report says when a
+  model was thinned.
 * **Window methods explained** (Rooms page, "Place windows" and "Place
   ceiling windows"; Hull page, "Hull window glass"): under each Glass choice
   a small cross-section of wall, hull and glass and a short text say what

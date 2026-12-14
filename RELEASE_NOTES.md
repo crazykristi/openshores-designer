@@ -137,6 +137,12 @@ plan file (`.json`) and what you expected help most.
   They count against the face budget: a third of it at most, the rest of
   the pieces' detail is thinned first, then the hull's. The build report
   has a line for them.
+* **Models made for printing as the hull**: a model of many pieces pushed
+  into each other (with holes, or faces turned the wrong way round) has
+  each piece closed and all of them joined into one surface, so the hull
+  keeps the model's own sharp faces instead of being rebuilt from small
+  cubes. Bands of a single surface with no thickness, and pieces that
+  cannot be closed, are left out; the build report says how many.
 
 ## The generator (in active development)
 

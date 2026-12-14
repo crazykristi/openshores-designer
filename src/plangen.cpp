@@ -5297,6 +5297,26 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	StyleInput in;
 	in.s = &s;
 	in.rng = &rng;
+	// A ship asked for at 1.6 km or more (the user, 2026-12-14): the cells
+	// (and the decks, for many of them) grow so that it fits the grid, instead
+	// of the grid cutting it off. A size that fits keeps the cells as they were.
+	QString grewNote;
+	{
+		const double longest = qMax(s.lengthFeet, s.widthFeet);
+		const double cell = longest > 0 ? TriPlan::CellFeetToFit(longest, plan.cellFeet, 2 * kMargin) : plan.cellFeet;
+		const double deck = s.decks > 0 ? TriPlan::DeckFeetToFit(s.decks * plan.deckFeet, plan.deckFeet) : plan.deckFeet;
+		if(cell > plan.cellFeet || deck > plan.deckFeet)
+		{
+			grewNote = "A very long ship, so that it fits the grid:";
+			if(cell > plan.cellFeet)
+				grewNote += QString(" cells %1 ft (from %2)").arg(cell).arg(plan.cellFeet);
+			if(deck > plan.deckFeet)
+				grewNote += QString(" decks %1 ft (from %2)").arg(deck).arg(plan.deckFeet);
+			grewNote += ".";
+			plan.cellFeet = cell;
+			plan.deckFeet = deck;
+		}
+	}
 	in.cellFeet = plan.cellFeet;
 	in.stairCells = plan.StairCells(QString(), QString());
 	// Ships vary more from seed to seed: a length and a width left to the
@@ -5326,6 +5346,8 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 	}
 	Canvas cv;
 	QStringList dressLog;
+	if(!grewNote.isEmpty())
+		dressLog << grewNote;
 	// A size asked for: the style at its own size, scaled to it (its parts
 	// grow with it), unless that is turned off (the parts keep their size,
 	// the hull is stretched round them). The rockets and the Expanse towers

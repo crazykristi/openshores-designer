@@ -972,7 +972,7 @@ QWidget* DesignerWindow::MakeShipPage()
 	m_fighter->setVisible(false);
 	m_station->setVisible(false);
 	m_cellFeet = new QDoubleSpinBox;
-	m_cellFeet->setRange(2, 20);
+	m_cellFeet->setRange(2, TriPlan::kBiggestCellFeet);
 	m_cellFeet->setSingleStep(0.5);
 	m_cellFeet->setSuffix(" ft");
 	m_cellFeet->setToolTip("The side of one cell. A door is as wide as a cell, so 5 feet or more is best.");
@@ -4243,7 +4243,7 @@ void DesignerWindow::OnNew()
 							  "on it. At most %1 cells each way; bigger cells make a bigger ship fit.")
 			.arg(int(TriPlan::kMaxCells))));
 	QDoubleSpinBox* cellSize = new QDoubleSpinBox;
-	cellSize->setRange(Shown(2), Shown(20));
+	cellSize->setRange(Shown(2), Shown(TriPlan::kBiggestCellFeet));
 	cellSize->setSingleStep(Shown(0.5));
 	cellSize->setDecimals(m_metric ? 2 : 1);
 	cellSize->setSuffix(m_metric ? " m" : " ft");
@@ -4376,7 +4376,9 @@ void DesignerWindow::OnGenerate()
 	const bool metric = m_metric;
 	auto feet = [metric](const QString& none) {
 		QDoubleSpinBox* b = new QDoubleSpinBox;
-		b->setRange(0, metric ? 600 : 2000);
+		// Up to 2.4 km: a ship too long for the grid at 5 ft cells gets bigger
+		// cells (the user, 2026-12-14).
+		b->setRange(0, metric ? 2400 : 8000);
 		b->setDecimals(0);
 		b->setSingleStep(metric ? 5 : 10);
 		b->setSuffix(metric ? " m" : " ft");
@@ -4386,7 +4388,7 @@ void DesignerWindow::OnGenerate()
 	QDoubleSpinBox* length = feet("The style's");
 	QDoubleSpinBox* width = feet("The style's");
 	QSpinBox* decks = new QSpinBox;
-	decks->setRange(0, 30);
+	decks->setRange(0, TriPlan::kMostDecksBeforeGrowing);
 	decks->setSpecialValueText("The style's");
 	QSpinBox* tries = new QSpinBox;
 	tries->setRange(1, 30);
@@ -4993,7 +4995,7 @@ void DesignerWindow::ApplyUnits()
 {
 	struct Box { QDoubleSpinBox* box; double lo, hi, step; };
 	const Box boxes[] = {
-		{ m_cellFeet, 2, 20, .5 }, { m_deckFeet, m_plan.IsFighter() ? 4.0 : 8.0, 40, .5 }, { m_floorFeet, .5, 4, .5 }, { m_skin, .5, 10, .5 },
+		{ m_cellFeet, 2, TriPlan::kBiggestCellFeet, .5 }, { m_deckFeet, m_plan.IsFighter() ? 4.0 : 8.0, 40, .5 }, { m_floorFeet, .5, 4, .5 }, { m_skin, .5, 10, .5 },
 		{ m_windowSill, 0, 6, .5 }, { m_deskHeight, 2.2, 5.5, .1 }, { m_windowTop, 3, 20, .5 }, { m_emitterSize, 1, 200, .5 },
 	};
 	const bool wasUpdating = m_updating;
@@ -5062,17 +5064,17 @@ void DesignerWindow::NewFromModel(bool fighter)
 	// gives its cells, cells give their length, and a new cell size keeps the
 	// length and changes the cells.
 	QDoubleSpinBox* cellSize = new QDoubleSpinBox;
-	cellSize->setRange(Shown(2), Shown(20));
+	cellSize->setRange(Shown(2), Shown(TriPlan::kBiggestCellFeet));
 	cellSize->setSingleStep(Shown(0.5));
 	cellSize->setDecimals(m_metric ? 2 : 1);
 	cellSize->setSuffix(m_metric ? " m" : " ft");
 	cellSize->setValue(Shown(m_plan.cellFeet));
 	cellSize->setToolTip("The side of one cell in the new plan. A door is as wide as a cell, so 5 feet or more is "
-						 "best; bigger cells make a longer ship fit the grid.");
+						 "best; bigger cells make a longer ship fit the grid (a ship too long for it gets them by itself).");
 	if(!fighter)
 		form->addRow("Cell size", cellSize);
 	QDoubleSpinBox* length = new QDoubleSpinBox;
-	length->setRange(Shown(fighter ? 5 : 10), Shown(TriPlan::kMaxCells * 20.0));
+	length->setRange(Shown(fighter ? 5 : 10), Shown(TriPlan::kMaxCells * TriPlan::kBiggestCellFeet));
 	length->setSuffix(m_metric ? " m" : " ft");
 	length->setValue(Shown(fighter ? 50.0 : options.lengthFeet));
 	form->addRow("Length", length);
@@ -5098,12 +5100,22 @@ void DesignerWindow::NewFromModel(bool fighter)
 		cells->setValue(qMin(need, int(TriPlan::kMaxCells)));
 		*syncing = false;
 		cells->setEnabled(length->isEnabled());
-		const double most = (TriPlan::kMaxCells - 2) * cell;
+		// A ship too long for the grid at this cell size gets bigger cells
+		// by itself (the user, 2026-12-14); only past the biggest cells are
+		// the ends cut off.
+		const double grown = TriPlan::CellFeetToFit(feet, cell);
+		const double most = (TriPlan::kMaxCells - 2) * grown;
 		tooLong->setVisible(length->isEnabled() && need > TriPlan::kMaxCells);
-		tooLong->setText(QString("Longer than the grid holds: at most %1 cells, %2 at %3 cells. The ends will be cut "
-								 "off; make the cells bigger.").arg(int(TriPlan::kMaxCells))
-				.arg(m_metric ? QString("%1 m").arg(qRound(most * 0.3048)) : QString("%1 ft").arg(qRound(most)))
-				.arg(m_metric ? QString("%1 m").arg(cell * 0.3048, 0, 'f', 2) : QString("%1 ft").arg(cell)));
+		const auto size = [this](double v) { return m_metric ? QString("%1 m").arg(v * 0.3048, 0, 'f', 1) : QString("%1 ft").arg(v); };
+		if(grown > cell && int(ceil(feet / grown)) + 2 <= int(TriPlan::kMaxCells))
+			tooLong->setText(QString("Longer than the grid holds at %1 cells: the cells will be made %2 so that the whole "
+									 "ship fits (and the decks bigger if it would need more than %3). Change them later "
+									 "on the Ship page.").arg(size(cell), size(grown)).arg(int(TriPlan::kMostDecksBeforeGrowing)));
+		else
+			tooLong->setText(QString("Longer than the grid holds: at most %1 cells, %2 at %3 cells. The ends will be cut "
+									 "off.").arg(int(TriPlan::kMaxCells))
+					.arg(m_metric ? QString("%1 m").arg(qRound(most * 0.3048)) : QString("%1 ft").arg(qRound(most)))
+					.arg(size(grown)));
 	};
 	connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), tooLong, checkLength);
 	connect(cellSize, QOverload<double>::of(&QDoubleSpinBox::valueChanged), tooLong, checkLength);
@@ -5345,7 +5357,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	// What went less than well is worth more than a line in the status bar.
 	// And a longer ship, when that would keep much more of the model, at the
 	// press of a button.
-	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended"));
+	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended|A very long ship|Too big for the grid"));
 	if(tell && !worries.isEmpty())
 	{
 		QMessageBox box(QMessageBox::Information, "New plan from a 3D model",

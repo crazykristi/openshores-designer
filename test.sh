@@ -757,6 +757,23 @@ else
 	tail -3 "$WORK/cube-plan.log"
 fi
 
+# A very long ship (the user, 2026-12-14): a model made 3000 ft long does not
+# fit 400 cells of 5 ft, so the cells grow (and the ends are not cut off); one
+# that fits keeps its 5 ft cells.
+if "$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/long-plan.json" --length 3000 > "$WORK/long-plan.log" 2>&1 &&
+		"$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/short-plan.json" --length 150 > "$WORK/short-plan.log" 2>&1 &&
+		grep -q 'A very long ship' "$WORK/long-plan.log" && ! grep -q 'Too big for the grid' "$WORK/long-plan.log" &&
+		! grep -q 'A very long ship' "$WORK/short-plan.log" &&
+		grep -Eq '"cellFeet": (7\.5|10|12\.5|15)' "$WORK/long-plan.json" && grep -q '"cellFeet": 5' "$WORK/short-plan.json" &&
+		! grep -Eq '"(width|depth)": 400,' "$WORK/long-plan.json"; then
+	pass=$((pass+1))
+	echo "  ok    a ship too long for the grid gets bigger cells; one that fits keeps its 5 ft cells"
+else
+	fail=$((fail+1))
+	echo "  FAIL  bigger cells for a very long ship"
+	tail -4 "$WORK/long-plan.log"
+fi
+
 echo "== Files from a newer game build =="
 # The White Star was saved by a game build that writes a part type (90) the
 # engine source does not know. The tolerant loader (src/sohfile.h) must read

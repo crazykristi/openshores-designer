@@ -720,7 +720,7 @@ QString PlanToolsDesignRules()
 		"- A blueprint may use at most 120,000,000 bytes (a building 14,000,000) of the game's memory (shipgen inspect shows the use). Hull faces, rooms and big textures count most.\n"
 		"- Too big for the ground build size limit: the ship must be built in space.\n"
 		"- The hull must be one closed surface. 5,000 faces is the default budget; the engine copes with about 15,000.\n"
-		"- The plan grid is at most 400 cells a side (about 610 m at 5 ft cells).\n"
+		"- The plan grid is at most 400 cells a side (about 610 m at 5 ft cells). A longer ship from import_model or generate_plan gets bigger cells by itself (up to 40 ft; the decks grow past 100 of them).\n"
 		"\n"
 		"Space stations: built in space, no FTL drive.\n"
 		"\n"

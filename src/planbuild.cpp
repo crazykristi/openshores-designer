@@ -14351,9 +14351,11 @@ static bool GridFitPlan(TriPlan& plan, const std::function<bool(const AuPoint&)>
 	return true;
 }
 
-bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options, TriPlan& plan,
+bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& optionsAsked, TriPlan& plan,
 		QStringList& notes, QString& error, PlanFromModelReport* report)
 {
+	// The cell and deck sizes may grow below, to fit a very long ship.
+	PlanFromModelOptions options = optionsAsked;
 	const bool slices = options.method == ModelInside::Slices;
 	auto step = [&](const QString& what, int done = 0, int total = 0) {
 		if(options.progress && !options.progress(what, done, total))
@@ -14497,8 +14499,39 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 	// the model that many decks high (each deck is one slice of it).
 	double lengthFeet = options.asIs ? length : options.lengthFeet;
 	if(!options.asIs && options.decks > 0 && mx.z - mn.z > 1e-9)
-		lengthFeet = qMin(5000.0, options.decks * options.deckFeet * length / (mx.z - mn.z));
+		lengthFeet = qMin(20000.0, options.decks * options.deckFeet * length / (mx.z - mn.z));
 	const double scale = lengthFeet / length;
+	// A very long ship (the user, 2026-12-14: 1.6 km and more) gets bigger
+	// cells and decks instead of its ends being cut off the grid and
+	// hundreds of decks: the cells grow from what was asked until the whole
+	// ship fits kMaxCells each way, the decks until there are at most
+	// kMostDecksBeforeGrowing. A ship that fits is left exactly as it was.
+	// Doors take the cell's width up to 10 ft and rooms are made of whole
+	// cells (a room is as wide as its cells, so none gets smaller), so the
+	// rules of rooms and doors hold at any cell size.
+	{
+		const double acrossFeet = (mx.y - mn.y) * scale, alongFeet = (mx.x - mn.x) * scale;
+		const double cell = TriPlan::CellFeetToFit(qMax(alongFeet, acrossFeet), options.cellFeet);
+		// A blueprint's decks are lined up with its lowest floor, which can
+		// take one more deck.
+		const double deck = TriPlan::DeckFeetToFit((mx.z - mn.z) * scale + (options.asIs ? options.deckFeet : 0), options.deckFeet);
+		if(cell > options.cellFeet + 1e-9 || deck > options.deckFeet + 1e-9)
+		{
+			QStringList what;
+			if(cell > options.cellFeet + 1e-9)
+				what << QString("the cells from %1 to %2 ft (the grid holds %3 cells each way, and the ship is %4 ft, %5 m, long)")
+						.arg(options.cellFeet).arg(cell).arg(int(TriPlan::kMaxCells)).arg(qRound(qMax(alongFeet, acrossFeet)))
+						.arg(qRound(qMax(alongFeet, acrossFeet) * 0.3048));
+			if(deck > options.deckFeet + 1e-9)
+				what << QString("the decks from %1 to %2 ft (at most %3 decks)").arg(options.deckFeet).arg(deck)
+						.arg(int(TriPlan::kMostDecksBeforeGrowing));
+			notes << QString("A very long ship: %1 are made bigger so that the whole ship fits. Change them on the Ship page "
+							 "(Cell size, Deck height) if other sizes suit it better; bigger cells make rooms and "
+							 "hulls coarser.").arg(what.join(" and "));
+			options.cellFeet = cell;
+			options.deckFeet = deck;
+		}
+	}
 	AuPoint centre((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, mn.z);
 	if(options.asIs && std::isfinite(options.floorAt))
 	{

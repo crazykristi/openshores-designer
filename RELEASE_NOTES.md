@@ -43,6 +43,12 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Very long ships** (1.6 km and more): a model, a blueprint or a
+  generated ship too long for the grid (400 cells each way) now gets bigger
+  cells by itself (in steps of 2.5 ft, up to 40 ft) so that the whole ship
+  fits, and bigger decks when it would need more than 100. A note and the
+  import dialog say what the sizes became; the Ship page can change them
+  afterwards. A ship that fits keeps its cells and decks as they were.
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control
   and engineer station placed by hand.

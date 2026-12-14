@@ -852,6 +852,35 @@ print(" ".join(k for k in keys if k not in d))' "$WORK/plan/saved1.json" 2>&1)
 		fail=$((fail+1))
 		echo "  FAIL  the same plan built to different files (designer the same: $designerSame)"
 	fi
+	# A repaint through the hull cache equals a full build (the user,
+	# 2026-12-14): the example with another colour, built after the plan as it
+	# was, keeps the hull it shaped and still writes the same file as a build
+	# from nothing. A livery cut changes what the hull is shaped from.
+	python3 - "$WORK/plan/example.json" "$WORK/plan/repaint.json" "$WORK/plan/repaint-cut.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['palette'][0]['colour'] = '#3050a0'
+d['palette'][0].update(shine=80, reflect=0.4, selfLit=0.2)
+json.dump(d, open(sys.argv[2], 'w'))
+d['palette'][-1]['livery'] = not d['palette'][-1].get('livery', False)
+json.dump(d, open(sys.argv[3], 'w'))
+PY
+	"$SHIPGEN" build-plan "$WORK/plan/repaint.json" --out "$WORK/plan/repaint-full.SoH" --no-hull-cache > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/repaint.json" --after "$WORK/plan/example.json" --out "$WORK/plan/repaint-fast.SoH" > "$WORK/plan/repaint-fast.txt" 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/repaint-cut.json" --out "$WORK/plan/repaint-cut-full.SoH" --no-hull-cache > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/plan/repaint-cut.json" --after "$WORK/plan/example.json" --out "$WORK/plan/repaint-cut-fast.SoH" > "$WORK/plan/repaint-cut-fast.txt" 2>&1
+	if grep -q '^Hull cache   : kept$' "$WORK/plan/repaint-fast.txt" &&
+			cmp -s "$WORK/plan/repaint-full.SoH" "$WORK/plan/repaint-fast.SoH" &&
+			! cmp -s "$WORK/plan/example.SoH" "$WORK/plan/repaint-fast.SoH" &&
+			grep -q '^Hull cache   : shaped again$' "$WORK/plan/repaint-cut-fast.txt" &&
+			cmp -s "$WORK/plan/repaint-cut-full.SoH" "$WORK/plan/repaint-cut-fast.SoH"; then
+		pass=$((pass+1))
+		echo "  ok    a repaint keeps the hull and builds the same file as a full build; a livery cut shapes it again"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a repaint through the hull cache differs from a full build, or the cache did not (or did) keep the hull"
+		grep '^Hull cache' "$WORK/plan/repaint-fast.txt" "$WORK/plan/repaint-cut-fast.txt"
+	fi
 	if grep -q '^Ladders      : 1$' "$WORK/plan/build.txt" && grep -q '^Doors        : 3$' "$WORK/plan/build.txt"; then
 		pass=$((pass+1))
 		echo "  ok    the example plan has its doors and its ladder"

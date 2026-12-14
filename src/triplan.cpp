@@ -6,6 +6,7 @@
 #include "triplan.h"
 #include "texcompress.h"
 #include "interiorstyle.h"
+#include <QCryptographicHash>
 
 #include <QSet>
 #include <QMap>
@@ -2315,7 +2316,7 @@ void TriPlan::Tidy()
 	}
 }
 
-bool TriPlan::Save(const QString& fileName, QString& error) const
+QJsonObject TriPlan::ToJson() const
 {
 	QJsonObject root;
 	root["format"] = "shipgen-triplan";
@@ -2889,15 +2890,55 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 		layers.append(o);
 	}
 	root["layers"] = layers;
+	return root;
+}
 
+bool TriPlan::Save(const QString& fileName, QString& error) const
+{
 	QFile file(fileName);
 	if(!file.open(QFile::WriteOnly | QFile::Truncate))
 	{
 		error = QString("could not write %1").arg(fileName);
 		return false;
 	}
-	file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+	file.write(QJsonDocument(ToJson()).toJson(QJsonDocument::Indented));
 	return true;
+}
+
+// What the hull is shaped from: the plan as saved, less the paint that only
+// colours it (the user, 2026-12-14: painting must not shape the hull again).
+// The palette keeps its size and which colours are livery (the cuts follow
+// those); the strokes and decals are laid on afterwards. A hull from a model
+// also keeps the names of the colours drawn on it, which its notes quote
+// (not the base coat, which is never drawn).
+QByteArray TriPlan::HullFingerprint() const
+{
+	TriPlan plan = *this;
+	plan.strokes.clear();
+	plan.decals.clear();
+	const bool names = plan.model.IsSet() && plan.model.asHull;
+	for(int i = 0; i < plan.palette.size(); ++i)
+	{
+		PlanPaint& p = plan.palette[i];
+		PlanPaint kept;
+		kept.livery = p.livery;
+		if(names && i > 0 && !p.livery)
+		{
+			kept.name = p.name;
+			kept.colour = p.colour;
+		}
+		p = kept;
+	}
+	QCryptographicHash hash(QCryptographicHash::Sha1);
+	hash.addData(QJsonDocument(plan.ToJson()).toJson(QJsonDocument::Compact));
+	// A model is read from its file: edited on disk, the hull is shaped anew.
+	if(plan.model.IsSet())
+	{
+		const QFileInfo info(plan.model.file);
+		hash.addData(QByteArray::number(info.size()));
+		hash.addData(QByteArray::number(info.lastModified().toMSecsSinceEpoch()));
+	}
+	return hash.result();
 }
 
 bool TriPlan::Load(const QString& fileName, QString& error)

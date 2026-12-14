@@ -4330,8 +4330,12 @@ void DesignerWindow::OnPlanChanged(bool hullChanged)
 		PlanEdited();
 }
 
+// SHIPGEN_DEBUG: the time from an edit until the 3D view shows it.
+static QElapsedTimer g_editClock;
+
 void DesignerWindow::PlanEdited()
 {
+	g_editClock.start();
 	if(m_autoRedraw)
 	{
 		m_shapeTimer->start();
@@ -6345,12 +6349,21 @@ void DesignerWindow::RunShapeJob(ShapeJob& job, const PlanProgress& progress)
 
 void DesignerWindow::RunShapeJobSteps(ShapeJob& job, const PlanProgress& progress)
 {
+	// SHIPGEN_DEBUG: how long each stage takes after an edit (for paint,
+	// the hull and the rooms' fit are kept: BuildPlanHull).
+	QElapsedTimer timer;
+	timer.start();
+	const bool debug = !qgetenv("SHIPGEN_DEBUG").isEmpty();
 	job.hull = BuildPlanHull(job.plan, progress);
+	if(debug)
+		fprintf(stderr, "shape job: hull %lld ms (%s)\n", timer.elapsed(), HullCacheReused() ? "kept" : "shaped");
 	if(!job.hull.tris.isEmpty())
 	{
 		if(progress)
 			progress("Finding where rooms fit inside the hull", 0, 0);
 		job.roomable = RoomableTriangles(job.plan, job.hull);
+		if(debug)
+			fprintf(stderr, "shape job: roomable at %lld ms\n", timer.elapsed());
 		if(progress)
 			progress("Counting the hull volume", 0, 0);
 		QElapsedTimer clock;
@@ -6367,6 +6380,8 @@ void DesignerWindow::RunShapeJobSteps(ShapeJob& job, const PlanProgress& progres
 		PlanHull painted = job.hull;
 		ApplyPaintStrokes(job.plan, painted);
 		job.design = BuildPlanHullDesign(job.plan, painted);
+		if(debug)
+			fprintf(stderr, "shape job: 3D view made at %lld ms\n", timer.elapsed());
 	}
 }
 
@@ -6452,6 +6467,8 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 		job.design = 0;
 	}
 	m_shapeStale = false;
+	if(!qgetenv("SHIPGEN_DEBUG").isEmpty() && g_editClock.isValid())
+		fprintf(stderr, "3D view updated %lld ms after the edit\n", g_editClock.elapsed());
 
 	QString info = m_hullShaped ? QString("%1 faces (%2 before the flat areas were merged), %3")
 			.arg(m_hull.tris.size()).arg(m_hull.rawTriangles).arg(m_hull.closed ? "closed" : "NOT closed")

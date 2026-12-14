@@ -1940,6 +1940,36 @@ PY
 		echo "  FAIL  openings, shields, shield doors and screens"
 		grep -E 'Errors|Warning|Openings|Screens' "$WORK/plan/shield.txt"; grep -E '^  (Automatic Door|Door|Window):' "$WORK/plan/shield.parts"
 	fi
+	# Building pieces (#24): domes, spires, crystals, columns, arches, roofs,
+	# a vault and a strip, all hull parts; saved and loaded in the plan; the
+	# build says so and keeps them inside the face budget.
+	PC="$WORK/plan/pieces.json"
+	"$SHIPGEN" plan-tool "$PC" new_plan '{"kind":"building","sizeX":40,"sizeY":30,"decks":2,"cellFeet":5,"deckFeet":10}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PC" add_room '{"type":"Hall","label":"Hall","deck":1,"x":4,"y":18,"sizeX":12,"sizeY":8}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PC" add_door '{"from":"Hall","to":"outside","side":"starboard"}' > /dev/null 2>&1
+	for piece in '{"kind":"dome","deck":1,"x":8,"y":8,"size":4,"style":"lattice"}' \
+			'{"kind":"spire","deck":1,"x":20,"y":6}' '{"kind":"crystal","deck":1,"x":26,"y":8,"shape":"floating"}' \
+			'{"kind":"colonnade","deck":1,"x":4,"y":14,"x2":16,"y2":14}' '{"kind":"arch","deck":1,"x":20,"y":14,"x2":24,"y2":14,"style":"pointed"}' \
+			'{"kind":"roof","deck":2,"x":4,"y":18,"x2":16,"y2":26,"shape":"mansard"}' '{"kind":"frame","deck":1,"x":26,"y":16,"x2":38,"y2":26}' \
+			'{"kind":"strip","deck":1,"x":4,"y":2,"x2":30,"y2":2}'; do
+		"$SHIPGEN" plan-tool "$PC" add_piece "$piece" >> "$WORK/plan/pieces-add.txt" 2>&1
+	done
+	"$SHIPGEN" plan-tool "$PC" add_piece '{"kind":"arch","deck":1,"x":2,"y":2,"x2":2,"y2":2}' > "$WORK/plan/pieces-bad.txt" 2>&1
+	"$SHIPGEN" build-plan "$PC" --out "$WORK/plan/pieces.SoH" > "$WORK/plan/pieces.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/plan/pieces.SoH" > "$WORK/plan/pieces.facing" 2>&1
+	if grep -q '^Errors (0):' "$WORK/plan/pieces.txt" && grep -qE '^Pieces *: 8 ' "$WORK/plan/pieces.txt" &&
+			grep -q 'Building pieces (experimental): .*1 dome' "$WORK/plan/pieces.txt" && grep -q 'needs a line' "$WORK/plan/pieces-bad.txt" &&
+			[ "$(grep -c 'signed volume.*(negative' "$WORK/plan/pieces.facing")" -ge 9 ] && ! grep -q 'signed volume.*(positive' "$WORK/plan/pieces.facing" &&
+			! grep -qE 'wound the wrong way [1-9]' "$WORK/plan/pieces.facing" &&
+			python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sorted(x['kind'] for x in d['pieces']) == ['arch','colonnade','crystal','dome','frame','roof','spire','strip'] and d['pieces'][0]['style'] == 'lattice' else 1)" "$WORK/plan/pieces.json"; then
+		pass=$((pass+1))
+		echo "  ok    building pieces: domes, spires, crystals, colonnades, arches, roofs, vaults and strips as hull parts"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  building pieces"
+		grep -E 'Errors|Warning|Pieces|piece' "$WORK/plan/pieces.txt"; cat "$WORK/plan/pieces-bad.txt"
+		grep -E 'positive|wrong way [1-9]' "$WORK/plan/pieces.facing" | head -5
+	fi
 	# Textures for the whole ship: every room and door without its own.
 	python3 - "$WORK/plan/example.json" "$WORK/plan/shiptex.json" <<'PY'
 import json, sys

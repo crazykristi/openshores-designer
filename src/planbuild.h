@@ -124,6 +124,8 @@ struct PlanBuildReport
 	QStringList		canopyRooms;		// Rooms under a canopy: seen through, never lined.	// Of those, joins with no ladder placed by hand.
 	int				openJoins = 0;		// "Open to Deck Below" rooms opened into the room below.
 	int				stairs = 0;
+	int				pieces = 0;				// Building pieces (#24) built.
+	int				pieceFaces = 0;			// Their faces (hull parts).
 	int				parking = 0;			// Vehicle parking spots.
 	int				launchers = 0;			// Space vehicle launchers (of the parking spots).
 	int				recoveries = 0;			// Space vehicle recovery runways (of the parking spots).

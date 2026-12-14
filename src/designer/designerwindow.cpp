@@ -16,6 +16,7 @@
 #include "updater.h"
 #include "interior.h"
 #include "plangen.h"
+#include "pieces.h"
 #include "auscface.h"
 #include <QStandardItemModel>
 
@@ -1292,11 +1293,19 @@ QWidget* DesignerWindow::MakeRoomPage()
 		{ "Place trees, lamps and posts (buildings)", "Click to put the thing picked below on the ground, a roof or a "
 													  "room's floor: a tree, a shrub, a street lamp, or a post for a "
 													  "citizen, a guard or livestock. Click one again to take it away." },
+		{ "Place building pieces (experimental)", "Domes, spires, crystal shards, columns, arches, roofs and glass "
+												  "vaults, picked below. Click or drag: from the middle of a dome out "
+												  "to its radius, from one end of a colonnade, arch or light strip to "
+												  "the other, from one corner of a roof or vault to the other. A piece "
+												  "stands on its deck's floor level: outside the hull that is the roof "
+												  "of the deck below, or the ground on deck 1. Click one of its points "
+												  "again, or right click, to take it away. They are hull parts, so they "
+												  "block, and they count against the face budget." },
 	};
 	const QStringList toolKeys = { "rooms", "doors", "innerWindows", "balconies", "openings", "shields", "shieldDoors", "ladders", "ceilingHatches",
 			"floorHatches", "windows", "groundParking",
 			"spaceParking", "stairs", "contrails", "weapons", "skylights", "spacecraftParking",
-			"rocketParking", "waterParking", "areas", "vehicleParking", "launchers", "recoveries", "props" };
+			"rocketParking", "waterParking", "areas", "vehicleParking", "launchers", "recoveries", "props", "pieces" };
 	for(int i = 0; i < tools.size(); ++i)
 	{
 		m_roomTool->addItem(tools.at(i).first, toolKeys.at(i));
@@ -1388,6 +1397,61 @@ QWidget* DesignerWindow::MakeRoomPage()
 	}
 	m_propRow->setVisible(false);
 	layout->addWidget(m_propRow);
+	m_pieceRow = new QWidget;
+	{
+		QFormLayout* f = new QFormLayout(m_pieceRow);
+		f->setContentsMargins(0, 0, 0, 0);
+		QComboBox* kind = new QComboBox;
+		for(const PieceKindInfo& k : PieceKinds())
+			kind->addItem(k.label, QString(k.kind));
+		QComboBox* shape = new QComboBox;
+		QComboBox* style = new QComboBox;
+		QSpinBox* paint = new QSpinBox;
+		paint->setRange(0, 99);
+		paint->setToolTip("The palette entry of the solid parts (columns, ribs, arches, roofs); 0 is the base coat. "
+						  "Count from the top of the Paint page's list, from 0.");
+		QSpinBox* tint = new QSpinBox;
+		tint->setRange(-1, 99);
+		tint->setSpecialValueText("its own");
+		tint->setValue(-1);
+		tint->setToolTip("The palette entry whose colour tints the glass, crystal or light; -1 is the piece's own "
+						 "(pale blue glass, cyan crystal, warm light).");
+		f->addRow("Piece", kind);
+		f->addRow("Shape", shape);
+		f->addRow("Style", style);
+		f->addRow("Paint entry", paint);
+		f->addRow("Tint entry", tint);
+		auto apply = [this, kind, shape, style, paint, tint]() {
+			m_view->SetPiece(kind->currentData().toString(), shape->currentData().toString(), style->currentData().toString(),
+					paint->value(), tint->value());
+		};
+		connect(kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [kind, shape, style, apply](int) {
+			const QString key = kind->currentData().toString();
+			const PieceKindInfo* info = FindPieceKind(key);
+			shape->blockSignals(true);
+			style->blockSignals(true);
+			shape->clear();
+			style->clear();
+			for(const QString& n : PieceShapes(key))
+				shape->addItem(n, n);
+			for(const QString& n : PieceStyles(key))
+				style->addItem(n, n);
+			shape->setEnabled(shape->count() > 0);
+			style->setEnabled(style->count() > 0);
+			shape->blockSignals(false);
+			style->blockSignals(false);
+			if(info)
+				kind->setToolTip(info->about);
+			apply();
+		});
+		connect(shape, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [apply](int) { apply(); });
+		connect(style, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [apply](int) { apply(); });
+		connect(paint, QOverload<int>::of(&QSpinBox::valueChanged), this, [apply](int) { apply(); });
+		connect(tint, QOverload<int>::of(&QSpinBox::valueChanged), this, [apply](int) { apply(); });
+		kind->currentIndexChanged(0);
+	}
+	m_pieceRow->setVisible(false);
+	layout->addWidget(m_pieceRow);
 	m_vehicleRow = new QWidget;
 	{
 		QFormLayout* f = new QFormLayout(m_vehicleRow);
@@ -4085,6 +4149,7 @@ void DesignerWindow::ApplyDrawMode()
 			{ "skylights", PlanView::SkylightMode }, { "spacecraftParking", PlanView::SpacecraftParkingMode },
 			{ "rocketParking", PlanView::RocketParkingMode },
 			{ "waterParking", PlanView::WaterParkingMode }, { "areas", PlanView::AreaMode }, { "props", PlanView::PropMode },
+			{ "pieces", PlanView::PieceMode },
 			{ "vehicleParking", PlanView::VehicleParkingMode },
 			{ "launchers", PlanView::LauncherMode }, { "recoveries", PlanView::RecoveryMode },
 			{ "ceilingHatches", PlanView::HatchMode }, { "floorHatches", PlanView::HatchMode } };
@@ -4104,6 +4169,7 @@ void DesignerWindow::ApplyDrawMode()
 		UpdateWindowHelp();
 		m_areaRow->setVisible(tool == "areas");
 		m_propRow->setVisible(tool == "props");
+		m_pieceRow->setVisible(tool == "pieces");
 		m_vehicleRow->setVisible(tool == "vehicleParking");
 	}
 		break;

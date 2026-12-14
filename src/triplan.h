@@ -395,6 +395,53 @@ struct PlanProp
 	bool	skip = false;
 };
 
+// Building pieces (the user, 2026-12-14; #24): bigger things placed like a
+// prop or a roof shape, built as hull parts so that the game takes them
+// outside the hull (a mesh part there is refused). 'kind':
+//
+//  * "dome": glass over the point x,y, 'size' cells in radius; 'shape'
+//    "full" (a hemisphere), "half" (half as high) or "saucer" (a flat disc);
+//    'style' "solid" (a glass shell) or "lattice" (the same with iron ribs);
+//  * "spire": a slim translucent needle, self-lit, on the point x,y with a
+//    foot 'size' cells in radius and 'height' feet high;
+//  * "crystal": shards of translucent self-lit crystal leaning from the point
+//    x,y, 'size' cells across and up to 'height' feet high; 'shape'
+//    "cluster" (standing on the ground) or "floating" (hung over it);
+//  * "column": one column at x,y; "colonnade": columns with a beam on top,
+//    'shape' "row" from x,y to x2,y2 or "ring" round x,y at 'size' cells,
+//    'spacing' cells apart;
+//  * "arch": from x,y to x2,y2, 'shape' "single" (one arch across, as over a
+//    doorway or freestanding) or "row" (an arcade of arches 'spacing' cells
+//    wide); 'style' "round" or "pointed"; 'height' to the crown;
+//  * "roof": over the rectangle x,y to x2,y2, 'shape' "pitched", "hipped" or
+//    "mansard", 'height' feet of rise;
+//  * "frame": a glass barrel vault over the rectangle x,y to x2,y2 with iron
+//    ribs 'spacing' cells apart, 'height' feet of rise;
+//  * "strip": a strip of light from x,y to x2,y2, 'height' feet above the
+//    ground.
+//
+// x, y, x2 and y2 are in cells (fractions allowed), on 'deck' as a prop's.
+// 'paint' is the palette entry of the structure (columns, ribs, roofs, arches;
+// 0 is the base coat); 'tint' the palette entry whose colour tints the glass,
+// crystal or light (-1 for the piece's own). A size, height, spacing or
+// thickness of 0 is the kind's own default (PieceDefaults).
+struct PlanPiece
+{
+	int		deck = 0;
+	QString	kind;
+	QString	shape;
+	QString	style;
+	double	x = 0, y = 0;
+	double	x2 = 0, y2 = 0;
+	double	size = 0;			// Cells.
+	double	height = 0;			// Feet.
+	double	spacing = 0;		// Cells.
+	double	thick = 0;			// Feet: the radius of a column, the width of a rib, the eave of a roof.
+	int		paint = 0;
+	int		tint = -1;
+	bool	skip = false;
+};
+
 // An emitter on the hull, put in from a hull triangle of a deck (seen from
 // above, it stands at mid-deck height over the triangle's middle):
 //
@@ -757,6 +804,7 @@ public:
 	QList<PlanParking>	parking;
 	QList<PlanArea>		areas;			// Building mode.
 	QList<PlanProp>		props;			// Building mode.
+	QList<PlanPiece>	pieces;			// Domes, spires, columns, arches, roofs and the like (#24).
 	QList<PlanEmitter>	emitters;
 	QList<PlanPaint>	palette;		// Entry 0 is the base coat.
 	// Images laid over the finished hull (decal.h), in the blueprint's feet.

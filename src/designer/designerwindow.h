@@ -461,6 +461,7 @@ private:
 	bool			m_hasShelvedBrief = false;
 	QString			m_importBuilding;		// A building template while a model is imported as a building.
 	QWidget*		m_propRow = 0;
+	QWidget*		m_pieceRow = 0;
 	QWidget*		m_vehicleRow = 0;	// The vehicle a generic vehicle spot is for.
 	QList<QComboBox*>	m_textureBoxes;	// Every box that picks a library texture.
 	QGroupBox*		m_buildingBox = 0;

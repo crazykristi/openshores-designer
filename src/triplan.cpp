@@ -209,6 +209,13 @@ void TriPlan::Resize(int width, int depth)
 		pr.x += ox;
 		pr.y += oy;
 	}
+	for(PlanPiece& pc : pieces)
+	{
+		pc.x += ox;
+		pc.y += oy;
+		pc.x2 += ox;
+		pc.y2 += oy;
+	}
 	for(PlanBerth& b : berths)
 	{
 		b.x += ox;
@@ -269,6 +276,8 @@ void TriPlan::AddDeck(bool below)
 				++a.deck;
 		for(PlanProp& pr : props)
 			++pr.deck;
+		for(PlanPiece& pc : pieces)
+			++pc.deck;
 		for(PlanBerth& b : berths)
 			++b.deck;
 		for(PlanPad& pad : pads)
@@ -408,6 +417,7 @@ int TriPlan::CopyDeck(int deck, int times, bool withRooms)
 				}
 		}
 		InsertDeckCopy(props, from, at, withRooms);
+		InsertDeckCopy(pieces, from, at, withRooms);
 		InsertDeckCopy(berths, from, at, withRooms);
 		InsertDeckCopy(pads, from, at, withRooms);
 		InsertDeckCopy(paths, from, at, withRooms);
@@ -602,6 +612,7 @@ void TriPlan::RemoveDeck(int deck)
 			a.deck = deck == 0 ? 1 : 0;
 	DropDeck(areas, deck);
 	DropDeck(props, deck);
+	DropDeck(pieces, deck);
 	DropDeck(berths, deck);
 	DropDeck(pads, deck);
 	DropDeck(paths, deck);
@@ -1363,6 +1374,15 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 			pr.x = foreAft ? m_width - pr.x : pr.x;
 			pr.y = my ? m_depth - pr.y : pr.y;
 		}
+	for(PlanPiece& pc : pieces)
+		if(flipped(pc.deck))
+		{
+			pc.deck = newDeck(pc.deck);
+			pc.x = foreAft ? m_width - pc.x : pc.x;
+			pc.y = my ? m_depth - pc.y : pc.y;
+			pc.x2 = foreAft ? m_width - pc.x2 : pc.x2;
+			pc.y2 = my ? m_depth - pc.y2 : pc.y2;
+		}
 	for(PlanStation& st : stations)
 		if(flipped(st.deck))
 		{
@@ -1633,6 +1653,15 @@ int TriPlan::Rotate(bool clockwise, int deck, bool* grew)
 			pr.x = q.x();
 			pr.y = q.y();
 		}
+	for(PlanPiece& pc : pieces)
+		if(turned(pc.deck))
+		{
+			const QPointF q = point(pc.x, pc.y), q2 = point(pc.x2, pc.y2);
+			pc.x = q.x();
+			pc.y = q.y();
+			pc.x2 = q2.x();
+			pc.y2 = q2.y();
+		}
 	for(PlanStation& st : stations)
 		if(turned(st.deck))
 		{
@@ -1854,6 +1883,7 @@ TriPlan TriPlan::ForBuild() const
 	DropSkipped(plan.parking);
 	DropSkipped(plan.areas);
 	DropSkipped(plan.props);
+	DropSkipped(plan.pieces);
 	DropSkipped(plan.emitters);
 	DropSkipped(plan.stations);
 	DropSkipped(plan.berths);
@@ -2607,6 +2637,44 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 	}
 	if(!propArray.isEmpty())
 		root["props"] = propArray;
+	if(!pieces.isEmpty())
+	{
+		auto round3 = [](double v) { return qRound(v * 1000) / 1000.0; };
+		QJsonArray pieceArray;
+		for(const PlanPiece& pc : pieces)
+		{
+			QJsonObject o;
+			o["deck"] = pc.deck;
+			o["kind"] = pc.kind;
+			if(!pc.shape.isEmpty())
+				o["shape"] = pc.shape;
+			if(!pc.style.isEmpty())
+				o["style"] = pc.style;
+			o["x"] = round3(pc.x);
+			o["y"] = round3(pc.y);
+			if(pc.x2 != 0 || pc.y2 != 0)
+			{
+				o["x2"] = round3(pc.x2);
+				o["y2"] = round3(pc.y2);
+			}
+			if(pc.size != 0)
+				o["size"] = round3(pc.size);
+			if(pc.height != 0)
+				o["height"] = round3(pc.height);
+			if(pc.spacing != 0)
+				o["spacing"] = round3(pc.spacing);
+			if(pc.thick != 0)
+				o["thick"] = round3(pc.thick);
+			if(pc.paint != 0)
+				o["paint"] = pc.paint;
+			if(pc.tint >= 0)
+				o["tint"] = pc.tint;
+			if(pc.skip)
+				o["skip"] = true;
+			pieceArray << o;
+		}
+		root["pieces"] = pieceArray;
+	}
 
 	QJsonArray stairArray;
 	for(const PlanStair& st : stairs)
@@ -3171,6 +3239,29 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		pr.kind = o["kind"].toString();
 		pr.skip = o["skip"].toBool();
 		plan.props << pr;
+	}
+	plan.pieces.clear();
+	for(const QJsonValue& v : root["pieces"].toArray())
+	{
+		const QJsonObject o = v.toObject();
+		PlanPiece pc;
+		pc.deck = o["deck"].toInt();
+		pc.kind = o["kind"].toString();
+		pc.shape = o["shape"].toString();
+		pc.style = o["style"].toString();
+		pc.x = o["x"].toDouble();
+		pc.y = o["y"].toDouble();
+		pc.x2 = o["x2"].toDouble();
+		pc.y2 = o["y2"].toDouble();
+		pc.size = o["size"].toDouble();
+		pc.height = o["height"].toDouble();
+		pc.spacing = o["spacing"].toDouble();
+		pc.thick = o["thick"].toDouble();
+		pc.paint = o["paint"].toInt();
+		pc.tint = o.contains("tint") ? o["tint"].toInt() : -1;
+		pc.skip = o["skip"].toBool();
+		if(!pc.kind.isEmpty())
+			plan.pieces << pc;
 	}
 	plan.stairs.clear();
 	for(const QJsonValue& v : root["stairs"].toArray())

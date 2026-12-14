@@ -8,6 +8,7 @@
 #include "plangen.h"
 #include "styleguide.h"
 #include "proctex.h"
+#include "pieces.h"
 
 #include <QFile>
 #include <QHash>
@@ -376,6 +377,44 @@ QJsonArray PlanToolDefinitions()
 					  "off (set_settings). Ships and buildings.", p, { "deck", "x", "sizeX", "sizeY" });
 	}
 	{
+		QStringList kinds;
+		QString about;
+		for(const PieceKindInfo& k : PieceKinds())
+		{
+			kinds << k.kind;
+			about += QString(" %1 (shapes: %2; styles: %3): %4").arg(k.kind, *k.shapes ? k.shapes : "none",
+					*k.styles ? k.styles : "none", k.about);
+		}
+		QJsonObject p;
+		p["kind"] = Choice(kinds, "What to put in.");
+		p["deck"] = DeckProp("The deck it stands on: on that deck's floor level, which outside the hull is the roof of the "
+							 "deck below (or the ground on deck 1). A thing on top of the highest roof goes on a deck above "
+							 "it with nothing drawn (add_deck).");
+		p["shape"] = Prop("string", "The kind's shape (see the kind); its first one if left out.");
+		p["style"] = Prop("string", "The kind's style (see the kind); its first one if left out.");
+		p["x"] = Prop("number", "Cells along the grid (fractions allowed): the point, or the first end or corner (x, y as "
+					  "for corners; the middle of cell 3,4 is 3.5,4.5).");
+		p["y"] = Prop("number", "Cells across the grid: the point, or the first end or corner.");
+		p["x2"] = Prop("number", "The other end or corner, for the kinds with a line (colonnade row, arch, strip) or "
+					   "a rectangle (roof, frame).");
+		p["y2"] = Prop("number", "The other end or corner.");
+		p["size"] = Prop("number", "Cells: the radius of a dome, the foot of a spire, how far across a crystal cluster "
+						 "is, the radius of a colonnade ring. A default if left out.");
+		p["height"] = Prop("number", "Feet: of a spire, a crystal, a column, to the crown of an arch, the rise of a roof "
+						   "or vault, above the ground for a light strip. A default if left out.");
+		p["spacing"] = Prop("number", "Cells between columns, between ribs, or the width of an arch in a row.");
+		p["thickness"] = Prop("number", "Feet: a column's radius, a rib's or arch's width, a roof's eave, a strip's "
+							   "half width, the glass of a dome.");
+		p["paint"] = Prop("integer", "The palette entry of the solid parts (columns, ribs, arches, roofs); 0 is the base coat.");
+		p["tint"] = Prop("integer", "The palette entry whose colour tints the glass, crystal or light; the piece's own if left out.");
+		tools << Tool("add_piece", "Puts a building piece (experimental) on a deck: a glass dome, a spire or crystal "
+					  "shards, columns, arches, a roof shape, a glass vault with iron ribs, or a light strip. All are "
+					  "hull parts (the game takes no other part outside the hull), so they block, and count against "
+					  "the face budget (a third of it at most; the build thins the pieces, then the hull, to fit). "
+					  "Domes, vaults, spires, crystals and strips are translucent or softly lit and never flash. Ships "
+					  "and buildings. Take them away with remove_items what=pieces." + about, p, { "kind", "deck", "x", "y" });
+	}
+	{
 		QJsonObject p;
 		p["deck"] = DeckProp("The deck of the first end.");
 		p["x"] = Prop("integer", "The first end: a grid corner, 0 to the grid's width (corner x is the aft edge of cell x).");
@@ -665,9 +704,10 @@ QJsonArray PlanToolDefinitions()
 	{
 		QJsonObject p;
 		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "parking",
-						   "weapons" }, "What to take away.");
+						   "weapons", "pieces" }, "What to take away.");
 		p["room"] = Prop("string", "Only those in or on the walls of this room.");
 		p["deck"] = DeckProp("Only those on this deck, from 1 at the bottom (every deck if left out).");
+		p["kind"] = Prop("string", "pieces only: only this kind of piece (dome, spire, ...).");
 		tools << Tool("remove_items", "Takes doors, windows, ladders, hatches, straight lines, stairs, stations or berths away.", p, { "what" });
 	}
 	{
@@ -1145,6 +1185,11 @@ QString PlanSummary(const TriPlan& plan)
 		if(a.kind == "walkway" || a.kind == "walkway_railed")
 			out << QString("Walkway%1: deck %2, x %3-%4, y %5-%6").arg(a.kind == "walkway_railed" ? " with railings" : "")
 					.arg(a.deck + 1).arg(a.cx0).arg(a.cx1 - 1).arg(a.cy0).arg(a.cy1 - 1);
+	for(const PlanPiece& pc : plan.pieces)
+		out << QString("Piece: %1%2%3 on deck %4 at %5,%6%7%8").arg(pc.kind).arg(pc.shape.isEmpty() ? QString() : ", " + pc.shape)
+				.arg(pc.style.isEmpty() ? QString() : ", " + pc.style).arg(pc.deck + 1).arg(pc.x).arg(pc.y)
+				.arg(pc.x2 != 0 || pc.y2 != 0 ? QString(" to %1,%2").arg(pc.x2).arg(pc.y2) : QString())
+				.arg(pc.skip ? " (left out of the build)" : QString());
 	out << QString("Roofs are walkways: %1").arg(plan.roofsWalkable ? "yes, where people get onto them" : "no");
 	out << QString("Doors: %1").arg(plan.doorTex == -1 ? "pictures" : plan.doorTex == -2 ? "plain"
 			: QString("texture %1").arg(plan.doorTex));
@@ -1667,6 +1712,46 @@ PlanToolResult AddLabel(TriPlan& plan, const QJsonObject& args)
 	res.deck = label.deck;
 	res.text = QString("Put the sign \"%1\" on deck %2 by cell %3,%4 (on the nearest free wall of its room when built).")
 			.arg(text).arg(label.deck + 1).arg(label.cx).arg(label.cy);
+	return res;
+}
+
+// A building piece (TriPlan::pieces), see pieces.h.
+PlanToolResult AddPiece(TriPlan& plan, const QJsonObject& args)
+{
+	PlanPiece p;
+	p.kind = StrArg(args, "kind");
+	p.deck = DeckArg(plan, args);
+	p.shape = StrArg(args, "shape");
+	p.style = StrArg(args, "style");
+	p.x = NumArg(args, "x", 0);
+	p.y = NumArg(args, "y", 0);
+	p.x2 = NumArg(args, "x2", 0);
+	p.y2 = NumArg(args, "y2", 0);
+	p.size = NumArg(args, "size", 0);
+	p.height = NumArg(args, "height", 0);
+	p.spacing = NumArg(args, "spacing", 0);
+	p.thick = NumArg(args, "thickness", 0);
+	p.paint = IntArg(args, "paint", 0);
+	p.tint = Has(args, "tint") ? IntArg(args, "tint", -1) : -1;
+	if(p.paint < 0 || p.paint >= plan.palette.size())
+		throw Fail{ QString("paint is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
+	if(p.tint >= plan.palette.size())
+		throw Fail{ QString("tint is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
+	const QString why = PieceProblem(plan, p);
+	if(!why.isEmpty())
+		throw Fail{ why + "." };
+	if(p.x < 0 || p.y < 0 || p.x > plan.Width() || p.y > plan.Depth())
+		throw Fail{ QString("x and y are cells of the grid (0 to %1, 0 to %2).").arg(plan.Width()).arg(plan.Depth()) };
+	const PlanPiece f = PieceFilled(plan, p);
+	plan.pieces << f;
+	PlanToolResult res;
+	res.changed = true;
+	res.deck = p.deck;
+	res.text = QString("A %1%2%3 on deck %4 at %5,%6%7 (%8 faces at full detail; the build thins pieces to fit the face budget).")
+			.arg(f.kind).arg(f.shape.isEmpty() ? QString() : ", " + f.shape).arg(f.style.isEmpty() ? QString() : ", " + f.style)
+			.arg(f.deck + 1).arg(f.x).arg(f.y).arg(PiecePickOf(f) == PickLine || PiecePickOf(f) == PickRect
+					? QString(" to %1,%2").arg(f.x2).arg(f.y2) : QString())
+			.arg(MakePiece(plan, f, 0, 2).Count());
 	return res;
 }
 
@@ -2812,8 +2897,12 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 		removed = Sweep<PlanEmitter>(plan.emitters, [&](const PlanEmitter& e) {
 			return e.weapon && !e.marking && (deck < 0 || e.deck == deck) && room == -2;
 		});
+	else if(what == "pieces")
+		removed = Sweep<PlanPiece>(plan.pieces, [&](const PlanPiece& p) {
+			return (deck < 0 || p.deck == deck) && room == -2 && (!Has(args, "kind") || p.kind == StrArg(args, "kind"));
+		});
 	else
-		throw Fail{ "what is doors, windows, ladders, hatches, lines, stairs, stations, berths, pads, parking or weapons." };
+		throw Fail{ "what is doors, windows, ladders, hatches, lines, stairs, stations, berths, pads, parking, weapons or pieces." };
 	PlanToolResult res;
 	res.changed = removed > 0;
 	res.hullChanged = res.changed && what == "lines";		// The hull follows the lines.
@@ -3675,6 +3764,8 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 			res = AddWindow(plan, args);
 		else if(name == "add_label")
 			res = AddLabel(plan, args);
+		else if(name == "add_piece")
+			res = AddPiece(plan, args);
 		else if(name == "connect_decks")
 			res = ConnectDecks(plan, args);
 		else if(name == "add_hatch")

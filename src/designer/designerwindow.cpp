@@ -9,6 +9,8 @@
 #include "effects.h"
 #include "folders.h"
 #include "texturepreview.h"
+#include "windowhelp.h"
+#include <QMouseEvent>
 #include "texcompressdialog.h"
 #include "texcompress.h"
 #include "updater.h"
@@ -1198,6 +1200,9 @@ QWidget* DesignerWindow::MakeRoomPage()
 						   "triangle of the first cell on the side they climb towards. On the deck above, the cells "
 						   "over them and the cell they come out on have to be in one room."));
 	m_roomTool = new QComboBox;
+	// The longest tool name must not make the whole panel wider than its box.
+	m_roomTool->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	m_roomTool->setMinimumContentsLength(20);
 	// Each tool has a key (Qt::UserRole) that ApplyDrawMode goes by.
 	const QList<QPair<QString, QString> > tools = {
 		{ "Draw rooms", "The left button paints the triangles of the room picked in the list below; the right "
@@ -1299,6 +1304,12 @@ QWidget* DesignerWindow::MakeRoomPage()
 	}
 	m_roomTool->setToolTip("What the mouse puts on the plan. Hover over a choice in the list for how it works.");
 	layout->addWidget(m_roomTool);
+	// What the wall tools do, in a line or two, shown while the tool is picked.
+	m_toolInfo = new QLabel;
+	m_toolInfo->setWordWrap(true);
+	m_toolInfo->setMaximumWidth(350);		// The panel is wider than its box at the usual window size.
+	m_toolInfo->setVisible(false);
+	layout->addWidget(m_toolInfo);
 	m_emitterRow = new QWidget;
 	{
 		QFormLayout* emitterForm = new QFormLayout(m_emitterRow);
@@ -1423,9 +1434,24 @@ QWidget* DesignerWindow::MakeRoomPage()
 									  "outside nothing shows. Anything between the room's wall and the hull that is drawn "
 									  "from inside, such as another room's floor or ceiling or a part of odd shape, stands "
 									  "in the view.");
+		m_wallWindowStyle->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		m_wallWindowStyle->setMinimumContentsLength(18);
 		winForm->addRow("Glass", m_wallWindowStyle);
+		// What the choice does, under it: a cut through wall and hull, and the words.
+		QVBoxLayout* helpRow = new QVBoxLayout;
+		m_windowDiagram = new WindowDiagram;
+		m_windowDiagram->setFixedSize(150, 150);
+		m_windowInfo = new QLabel;
+		m_windowInfo->setWordWrap(true);
+		m_windowInfo->setMaximumWidth(350);
+		m_windowInfo->setTextFormat(Qt::RichText);
+		m_windowInfo->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+		helpRow->addWidget(m_windowDiagram, 0, Qt::AlignLeft);
+		helpRow->addWidget(m_windowInfo);
+		winForm->addRow(helpRow);
 		connect(m_wallWindowStyle, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 			m_view->SetWindowStyle(m_wallWindowStyle->currentData().toString());
+			UpdateWindowHelp();
 		});
 	}
 	m_wallWindowRow->setVisible(false);
@@ -1448,8 +1474,20 @@ QWidget* DesignerWindow::MakeRoomPage()
 									"sill up, its sides too, and the room's walls there are open above the sill, so "
 									"the pilot sees out all round. Drawn filled.");
 		skyForm->addRow("Glass", m_skylightShape);
+		QVBoxLayout* helpRow = new QVBoxLayout;
+		m_skylightDiagram = new WindowDiagram;
+		m_skylightDiagram->setFixedSize(150, 150);
+		m_skylightInfo = new QLabel;
+		m_skylightInfo->setWordWrap(true);
+		m_skylightInfo->setMaximumWidth(350);
+		m_skylightInfo->setTextFormat(Qt::RichText);
+		m_skylightInfo->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+		helpRow->addWidget(m_skylightDiagram, 0, Qt::AlignLeft);
+		helpRow->addWidget(m_skylightInfo);
+		skyForm->addRow(helpRow);
 		connect(m_skylightShape, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 			m_view->SetSkylightShape(m_skylightShape->currentData().toString());
+			UpdateWindowHelp();
 		});
 	}
 	m_skylightRow->setVisible(false);
@@ -1734,6 +1772,12 @@ QWidget* DesignerWindow::MakeRoomPage()
 			"exactly, but a model's thinned hull has big odd faces, which can stand in the view.");
 	windowForm->addRow("Hull window glass", m_hullWindowGlass);
 	connect(m_hullWindowGlass, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+	// What each choice does, under it; it follows the choice.
+	m_hullWindowInfo = new QLabel;
+	m_hullWindowInfo->setWordWrap(true);
+	m_hullWindowInfo->setMaximumWidth(350);		// The panel is wider than its box at the usual window size.
+	m_hullWindowInfo->setTextFormat(Qt::RichText);
+	windowForm->addRow(m_hullWindowInfo);
 	m_windowLining = new QCheckBox("Line the hull seen from inside through windows");
 	m_windowLining->setToolTip("The game does not draw the hull from inside, so the sky shows through it where it is "
 			"seen through a window. On, each such face gets an inward copy (a mesh part, Window Lining). Off saves "
@@ -3875,6 +3919,7 @@ void DesignerWindow::RefreshAll()
 	m_hullWindows->setChecked(m_plan.windowStyle == "hull");
 	m_hullWindowGlass->setCurrentIndex(qMax(0, m_hullWindowGlass->findData(m_plan.hullWindowGlass)));
 	m_windowLining->setChecked(m_plan.windowLining);
+	UpdateWindowHelp();
 	m_shieldColourNow = m_plan.shieldColour;
 	m_shieldColour->setText(m_shieldColourNow.name());
 	m_shieldColour->setStyleSheet(QString("background-color: %1; color: %2").arg(m_shieldColourNow.name(),
@@ -4047,6 +4092,9 @@ void DesignerWindow::ApplyDrawMode()
 			RefillWeaponStations();
 		m_skylightRow->setVisible(tool == "skylights");
 		m_wallWindowRow->setVisible(tool == "windows");
+		m_toolInfo->setText(WallToolText(tool));
+		m_toolInfo->setVisible(!m_toolInfo->text().isEmpty());
+		UpdateWindowHelp();
 		m_areaRow->setVisible(tool == "areas");
 		m_propRow->setVisible(tool == "props");
 		m_vehicleRow->setVisible(tool == "vehicleParking");
@@ -5601,6 +5649,48 @@ void DesignerWindow::OnResize()
 	OnPlanChanged(true);
 }
 
+// The words and the cut-through pictures under the window choices: the Glass
+// of the window tool, the ceiling windows' glass and the Hull page's glass.
+// They say what the build does with the plan as it is now, so "as the ship"
+// shows what the Hull page makes of it.
+void DesignerWindow::ScriptRoomTool(const QString& tool, const QString& glass, const QPoint& hover)
+{
+	m_roomTool->setCurrentIndex(qMax(0, m_roomTool->findData(tool)));
+	const int g = m_wallWindowStyle->findData(glass);
+	if(g >= 0)
+		m_wallWindowStyle->setCurrentIndex(g);
+	const int sg = m_skylightShape->findData(glass);
+	if(sg >= 0)
+		m_skylightShape->setCurrentIndex(sg);
+	if(hover.x() >= 0)
+	{
+		QTimer::singleShot(1000, this, [this, hover]() {
+			QMouseEvent move(QEvent::MouseMove, QPointF(hover), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+			QApplication::sendEvent(m_view, &move);
+		});
+	}
+}
+
+void DesignerWindow::UpdateWindowHelp()
+{
+	if(!m_windowInfo || !m_skylightInfo || !m_hullWindowInfo)
+		return;
+	const QString chosen = m_wallWindowStyle->currentData().toString();
+	m_windowInfo->setText(WindowStyleText(m_plan, chosen));
+	m_windowDiagram->SetKey(WindowStyleKey(m_plan, chosen));
+	const QString shape = m_skylightShape->currentData().toString();
+	m_skylightInfo->setText(WindowStyleText(m_plan, shape, true));
+	m_skylightDiagram->SetKey(SkylightStyleKey(m_plan, shape));
+	const QString glass = m_hullWindowGlass->currentData().toString();
+	m_hullWindowInfo->setText((m_hullWindows->isChecked() ? QString()
+			: QString("<i>Only for windows that follow the hull: the box above is off, so they are cut with a frame "
+					  "unless the Rooms page's window tool says otherwise.</i><br>"))
+			+ WindowStyleText(m_plan, glass));
+	// A word-wrapped label in a nested layout is given too little height; ask for what its text needs.
+	for(QLabel* label : { m_windowInfo, m_skylightInfo, m_hullWindowInfo, m_toolInfo })
+		label->setMinimumHeight(label->heightForWidth(label->maximumWidth()) + 4);
+}
+
 void DesignerWindow::OnSettingsChanged()
 {
 	if(m_updating)
@@ -5654,6 +5744,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.windowStyle = m_hullWindows->isChecked() ? QString("hull") : QString();
 	m_plan.hullWindowGlass = m_hullWindowGlass->currentData().toString();
 	m_plan.windowLining = m_windowLining->isChecked();
+	UpdateWindowHelp();
 	m_plan.shieldColour = m_shieldColourNow;
 	m_plan.shieldOpacity = m_shieldOpacity->value() / 100.0;
 	m_plan.bridgeStyle = m_bridgeStyle->currentData().toString();

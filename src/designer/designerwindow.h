@@ -62,6 +62,8 @@ public:
 	~DesignerWindow();
 
 	bool	OpenPlan(const QString& fileName);
+	// For pictures (command line): pick a room tool, its glass, and put the mouse on the plan.
+	void	ScriptRoomTool(const QString& tool, const QString& glass, const QPoint& hover);
 	void	SetPlan(const TriPlan& plan);
 	// Shapes the hull now rather than after the pause, and waits for it.
 	void	ShapeNow();
@@ -196,6 +198,7 @@ private:
 	void		RefreshDecks();
 	void		RefreshTitle();
 	void		ApplyDrawMode();
+	void		UpdateWindowHelp();		// The words and pictures under the window choices.
 	// Flips the plan (TriPlan::Flip), or with 'deckOnly' the deck shown.
 	void		Flip(bool foreAft, bool portStarboard, bool upsideDown, bool deckOnly);
 	void		Rotate(bool clockwise, bool deckOnly);	// A quarter turn (TriPlan::Rotate).
@@ -362,6 +365,12 @@ private:
 	QComboBox*		m_weaponBay = 0;		// The fire control station (its bay) emitters fire for.
 	QWidget*		m_wallWindowRow = 0;	// Shown with the window tool.
 	QComboBox*		m_wallWindowStyle = 0;	// PlanDoor::style of windows put in.
+	class WindowDiagram*	m_windowDiagram = 0;	// A cut through wall and hull, for that choice.
+	QLabel*			m_windowInfo = 0;		// What that choice does, in words.
+	class WindowDiagram*	m_skylightDiagram = 0;
+	QLabel*			m_skylightInfo = 0;
+	QLabel*			m_hullWindowInfo = 0;	// What the Hull page's glass choice does.
+	QLabel*			m_toolInfo = 0;			// What the tool picked does (doors, windows between rooms, ...).
 	QWidget*		m_skylightRow = 0;		// Shown with the ceiling window tool.
 	QComboBox*		m_skylightShape = 0;
 	QCheckBox*		m_livery = 0;			// The colour picked is a livery colour.

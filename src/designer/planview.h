@@ -234,6 +234,16 @@ private:
 	bool	WindowEdgeAt(const QPointF& world, const TriRef& t, TriRef& w, int& we) const;
 	bool	WindowOuter(const TriRef& a, int edge) const;
 	void	DragWindow(const TriRef& w, int we);
+	// The window the mouse would put in (or take out): its edge, and what the
+	// run it would join comes to. m_winHoverEdge is -1 when there is none.
+	TriRef	m_winHoverTri;
+	int		m_winHoverEdge = -1;
+	bool	m_winHoverTaking = false;		// A window is there: a click takes it out.
+	void	UpdateWindowHover(const QPoint& pos);
+	// The wall run the hovered window would be one window with, as the build
+	// joins them: its ends, how many windows, whether the wall zigzags.
+	struct WindowJoin { QPointF from, to; int count = 1; bool zigzag = false; double length = 0; double chord = 0; };
+	WindowJoin	JoinedWindows(const TriRef& w, int we) const;
 	// A door being dragged along a wall into a row.
 	bool	m_doorDrag = false;
 	bool	m_doorMoved = false;

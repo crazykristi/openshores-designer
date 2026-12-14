@@ -8423,24 +8423,18 @@ static double SurfaceBelow(const AuScTriList& hullTris, double x, double y, doub
 	return best >= 0 && fromZ - best > 0 ? fromZ - best : 0.0;
 }
 
-// Building pieces (#24, pieces.h): domes, spires, crystals, columns, arches,
-// roofs, glass vaults and light strips, put on the shaped hull ('hullTris', plan
-// space like the rest) or the ground. Each one stands where people would stand
-// on its deck there (the hull's top under it, else the ground or the deck's
-// floor, as the walkways do). All of them are hull parts, in the group
-// "Piece", because the game takes no mesh part outside the hull.
-static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, PlanBuildReport& report)
+// Where people stand outdoors on a deck at plan point x, y (plan space): on
+// the hull's top under it, else the ground (a building's deck 1) or the deck's
+// floor, as the walkways do. For the building pieces and the signs on posts.
+static std::function<double(int, double, double)> OutdoorStandAt(const TriPlan& plan, const AuScTriList& hullTris)
 {
-	if(plan.pieces.isEmpty())
-		return;
-	const int lod = PieceLod(plan);
 	double hullBottom = 1e30;
 	for(const AuScTri& t : hullTris)
 		hullBottom = qMin(hullBottom, qMin(double(t.V0().z), qMin(double(t.V1().z), double(t.V2().z))));
 	if(hullBottom > 1e29)
 		hullBottom = 0;
 	const double skin = qMax(0.0, plan.skinFeet);
-	auto standAt = [&](int d, double x, double y) {
+	return [&plan, &hullTris, hullBottom, skin](int d, double x, double y) {
 		const double fromZ = plan.DeckFloor(d) + plan.deckFeet * 0.6;
 		const AuPoint from(x, y, fromZ), down(0, 0, -1);
 		double best = -1;
@@ -8454,11 +8448,39 @@ static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& 
 			return fromZ - best;
 		return (plan.IsBuilding() && d == 0) ? hullBottom : plan.DeckFloor(d) + skin;
 	};
+}
+
+// Building pieces (#24, pieces.h): domes, spires, crystals, columns, arches,
+// roofs, glass vaults and light strips, put on the shaped hull ('hullTris', plan
+// space like the rest) or the ground. Each one stands where people would stand
+// on its deck there (the hull's top under it, else the ground or the deck's
+// floor, as the walkways do). All of them are hull parts, in the group
+// "Piece", because the game takes no mesh part outside the hull.
+static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, PlanBuildReport& report)
+{
+	if(plan.pieces.isEmpty())
+		return;
+	const int lod = PieceLod(plan);
+	const auto standAt = OutdoorStandAt(plan, hullTris);
+	bool splitNow = false;		// PlanPiece::split: one hull part for each solid.
 	auto addPart = [&](AuScFaceList& faces, const std::function<void(AuScFace&)>& finish, const QString& group) {
 		if(faces.isEmpty())
 			return 0;
 		for(AuScFace* f : faces)
 			finish(*f);
+		if(splitNow)
+		{
+			int added = 0;
+			for(const AuScFaceList& solid : SplitSolids(faces))
+			{
+				AuScHull part;
+				part.AddFaces(solid);
+				part.SetGroupName(group);
+				if(part.IsValid() && design.Parts().AddPart(part))
+					added += int(solid.size());
+			}
+			return added;
+		}
 		AuScHull part;
 		part.AddFaces(faces);
 		part.SetGroupName(group);
@@ -8524,6 +8546,7 @@ static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& 
 		for(const QPointF& q : spots)
 			z = qMax(z, standAt(p.deck, q.x(), q.y()));
 		PieceFaces pf = MakePiece(plan, p, z, lod);
+		splitNow = p.split;
 		int n = addPart(pf.structure, [&](AuScFace& f) { ApplyPaint(f, plan, p.paint); }, "Piece");
 		for(const char* what : { "glass", "crystal", "light" })
 		{
@@ -10151,8 +10174,8 @@ static void AddPlanTrim(AuDesign& design, const TriPlan& plan, const QList<DeckR
 
 // Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
 // their pictures in a slot of their own.
-static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
-		PlanBuildReport& report)
+static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, const AuMatrix4x4& turn,
+		const AuPoint& shift, PlanBuildReport& report)
 {
 	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many"
 			&& plan.labels.isEmpty())
@@ -10163,7 +10186,7 @@ static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuMat
 		report.warnings << "Every texture slot is in use, so no direction signs or deck plans were added.";
 		return;
 	}
-	const WayfindingResult way = AddWayfinding(design, plan, turn, shift, slot);
+	const WayfindingResult way = AddWayfinding(design, plan, turn, shift, slot, OutdoorStandAt(plan, hullTris));
 	report.notes << way.notes;
 	if(way.atlas.isNull())
 		return;
@@ -13659,7 +13682,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			AuMatrix4x4 noTurn;
 			noTurn.LoadIdentity();
 			AddPlanTrim(*building, plan, deckRooms, noTurn, buildingMove, report);
-			AddPlanWayfinding(*building, plan, noTurn, buildingMove, report);
+			AddPlanWayfinding(*building, plan, hull.tris, noTurn, buildingMove, report);
 			AddPlanLights(*building, plan, noTurn, buildingMove, report);
 			if(plan.windowLining)
 				report.windowLining = SealWindowLeaks(*building, report.notes, report.canopyRooms);
@@ -13934,7 +13957,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 
 	// Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs.
 	AddPlanTrim(*design, plan, deckRooms, QuarterTurnToFore(), originShift, report);
-	AddPlanWayfinding(*design, plan, QuarterTurnToFore(), originShift, report);
+	AddPlanWayfinding(*design, plan, hull.tris, QuarterTurnToFore(), originShift, report);
 	AddPlanLights(*design, plan, QuarterTurnToFore(), originShift, report);
 
 	// The cuts for doors and windows add faces to the hull.

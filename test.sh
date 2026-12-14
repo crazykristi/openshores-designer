@@ -2032,6 +2032,54 @@ PY
 		grep -E 'Errors|Warning|Pieces|piece' "$WORK/plan/pieces.txt"; cat "$WORK/plan/pieces-bad.txt"
 		grep -E 'positive|wrong way [1-9]' "$WORK/plan/pieces.facing" | head -5
 	fi
+	# An arch snapped to a door (#24): it spans the doorway, wide doors too, the
+	# plan keeps what it needs; no door near means no arch; a split piece has a
+	# hull part for each solid; a sign on a post outdoors (a hull part, wound as
+	# the game wants).
+	PA="$WORK/plan/archdoor.json"
+	"$SHIPGEN" plan-tool "$PA" new_plan '{"kind":"building","sizeX":40,"sizeY":30,"decks":2,"cellFeet":5,"deckFeet":10}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_room '{"type":"Hall","label":"Hall","deck":1,"x":4,"y":18,"sizeX":12,"sizeY":8}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_door '{"from":"Hall","to":"outside","side":"starboard","width":2}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_piece '{"kind":"arch","deck":1,"x":9,"y":17,"door":"nearest"}' > "$WORK/plan/archdoor-a.txt" 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_piece '{"kind":"arch","deck":1,"x":0,"y":0,"door":0,"style":"pointed","split":true}' > "$WORK/plan/archdoor-b.txt" 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_piece '{"kind":"arch","deck":1,"x":30,"y":5,"door":"nearest"}' > "$WORK/plan/archdoor-bad.txt" 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_piece '{"kind":"dome","deck":1,"x":30,"y":5,"door":"nearest"}' > "$WORK/plan/archdoor-bad2.txt" 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_piece '{"kind":"arch","deck":1,"x":24,"y":5,"x2":27,"y2":5,"split":true}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PA" add_label '{"text":"CHECK 1|SIGN ON A POST","deck":1,"x":22,"y":12,"face":"E"}' > "$WORK/plan/archdoor-label.txt" 2>&1
+	"$SHIPGEN" build-plan "$PA" --out "$WORK/plan/archdoor.SoH" > "$WORK/plan/archdoor.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/plan/archdoor.SoH" > "$WORK/plan/archdoor.parts" 2>&1
+	"$SHIPGEN" facing-check "$WORK/plan/archdoor.SoH" > "$WORK/plan/archdoor.facing" 2>&1
+	if grep -q '^Errors (0):' "$WORK/plan/archdoor.txt" && grep -q 'no door near' "$WORK/plan/archdoor-bad.txt" &&
+			grep -q 'snaps to a door' "$WORK/plan/archdoor-bad2.txt" && grep -qE '^Pieces *: 3 ' "$WORK/plan/archdoor.txt" &&
+			grep -q ' 1 sign(s) of the plan.s own' "$WORK/plan/archdoor.txt" &&
+			[ "$(grep -c '\[Sign Post\]' "$WORK/plan/archdoor.parts")" = 2 ] &&
+			! grep -qE 'wound the wrong way [1-9]|signed volume.*\(positive' "$WORK/plan/archdoor.facing" &&
+			python3 - "$PA" "$WORK/plan/archdoor.parts" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ps = d['pieces']
+# The door is two cells wide, from x 9 to 11 on the wall line y 18: both arches span it with
+# their piers just outside (a cell is 5 feet: the opening is 9 feet, the piers 0.9).
+for p in ps[:2]:
+    assert p['kind'] == 'arch' and p['shape'] == 'single' and p['y'] == 18 and p['y2'] == 18, p
+    assert p['x'] < 9.0 and p['x2'] > 11.0 and p['x2'] - p['x'] < 2.6, p
+    assert p['height'] > 9.5, p
+assert ps[0]['x'] == ps[0]['x'] and abs((ps[0]['x'] + ps[0]['x2']) / 2 - 10.0) < 0.01, ps[0]
+assert ps[1]['style'] == 'pointed' and ps[1]['split'] and ps[1]['height'] > ps[0]['height'], ps[1]
+assert d['labels'][0]['face'] == 1
+# split: the second piece's solids are separate hull parts (an arch of a band and two piers).
+pieces = [l for l in open(sys.argv[2]) if '[Piece]' in l]
+assert len(pieces) >= 1 + 3 + 3 - 1, len(pieces)
+PY
+			then
+		pass=$((pass+1))
+		echo "  ok    an arch snaps to a door; split pieces; a sign on a post outdoors"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  arch snapped to a door / split / sign post"
+		grep -E 'Errors|Warning|Pieces|sign' "$WORK/plan/archdoor.txt"; cat "$WORK/plan/archdoor-a.txt" "$WORK/plan/archdoor-b.txt" "$WORK/plan/archdoor-bad.txt" "$WORK/plan/archdoor-bad2.txt" "$WORK/plan/archdoor-label.txt"
+		grep -E 'Piece|Sign' "$WORK/plan/archdoor.parts" | head; grep -E 'positive|wrong way [1-9]' "$WORK/plan/archdoor.facing" | head -5
+	fi
 	# Textures for the whole ship: every room and door without its own.
 	python3 - "$WORK/plan/example.json" "$WORK/plan/shiptex.json" <<'PY'
 import json, sys

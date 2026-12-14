@@ -26,6 +26,7 @@
 #include <QImage>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include "aumatrix4x4.h"
 
 class AuDesign;
@@ -45,9 +46,12 @@ struct WayfindingResult
 // Adds the panels as interior meshes. Plan space (feet, the plan's own
 // axes) goes to the design by turn.Project(p) + shift, as the build's other
 // interior parts do. 'slot' is the free texture slot the faces use; the
-// caller puts the atlas there.
+// caller puts the atlas there. 'standAt' gives the plan-space height where
+// people stand outdoors on a deck at plan point x, y (feet), for the signs of
+// the plan's own that stand on posts outside every room (PlanLabel::face);
+// without it the deck's floor is taken.
 WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
-		int slot);
+		int slot, const std::function<double(int, double, double)>& standAt = nullptr);
 
 // The atlas name in the palette.
 const char* WayfindingImageName();		// "wayfinding-1.png".

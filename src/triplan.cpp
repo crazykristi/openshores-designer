@@ -2548,6 +2548,8 @@ QJsonObject TriPlan::ToJson() const
 			o["x"] = l.cx;
 			o["y"] = l.cy;
 			o["text"] = l.text;
+			if(l.face >= 0)
+				o["face"] = l.face;
 			labelArray << o;
 		}
 		root["labels"] = labelArray;
@@ -2709,6 +2711,8 @@ QJsonObject TriPlan::ToJson() const
 				o["paint"] = pc.paint;
 			if(pc.tint >= 0)
 				o["tint"] = pc.tint;
+			if(pc.split)
+				o["split"] = true;
 			if(pc.skip)
 				o["skip"] = true;
 			pieceArray << o;
@@ -3206,6 +3210,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		l.cx = o["x"].toInt();
 		l.cy = o["y"].toInt();
 		l.text = o["text"].toString().trimmed();
+		l.face = o.contains("face") ? qBound(0, o["face"].toInt(), 3) : -1;
 		if(!l.text.isEmpty())
 			plan.labels << l;
 	}
@@ -3343,6 +3348,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		pc.thick = o["thick"].toDouble();
 		pc.paint = o["paint"].toInt();
 		pc.tint = o.contains("tint") ? o["tint"].toInt() : -1;
+		pc.split = o["split"].toBool();
 		pc.skip = o["skip"].toBool();
 		if(!pc.kind.isEmpty())
 			plan.pieces << pc;

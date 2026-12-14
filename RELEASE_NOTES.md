@@ -62,6 +62,26 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Arches snap to doors** (piece tool, "Snap arches to doors", on by
+  default): clicking an arch by a door fits it to that doorway: the arch takes
+  the door's width, its height and its place from the door, with its piers just
+  outside the opening so that nobody is blocked (wide doors and rows of doors
+  too). With the box off, or with no door near the click, the arch is dragged
+  out from one end to the other as before. The plan tool add_piece takes
+  `"door": 3` (a door's number) or `"door": "nearest"` (the door nearest x, y)
+  for an arch, and the piece keeps its ends and height, so the plan builds the
+  same afterwards.
+* **Signs outdoors**: a plan label (add_label) in a cell outside every room
+  stands on a post of its own there, a hull part a little larger than a wall
+  sign, looking the way `face` (S, E, N or W) says; it is read on the ground,
+  on a roof or a walkway beside a building piece.
+* **Pieces in separate parts**: a piece can be built with each of its solids
+  (the bands and piers of an arch, the ribs of a dome) in a hull part of its
+  own (add_piece `"split": true`), to compare with the usual one part.
+* **Acceptance test ships for the building pieces**: a small set of
+  blueprints with a numbered sign by each piece to check, saying what to look
+  for.
+
 * **Window methods explained** (Rooms page, "Place windows" and "Place
   ceiling windows"; Hull page, "Hull window glass"): under each Glass choice
   a small cross-section of wall, hull and glass and a short text say what

@@ -411,6 +411,12 @@ QJsonArray PlanToolDefinitions()
 							   "half width, the glass of a dome.");
 		p["paint"] = Prop("integer", "The palette entry of the solid parts (columns, ribs, arches, roofs); 0 is the base coat.");
 		p["tint"] = Prop("integer", "The palette entry whose colour tints the glass, crystal or light; the piece's own if left out.");
+		p["split"] = Prop("boolean", "Test ships: each solid of the piece (the bands and piers of an arch, the ribs of a dome) "
+						  "goes in a hull part of its own, instead of all the solids of one finish in one part.");
+		p["door"] = Prop("string", "Arches only: fit the arch to a door of that deck, so that it spans the doorway (its width, "
+						 "height and place come from the door; x2, y2, size and a missing height are worked out, and the "
+						 "piece keeps what it needs). A door's number (as in the plan's doors list, from 0), or \"nearest\" "
+						 "for the door nearest x, y (a point in cells).");
 		tools << Tool("add_piece", "Puts a building piece (experimental) on a deck: a glass dome, a spire or crystal "
 					  "shards, columns, arches, a roof shape, a glass vault with iron ribs, or a light strip. All are "
 					  "hull parts (the game takes no other part outside the hull), so they block, and count against "
@@ -518,8 +524,12 @@ QJsonArray PlanToolDefinitions()
 		p["deck"] = DeckProp("The deck.");
 		p["x"] = Prop("integer", "With y: the cell it goes by.");
 		p["y"] = Prop("integer", "With x: the cell it goes by.");
+		p["face"] = Choice({ "S", "E", "N", "W" }, "Outdoors only (the cell is not in a room): which way the sign looks, S to "
+						   "-y, E to +x, N to +y, W to -x. N if left out.");
 		tools << Tool("add_label", "Puts a sign with words of its own on the nearest free wall of a room, in the style "
-					  "of the direction signs: to name a place, or to point out what to look at on a test ship.", p, { "text" });
+					  "of the direction signs: to name a place, or to point out what to look at on a test ship. Given a "
+					  "cell outside every room (deck, x, y: the ground, a roof, a walkway), it stands on a post of its "
+					  "own there instead, a hull part a little larger than a wall sign, looking the way 'face' says.", p, { "text" });
 	}
 	{
 		QJsonObject p;
@@ -1712,6 +1722,13 @@ PlanToolResult AddLabel(TriPlan& plan, const QJsonObject& args)
 		label.cx = best.x();
 		label.cy = best.y();
 	}
+	if(Has(args, "face"))
+	{
+		const int face = QString("SENW").indexOf(StrArg(args, "face").left(1).toUpper());
+		if(face < 0)
+			throw Fail{ "face is S, E, N or W." };
+		label.face = face;
+	}
 	plan.labels << label;
 	PlanToolResult res;
 	res.changed = true;
@@ -1739,8 +1756,33 @@ PlanToolResult AddPiece(TriPlan& plan, const QJsonObject& args)
 	p.thick = NumArg(args, "thickness", 0);
 	p.paint = IntArg(args, "paint", 0);
 	p.tint = Has(args, "tint") ? IntArg(args, "tint", -1) : -1;
+	p.split = BoolArg(args, "split", false);
 	if(p.paint < 0 || p.paint >= plan.palette.size())
 		throw Fail{ QString("paint is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
+	if(Has(args, "door"))
+	{
+		// An arch over a door (SnapArchToDoor): its ends and height come from the door.
+		const QJsonValue dv = args["door"];
+		int index = -1;
+		if(dv.isDouble())
+			index = dv.toInt(-1);
+		else if(dv.isString() && dv.toString() != "nearest")
+		{
+			bool ok = false;
+			index = dv.toString().toInt(&ok);
+			if(!ok)
+				throw Fail{ "door is a door's number or \"nearest\"." };
+		}
+		else if(!dv.isString() && !dv.isBool())
+			throw Fail{ "door is a door's number or \"nearest\"." };
+		if(dv.isDouble() && (index < 0 || index >= plan.doors.size()))
+			throw Fail{ QString("door is a door's number, 0 to %1.").arg(plan.doors.size() - 1) };
+		if(index >= plan.doors.size())
+			throw Fail{ QString("door is a door's number, 0 to %1.").arg(plan.doors.size() - 1) };
+		QString why;
+		if(!SnapArchToDoor(plan, p, p.x, p.y, index, p.height > 0, &why))
+			throw Fail{ why + "." };
+	}
 	if(p.tint >= plan.palette.size())
 		throw Fail{ QString("tint is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
 	const QString why = PieceProblem(plan, p);

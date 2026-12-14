@@ -1570,6 +1570,32 @@ void PlanView::mousePressEvent(QMouseEvent* event)
 		PlanPiece probe;
 		probe.kind = m_pieceKind;
 		probe.shape = m_pieceShape;
+		// An arch by a door is fitted to its doorway at once.
+		if(m_snapArches && m_pieceKind == "arch")
+		{
+			PlanPiece fit;
+			fit.deck = m_deck;
+			fit.kind = m_pieceKind;
+			fit.style = m_pieceStyle;
+			fit.paint = m_piecePaint;
+			fit.tint = m_pieceTint;
+			if(SnapArchToDoor(*m_plan, fit, c.x(), c.y(), -1))
+			{
+				emit AboutToChange();
+				m_plan->pieces << PieceFilled(*m_plan, fit);
+				const double mid = m_plan->Depth() / 2.0;
+				if(m_mirror && qAbs((fit.y + fit.y2) / 2 - mid) > .3)
+				{
+					PlanPiece twin = m_plan->pieces.last();
+					twin.y = m_plan->Depth() - twin.y;
+					twin.y2 = m_plan->Depth() - twin.y2;
+					m_plan->pieces << twin;
+				}
+				emit PlanChanged(false);
+				update();
+				return;
+			}
+		}
 		m_pieceA = m_pieceB = PieceSnap(c, PiecePickOf(probe) == PickRect);
 		m_pieceDrag = true;
 		update();
@@ -3449,13 +3475,20 @@ void PlanView::PaintPieces(QPainter& p, double cellPixels)
 	{
 		const QPointF c = ToCells(m_hoverWorld);
 		const bool over = PieceAt(c) >= 0;
+		PlanPiece fit;
+		fit.deck = m_deck;
+		fit.kind = m_pieceKind;
+		fit.style = m_pieceStyle;
+		const bool snaps = !over && m_snapArches && m_pieceKind == "arch" && SnapArchToDoor(*m_plan, fit, c.x(), c.y(), -1);
+		if(snaps)
+			draw(fit, true);
 		p.setPen(QPen(over ? QColor(255, 160, 60) : QColor(90, 230, 120), 1.5));
 		p.setBrush(Qt::NoBrush);
 		p.drawEllipse(m_hoverWorld.isNull() ? QPointF() : ToScreen(m_hoverWorld), qMax(4.0, cellPixels * .4), qMax(4.0, cellPixels * .4));
 		p.setPen(over ? QColor(255, 160, 60) : QColor(90, 230, 120));
 		p.drawText(QRectF(ToScreen(m_hoverWorld).x() - 250, ToScreen(m_hoverWorld).y() + cellPixels * .6 + 8, 500, 20),
 				Qt::AlignHCenter | Qt::AlignTop, over ? "click takes this away"
-				: "click or drag to place (a piece's size is set by the drag)");
+				: snaps ? "click fits the arch to this door" : "click or drag to place (a piece's size is set by the drag)");
 	}
 }
 

@@ -47,6 +47,18 @@ PlanPiece	PieceFilled(const TriPlan& plan, PlanPiece piece);
 // length, a rectangle too small); empty when it can.
 QString		PieceProblem(const TriPlan& plan, const PlanPiece& piece);
 
+// Fits an arch to a doorway (#24): the arch spans the door's opening (its
+// width, its height and where it stands come from the door), its piers just
+// outside the opening so that nobody is blocked, its springing at the door's
+// top. The door is plan.doors[doorIndex], or with doorIndex -1 the passable
+// door of the arch's deck whose row's middle is nearest the point 'nearX',
+// 'nearY' (cells), at most about a cell and a half from it. Sets the arch's
+// deck, x, y, x2, y2, shape ("single") and height (its own height is kept
+// when 'keepHeight'); everything it needs is then in the piece itself, so the
+// plan builds the same afterwards. False, with 'why', when there is no door.
+bool		SnapArchToDoor(const TriPlan& plan, PlanPiece& arch, double nearX, double nearY, int doorIndex,
+					bool keepHeight = false, QString* why = 0, int* usedDoor = 0);
+
 // A piece's faces by what they are made of: the structure takes the piece's
 // palette paint; glass, crystal and light have a finish of their own (calm:
 // translucent, softly self-lit, no effects, nothing that flashes).
@@ -62,6 +74,13 @@ struct PieceFaces
 // The faces of one piece standing at 'zBase' (feet, plan space) in plan
 // space, at a level of detail 0 (lean) to 2 (full).
 PieceFaces	MakePiece(const TriPlan& plan, const PlanPiece& piece, double zBase, int lod);
+
+// A list of faces taken apart into its solids: the faces that share corners
+// stay together, so solids that were built through each other (ribs through
+// glass, the bands and piers of an arch) come out as separate lists. With
+// PlanPiece::split the build puts each in a hull part of its own, to tell what
+// the game does with overlapping solids in one part.
+QList<AuScFaceList>	SplitSolids(const AuScFaceList& faces);
 
 // The faces all the plan's pieces take at a level of detail.
 int			PieceFaceTotal(const TriPlan& plan, int lod);

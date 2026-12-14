@@ -188,6 +188,11 @@ struct PlanLabel
 	int		cx = 0;
 	int		cy = 0;
 	QString	text;
+	// Outdoors (the cell is not in a room, say by a building piece on a roof or
+	// the ground): the sign stands on a post of its own in that cell, as a
+	// hull part, and looks towards this side (a TriSide: TRI_E looks along +x);
+	// -1 for TRI_N.
+	int		face = -1;
 };
 
 // A door in the floor between a cell of one deck and the same cell of the
@@ -443,6 +448,10 @@ struct PlanPiece
 	double	thick = 0;			// Feet: the radius of a column, the width of a rib, the eave of a roof.
 	int		paint = 0;
 	int		tint = -1;
+	// The build puts each solid of the piece (as SplitSolids takes them apart) in
+	// a hull part of its own, not all of one finish together: for test ships
+	// that tell whether the game takes solids built through each other in one part.
+	bool	split = false;
 	bool	skip = false;
 };
 

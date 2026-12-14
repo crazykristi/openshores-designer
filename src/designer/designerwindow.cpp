@@ -1421,6 +1421,12 @@ QWidget* DesignerWindow::MakeRoomPage()
 		f->addRow("Style", style);
 		f->addRow("Paint entry", paint);
 		f->addRow("Tint entry", tint);
+		QCheckBox* snap = new QCheckBox("Snap arches to doors");
+		snap->setChecked(true);
+		snap->setToolTip("An arch put by a door is fitted to that doorway: its width, height and place come from the door. "
+						 "Off, or with no door near the click, an arch is dragged out from one end to the other.");
+		f->addRow(snap);
+		connect(snap, &QCheckBox::toggled, this, [this](bool on) { m_view->SetSnapArches(on); });
 		auto apply = [this, kind, shape, style, paint, tint]() {
 			m_view->SetPiece(kind->currentData().toString(), shape->currentData().toString(), style->currentData().toString(),
 					paint->value(), tint->value());

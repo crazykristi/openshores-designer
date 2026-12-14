@@ -1058,6 +1058,8 @@ struct Panel
 	double	planHalf = 1;
 	QPointF	marker;				// Where the reader stands, in plan space.
 	bool	holoPlane = false;	// A holographic display (#28): see-through, over an emitter on the wall.
+	bool	post = false;		// Outdoors: a hull part on a post, 'bottom' over the ground at 'groundZ' (plan space).
+	double	groundZ = 0;
 	int		picture = -1;		// Its picture.
 };
 
@@ -1069,7 +1071,8 @@ bool IsHallType(const QString& type)
 
 }	// namespace
 
-WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift, int slot)
+WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift, int slot,
+		const std::function<double(int, double, double)>& standAt)
 {
 	WayfindingResult result;
 	const bool holo = plan.holoDisplays == "few" || plan.holoDisplays == "many";
@@ -1565,23 +1568,6 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 	// each line, on the free wall of the room nearest the cell's middle.
 	for(const PlanLabel& label : plan.labels)
 	{
-		TriRef start;
-		bool found = false;
-		for(int k = 0; k < 4 && !found; ++k)
-		{
-			const TriRef t(label.deck, label.cx, label.cy, k);
-			if(plan.Valid(t) && plan.Room(t) >= 0 && walk.Node(t) >= 0)
-			{
-				start = t;
-				found = true;
-			}
-		}
-		if(!found)
-		{
-			result.notes << QString("Sign \"%1\": cell %2,%3 of deck %4 is not in a room; it was left out.")
-					.arg(label.text).arg(label.cx).arg(label.cy).arg(label.deck + 1);
-			continue;
-		}
 		// Lines of at most 18 letters, broken at spaces, at most five.
 		QStringList lines;
 		for(const QString& part : label.text.toUpper().split('|'))
@@ -1602,6 +1588,54 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		lines = lines.mid(0, 5);
 		if(lines.isEmpty())
 			continue;
+		TriRef start;
+		bool found = false;
+		for(int k = 0; k < 4 && !found; ++k)
+		{
+			const TriRef t(label.deck, label.cx, label.cy, k);
+			if(plan.Valid(t) && plan.Room(t) >= 0 && walk.Node(t) >= 0)
+			{
+				start = t;
+				found = true;
+			}
+		}
+		if(!found)
+		{
+			// Outdoors: a sign on a post of its own in the cell. It looks the way
+			// the label says (north when it does not), a third larger than a wall
+			// sign since it is read from further off.
+			bool anyRoom = false;
+			for(int k = 0; k < 4; ++k)
+			{
+				const TriRef t(label.deck, label.cx, label.cy, k);
+				anyRoom = anyRoom || (plan.Valid(t) && plan.Room(t) >= 0);
+			}
+			if(anyRoom || label.deck < 0 || label.deck >= plan.Decks() || label.cx < 0 || label.cy < 0 || label.cx >= plan.Width()
+					|| label.cy >= plan.Depth())
+			{
+				result.notes << QString("Sign \"%1\": cell %2,%3 of deck %4 is not a place a sign can stand; it was left out.")
+						.arg(label.text).arg(label.cx).arg(label.cy).arg(label.deck + 1);
+				continue;
+			}
+			const double scale = 2.2, w = signWidth * scale, rowH = rowFeet * scale;
+			static const QPointF faces[4] = { QPointF(0, -1), QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0) };
+			Panel panel;
+			for(const QString& line : lines)
+				panel.rows << atlas.Add(QString("label:%1").arg(line), [&] { return HeadingPicture(look, line); });
+			panel.spot.deck = label.deck;
+			panel.spot.mid = plan.CellCentre(label.cx, label.cy);
+			panel.spot.inward = faces[label.face >= 0 ? label.face : TRI_N];
+			panel.spot.width = w;
+			panel.post = true;
+			panel.groundZ = standAt ? standAt(label.deck, panel.spot.mid.x(), panel.spot.mid.y())
+					: plan.DeckFloor(label.deck) + plan.floorFeet / 2;
+			panel.height = rowH * lines.size();
+			panel.bottom = 3.2;
+			panel.off = 0;
+			panels << panel;
+			++result.labels;
+			continue;
+		}
 		const double clear = plan.deckFeet - plan.floorFeet;
 		const double height = rowFeet * lines.size();
 		const double bottom = qMax(3.6, qMin(5.0, clear - .4 - height));
@@ -1641,6 +1675,9 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		const bool seeThrough = look.holo || panel.holoPlane;
 		const AuPoint n = dirToDesign(s.inward), r3 = dirToDesign(right), up(0, 0, 1);
 		auto corner = [&](double x, double z, double out) {
+			if(panel.post)
+				return turn.Project(AuPoint(s.mid.x() + right.x() * x + s.inward.x() * out,
+						s.mid.y() + right.y() * x + s.inward.y() * out, panel.groundZ + z)) + shift;
 			return toDesign(s.deck, s.mid + right * x + s.inward * out, z);
 		};
 		AuScFaceList faces;
@@ -1746,6 +1783,32 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 						atlas.Uv(pic, .5, kRowH - .5), atlas.Uv(pic, kRowW - .5, kRowH - .5), atlas.Uv(pic, kRowW - .5, .5),
 						atlas.Uv(pic, .5, .5), true, .6f, .5f);
 			}
+		}
+		if(panel.post)
+		{
+			// Hull parts, the game takes no mesh part outside the hull: the sign
+			// (a closed box) and its post (another, behind it, from the ground up
+			// to the sign's top).
+			AuScHull sign;
+			sign.AddFaces(faces);
+			sign.SetGroupName("Sign Post");
+			AuScFaceList stand;
+			target = &stand;
+			const double pw = .11, pb = -.2, pf = -.01;
+			quad(corner(-pw, 0, pb), corner(pw, 0, pb), corner(pw, z1, pb), corner(-pw, z1, pb), n * -1, zero, zero, zero, zero, false, 1.f, 0.f);
+			quad(corner(-pw, 0, pf), corner(pw, 0, pf), corner(pw, z1, pf), corner(-pw, z1, pf), n, zero, zero, zero, zero, false, 1.f, 0.f);
+			quad(corner(-pw, 0, pb), corner(pw, 0, pb), corner(pw, 0, pf), corner(-pw, 0, pf), up * -1, zero, zero, zero, zero, false, 1.f, 0.f);
+			quad(corner(-pw, z1, pf), corner(pw, z1, pf), corner(pw, z1, pb), corner(-pw, z1, pb), up, zero, zero, zero, zero, false, 1.f, 0.f);
+			quad(corner(-pw, 0, pb), corner(-pw, 0, pf), corner(-pw, z1, pf), corner(-pw, z1, pb), r3 * -1, zero, zero, zero, zero, false, 1.f, 0.f);
+			quad(corner(pw, 0, pf), corner(pw, 0, pb), corner(pw, z1, pb), corner(pw, z1, pf), r3, zero, zero, zero, zero, false, 1.f, 0.f);
+			AuScHull postPart;
+			postPart.AddFaces(stand);
+			postPart.SetGroupName("Sign Post");
+			target = &faces;
+			design.Parts().AddPart(postPart);
+			if(sign.IsValid() && design.Parts().AddPart(sign))
+				++built;
+			continue;
 		}
 		AuScMesh mesh;
 		mesh.AddFaces(faces);

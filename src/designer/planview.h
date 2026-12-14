@@ -119,6 +119,10 @@ public:
 		m_pieceDrag = false;
 		update();
 	}
+	// Whether an arch snaps to the door it is put by (SnapArchToDoor): on, a click
+	// near a door fits the arch to that doorway; off, or with no door near, the
+	// arch is dragged out from one end to the other.
+	void	SetSnapArches(bool on) { m_snapArches = on; update(); }
 	void	SetParkingVehicle(const QString& key) { m_parkingVehicle = key; update(); }	// PlanVehicles' key.
 	void	SetMarking(int marking, double widthFeet) { m_marking = marking; m_markingFeet = widthFeet; }	// PlanEmitter::marking.
 
@@ -188,6 +192,7 @@ private:
 	QString		m_pieceKind = "dome", m_pieceShape, m_pieceStyle;
 	int			m_piecePaint = 0, m_pieceTint = -1;
 	bool		m_pieceDrag = false;
+	bool		m_snapArches = true;
 	QPointF		m_pieceA, m_pieceB;		// In cells.
 	QString		m_parkingVehicle = "SUV";
 	bool		m_areaDrag = false;

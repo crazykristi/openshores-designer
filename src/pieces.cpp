@@ -6,6 +6,11 @@
 
 #include <QLineF>
 #include <QPointF>
+#include <QHash>
+#include <QMap>
+#include <QSet>
+#include <QVector>
+#include <functional>
 #include <algorithm>
 #include <cmath>
 
@@ -666,6 +671,126 @@ PlanPiece PieceFilled(const TriPlan& plan, PlanPiece p)
 	return p;
 }
 
+bool SnapArchToDoor(const TriPlan& plan, PlanPiece& arch, double nearX, double nearY, int doorIndex, bool keepHeight,
+		QString* why, int* usedDoor)
+{
+	auto fail = [&](const QString& text) {
+		if(why)
+			*why = text;
+		return false;
+	};
+	if(arch.kind != "arch")
+		return fail("only an arch snaps to a door");
+	const int deck = doorIndex >= 0 && doorIndex < plan.doors.size() ? plan.doors.at(doorIndex).deck : arch.deck;
+	const QPointF here = plan.CellPointToWorld(nearX, nearY);
+	// The runs of joined doors on the deck (as the build cuts them), each by
+	// its first door's index, with its ends and middle.
+	struct Run { int first; QList<int> doors; QPointF a, b, mid; };
+	QList<Run> runs;
+	QSet<int> seen;
+	for(int i = 0; i < plan.doors.size(); ++i)
+	{
+		const PlanDoor& d = plan.doors.at(i);
+		if(seen.contains(i) || d.deck != deck || d.skip || !d.Passable())
+			continue;
+		Run run;
+		run.first = i;
+		QList<int> todo;
+		todo << i;
+		seen << i;
+		while(!todo.isEmpty())
+		{
+			const int j = todo.takeFirst();
+			run.doors << j;
+			for(int k = 0; k < plan.doors.size(); ++k)
+				if(!seen.contains(k) && !plan.doors.at(k).skip && plan.DoorsJoin(plan.doors.at(j), plan.doors.at(k)))
+				{
+					seen << k;
+					todo << k;
+				}
+		}
+		// The two ends furthest apart over every door's edge.
+		QList<QPointF> ends;
+		for(int j : run.doors)
+		{
+			QPointF e0, e1;
+			const PlanDoor& dj = plan.doors.at(j);
+			plan.EdgeEnds(TriRef(dj.deck, dj.cx, dj.cy, dj.side), 0, e0, e1);
+			ends << e0 << e1;
+		}
+		double best = -1;
+		for(const QPointF& p : ends)
+			for(const QPointF& q : ends)
+			{
+				const QPointF dd = p - q;
+				const double len = QPointF::dotProduct(dd, dd);
+				if(len > best)
+				{
+					best = len;
+					run.a = p;
+					run.b = q;
+				}
+			}
+		run.mid = (run.a + run.b) / 2;
+		runs << run;
+	}
+	int pick = -1;
+	double bestDist = 1e30;
+	for(int r = 0; r < runs.size(); ++r)
+	{
+		const Run& run = runs.at(r);
+		if(doorIndex >= 0 ? run.doors.contains(doorIndex) : true)
+		{
+			const QPointF dd = run.mid - here;
+			const double dist = std::sqrt(QPointF::dotProduct(dd, dd));
+			if(doorIndex >= 0 || (dist < bestDist && dist <= QLineF(run.a, run.b).length() / 2 + plan.cellFeet * 1.5))
+			{
+				bestDist = dist;
+				pick = r;
+				if(doorIndex >= 0)
+					break;
+			}
+		}
+	}
+	if(pick < 0)
+		return fail(doorIndex >= 0 ? QString("door %1 cannot be spanned (it is a window or a balcony, or left out)").arg(doorIndex)
+				: QString("there is no door near %1,%2 on deck %3").arg(nearX).arg(nearY).arg(deck + 1));
+	const Run& run = runs.at(pick);
+	// The opening as the build cuts it (planbuild.cpp): a run of one is a cell
+	// less half a foot (at most 10 feet) wide, a wider one the run less a foot;
+	// up to 8 feet over the floor, or the ceiling less half a foot for a wide one.
+	const double s = plan.cellFeet;
+	const bool bay = run.doors.size() > 1;
+	const double width = bay ? run.doors.size() * s - 1.0 : qMin(10.0, s - 0.5);
+	const double z0 = plan.floorFeet / 2, z1 = plan.deckFeet - plan.floorFeet / 2;
+	// The ground the arch stands on is a skin's thickness lower than the floor.
+	const double top = (bay ? z1 - 0.5 : z0 + qMin(8.0, z1 - z0 - 0.5)) + qMax(0.0, plan.skinFeet) + .1;
+	PlanPiece f = PieceFilled(plan, arch);
+	const bool pointed = f.style == "pointed";
+	const double pier = qMax(.3, f.thick) * .65;
+	const double span = width + 2 * pier + .1;
+	const double rise = pointed ? span * .866 : span / 2;
+	QPointF dir = run.b - run.a;
+	const double len = std::sqrt(QPointF::dotProduct(dir, dir));
+	if(len < 1e-6)
+		return fail("the door has no width");
+	dir /= len;
+	const QPointF e0 = run.mid - dir * (span / 2), e1 = run.mid + dir * (span / 2);
+	const QPointF c0 = (e0 - plan.CellPointToWorld(0, 0)) / s, c1 = (e1 - plan.CellPointToWorld(0, 0)) / s;
+	auto round3 = [](double v) { return qRound(v * 1000) / 1000.0; };
+	arch.deck = deck;
+	arch.shape = "single";
+	arch.x = round3(c0.x());
+	arch.y = round3(c0.y());
+	arch.x2 = round3(c1.x());
+	arch.y2 = round3(c1.y());
+	if(!keepHeight || arch.height <= 0)
+		arch.height = round3(top + .1 + rise);
+	if(usedDoor)
+		*usedDoor = run.first;
+	return true;
+}
+
 QString PieceProblem(const TriPlan& plan, const PlanPiece& raw)
 {
 	const PieceKindInfo* info = FindPieceKind(raw.kind);
@@ -762,6 +887,39 @@ PieceFaces MakePiece(const TriPlan& plan, const PlanPiece& raw, double zBase, in
 				p.thick, h, AuPoint(0, 0, 1), false));
 	}
 	return pf;
+}
+
+QList<AuScFaceList> SplitSolids(const AuScFaceList& faces)
+{
+	auto key = [](const AuPoint& p) {
+		return QString("%1,%2,%3").arg(qRound64(p.x * 1000)).arg(qRound64(p.y * 1000)).arg(qRound64(p.z * 1000));
+	};
+	QList<const AuScFace*> list;
+	for(const AuScFace* f : faces)
+		list << f;
+	QVector<int> parent(list.size());
+	for(int i = 0; i < parent.size(); ++i)
+		parent[i] = i;
+	std::function<int(int)> root = [&](int i) {
+		while(parent[i] != i)
+			i = parent[i] = parent[parent[i]];
+		return i;
+	};
+	QHash<QString, int> first;
+	for(int i = 0; i < list.size(); ++i)
+		for(int v = 0; v < list.at(i)->VertexCount(); ++v)
+		{
+			const QString k = key(list.at(i)->Vertex(v));
+			auto it = first.find(k);
+			if(it == first.end())
+				first.insert(k, i);
+			else
+				parent[root(i)] = root(it.value());
+		}
+	QMap<int, AuScFaceList> byRoot;
+	for(int i = 0; i < list.size(); ++i)
+		byRoot[root(i)].AddFace(*list.at(i));
+	return byRoot.values();
 }
 
 int PieceFaceTotal(const TriPlan& plan, int lod)

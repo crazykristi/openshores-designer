@@ -20,9 +20,27 @@
 
 #include <QStringList>
 #include "aumatrix4x4.h"
+#include "aupoint.h"
+#include "audit.h"
 
 class AuDesign;
+class AuScPart;
 class TriPlan;
+
+// What already stands in the rooms, to keep fittings and the room shapes
+// (interiortrim.h) off it: each part with its box, and its triangles once they
+// are wanted. Room meshes, voids, paths, barriers and decals are left out.
+struct Obstacle
+{
+	const AuScPart*	part = nullptr;
+	AuPoint			mn, mx;
+	bool			meshed = false;
+	SolidMesh		mesh;
+};
+QList<Obstacle>	RoomObstacles(const AuDesign& design);
+// True when something is in the box: a part's surface passes through it, or a
+// small part (a few feet across: a lamp, a machine) holds it.
+bool			ObstacleHit(QList<Obstacle>& obstacles, const AuPoint& mn, const AuPoint& mx);
 
 struct CeilingLightsResult
 {

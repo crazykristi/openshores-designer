@@ -1503,7 +1503,14 @@ QWidget* DesignerWindow::MakeRoomPage()
 	m_roomInteriorStyle->setToolTip("This room's interior style: drawn walls, floor and ceiling, and its ceiling "
 			"lights' colour. A texture picked above for a surface comes first.");
 	form->addRow("Style", m_roomInteriorStyle);
-	for(QComboBox* box : { m_roomWallTex, m_roomFloorTex, m_roomCeilingTex, m_roomInteriorStyle })
+	m_roomShapes = new QComboBox;
+	m_roomShapes->addItem("Same as the ship", QString());
+	m_roomShapes->addItem("On", QString("on"));
+	m_roomShapes->addItem("Off", QString("off"));
+	m_roomShapes->setToolTip("The room shapes of this room's interior style (corners, pipes, handles, trim), which "
+			"cost faces: as the ship has them, or on or off for this room.");
+	form->addRow("Room shapes", m_roomShapes);
+	for(QComboBox* box : { m_roomWallTex, m_roomFloorTex, m_roomCeilingTex, m_roomInteriorStyle, m_roomShapes })
 		connect(box, QOverload<int>::of(&QComboBox::activated), this, &DesignerWindow::OnRoomEdited);
 	m_carHeight = new QDoubleSpinBox;
 	m_carHeight->setRange(0, 60);
@@ -1801,6 +1808,12 @@ QWidget* DesignerWindow::MakeRoomPage()
 			"have a style of its own on the Rooms page.");
 	connect(m_shipInteriorStyle, QOverload<int>::of(&QComboBox::activated), this, [this](int) { OnSettingsChanged(); });
 	shipTexForm->addRow("Interior style", m_shipInteriorStyle);
+	m_shipShapes = new QCheckBox("Room shapes of the style");
+	m_shipShapes->setToolTip("Bevelled or rounded corners, pipes, handles, trim and light strips of the interior "
+			"style, as parts of their own. They cost faces (the build report counts them); a room can switch them "
+			"on or off for itself on the Rooms page.");
+	connect(m_shipShapes, &QCheckBox::toggled, this, &DesignerWindow::OnSettingsChanged);
+	shipTexForm->addRow("", m_shipShapes);
 	shipTexForm->addRow("Walls", m_shipWallTex);
 	shipTexForm->addRow("Floors", m_shipFloorTex);
 	shipTexForm->addRow("Ceilings", m_shipCeilingTex);
@@ -3064,7 +3077,7 @@ QWidget* DesignerWindow::MakeBuildPage()
 	m_bridgeStyle = new QComboBox;
 	for(const QPair<QString, QString>& style : BridgeStyles())
 		m_bridgeStyle->addItem(style.second, style.first);
-	m_bridgeStyle->setToolTip("How the stations look. Hazeron default: the game's swivel chairs. The others are "
+	m_bridgeStyle->setToolTip("How the stations look. Follow the interior style: the consoles that go with it (the game's swivel chairs with none). Hazeron default: the game's swivel chairs. The others are "
 			"integrated desks in curved rows with the captain behind them, the game's own screen built into each: "
 			"plain desks, or a console style with its own desk shape, colours and controls round the screen. "
 			"Try them in the game first.");
@@ -3871,6 +3884,7 @@ void DesignerWindow::RefreshAll()
 	m_shipCeilingTex->setCurrentIndex(qMax(0, m_shipCeilingTex->findData(m_plan.ceilingTex)));
 	m_shipDoorTex->setCurrentIndex(qMax(0, m_shipDoorTex->findData(m_plan.doorTex)));
 	m_shipInteriorStyle->setCurrentIndex(qMax(0, m_shipInteriorStyle->findData(m_plan.interiorStyle)));
+	m_shipShapes->setChecked(m_plan.interiorShapes);
 	m_flatWindows->setChecked(m_plan.flatWindows);
 	m_hullWindows->setChecked(m_plan.windowStyle == "hull");
 	m_hullWindowGlass->setCurrentIndex(qMax(0, m_hullWindowGlass->findData(m_plan.hullWindowGlass)));
@@ -3882,7 +3896,7 @@ void DesignerWindow::RefreshAll()
 	m_shieldOpacity->setValue(m_plan.shieldOpacity * 100.0);
 	m_bridgeStyle->setCurrentIndex(qMax(0, m_bridgeStyle->findData(m_plan.bridgeStyle)));
 	m_deskPosture->setCurrentIndex(m_plan.deskStanding ? 1 : 0);
-	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.bridgeStyle == "holographic");
+	m_consoleHolo->setChecked(m_plan.consoleHolo || m_plan.StationStyle() == "holographic");
 	m_statusDisplays->setChecked(m_plan.statusDisplays);
 	m_directionSigns->setChecked(m_plan.directionSigns);
 	m_volumeGrid->setChecked(m_plan.volumeGrid);
@@ -3897,9 +3911,9 @@ void DesignerWindow::RefreshAll()
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
-	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
-	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
-	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle) && m_plan.bridgeStyle != "holographic");
+	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
+	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
+	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()) && m_plan.StationStyle() != "holographic");
 	m_fighter->setChecked(m_plan.IsFighter());
 	m_planKind->setCurrentIndex(qMax(0, m_planKind->findData(m_plan.IsBuilding() ? "building" : m_plan.IsFighter()
 			? "fighter" : m_plan.station ? "station" : "ship")));
@@ -5650,6 +5664,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.ceilingTex = m_shipCeilingTex->currentData().toInt();
 	m_plan.doorTex = m_shipDoorTex->currentData().toInt();
 	m_plan.interiorStyle = m_shipInteriorStyle->currentData().toString();
+	m_plan.interiorShapes = m_shipShapes->isChecked();
 	m_plan.flatWindows = m_flatWindows->isChecked();
 	m_plan.windowStyle = m_hullWindows->isChecked() ? QString("hull") : QString();
 	m_plan.hullWindowGlass = m_hullWindowGlass->currentData().toString();
@@ -5662,7 +5677,7 @@ void DesignerWindow::OnSettingsChanged()
 	if(fabs(m_deskHeight->value() - Shown(m_plan.DeskTopFeet())) > 1e-9)
 		m_plan.deskHeightFeet = Feet(m_deskHeight->value());
 	m_plan.deskStanding = m_deskPosture->currentData().toBool();
-	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.bridgeStyle != "holographic";
+	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.StationStyle() != "holographic";
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_plan.directionSigns = m_directionSigns->isChecked();
 	m_plan.volumeGrid = m_volumeGrid->isChecked();
@@ -5674,9 +5689,9 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
-	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
-	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle));
-	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.bridgeStyle) && m_plan.bridgeStyle != "holographic");
+	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
+	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
+	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()) && m_plan.StationStyle() != "holographic");
 	if(m_plan.deckFeet - m_plan.floorFeet < 7.0)
 		m_status->setText(m_metric ? "A room needs 2.1 m of headroom: the deck height less the floor is less than that."
 				: "A room needs 7 feet of headroom: the deck height less the floor is less than that.");
@@ -5799,6 +5814,7 @@ void DesignerWindow::OnRoomSelected(int row)
 	pickTexture(m_roomFloorTex, m_plan.rooms.at(row).floorTex);
 	pickTexture(m_roomCeilingTex, m_plan.rooms.at(row).ceilingTex);
 	m_roomInteriorStyle->setCurrentIndex(qMax(0, m_roomInteriorStyle->findData(m_plan.rooms.at(row).interiorStyle)));
+	m_roomShapes->setCurrentIndex(qMax(0, m_roomShapes->findData(m_plan.rooms.at(row).shapes)));
 	const bool lift = IsLiftRoomType(m_plan.rooms.at(row).type);
 	m_carHeight->setVisible(lift);
 	m_carHeightLabel->setVisible(lift);
@@ -5863,6 +5879,8 @@ void DesignerWindow::OnRoomEdited()
 		room.ceilingTex = m_roomCeilingTex->currentData().toInt();
 	if(changed(m_roomInteriorStyle))
 		room.interiorStyle = m_roomInteriorStyle->currentData().toString();
+	if(changed(m_roomShapes))
+		room.shapes = m_roomShapes->currentData().toString();
 	if(changed(m_carHeight))
 		room.carFeet = m_metric ? m_carHeight->value() / 0.3048 : m_carHeight->value();
 	if(accessChanged)

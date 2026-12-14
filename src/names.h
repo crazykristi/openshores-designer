@@ -47,6 +47,7 @@ inline bool IsLiftRoomType(const QString& type)
 inline QList<QPair<QString, QString> > BridgeStyles()
 {
 	QList<QPair<QString, QString> > styles;
+	styles << qMakePair(QStringLiteral("auto"), QStringLiteral("Follow the interior style (swivel chairs with none)"));
 	styles << qMakePair(QStringLiteral("hazeron"), QStringLiteral("Hazeron default (swivel chairs)"));
 	for(const ConsoleStyle& s : ConsoleStyles())
 		styles << qMakePair(s.key, s.label);

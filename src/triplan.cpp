@@ -1934,6 +1934,16 @@ double StairRunPerRise(const QString& kind, const QString& slope)
 	return slope == "steep" ? 1.1 : slope == "gentle" ? 2.0 : 1.4;
 }
 
+QString TriPlan::StationStyle() const
+{
+	if(bridgeStyle != "auto")
+		return bridgeStyle;
+	InteriorStyle style;
+	if(FindInteriorStyle(interiorStyle, style) && !style.console.isEmpty())
+		return style.console;
+	return "hazeron";
+}
+
 int TriPlan::StairCells(const QString& kind, const QString& slope, double rise) const
 {
 	if(rise <= 0)
@@ -2364,6 +2374,7 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 	root["lightStrength"] = lightStrength;
 	root["lightRoomsDim"] = lightRoomsDim;
 	root["interiorStyle"] = interiorStyle.isEmpty() ? QString("none") : interiorStyle;
+	root["interiorShapes"] = interiorShapes;
 	root["textureCompression"] = textureCompression;
 	root["textureMaxSide"] = textureMaxSide;
 	root["deskHeight"] = deskHeightFeet;
@@ -2400,6 +2411,8 @@ bool TriPlan::Save(const QString& fileName, QString& error) const
 			o["lightColour"] = ColourName(r.lightColour);
 		if(!r.interiorStyle.isEmpty())
 			o["interiorStyle"] = r.interiorStyle;
+		if(!r.shapes.isEmpty())
+			o["shapes"] = r.shapes;
 		if((r.access & 15) != 15)
 		{
 			QJsonArray who;
@@ -2918,7 +2931,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.shieldColour = QColor(70, 160, 255);
 	plan.shieldOpacity = qBound(.02, root["shieldOpacity"].toDouble(.2), 1.0);
 	plan.roofsWalkable = root["roofsWalkable"].toBool(true);
-	plan.bridgeStyle = root["bridgeStyle"].toString("hazeron");
+	plan.bridgeStyle = root["bridgeStyle"].toString("auto");
+	plan.interiorShapes = root["interiorShapes"].toBool(false);
 	plan.deskStanding = root["deskStanding"].toBool(false);
 	plan.consoleHolo = root["consoleHolo"].toBool(false);
 	plan.statusDisplays = root["statusDisplays"].toBool(true);
@@ -2987,6 +3001,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		r.interiorStyle = o["interiorStyle"].toString();
 		if(r.interiorStyle != "none" && !InteriorStyleKeys().contains(r.interiorStyle))
 			r.interiorStyle.clear();
+		r.shapes = o["shapes"].toString();
+		if(r.shapes != "on" && r.shapes != "off")
+			r.shapes.clear();
 		if(o.contains("access"))
 		{
 			r.access = 0;

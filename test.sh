@@ -810,7 +810,7 @@ d = json.load(open(sys.argv[1]))
 keys = ("maneuverDrive station fireControlModule maxFaces windowSill windowTop joinWindows wallTexture floorTexture "
         "ceilingTexture doorTexture flatWindows windowStyle hullWindowGlass windowLining roofsWalkable bridgeStyle "
         "deskStanding consoleHolo statusDisplays directionSigns deckPlans holoDisplays volumeGrid panelLines "
-        "ceilingLights lightColour lightStrength lightRoomsDim interiorStyle textureCompression textureMaxSide "
+        "ceilingLights lightColour lightStrength lightRoomsDim interiorStyle interiorShapes textureCompression textureMaxSide "
         "deskHeight handModules statsQuality hullDoorExit hullStyle slopedDecks smoothing panels").split()
 print(" ".join(k for k in keys if k not in d))' "$WORK/plan/saved1.json" 2>&1)
 	if [ -z "$missing" ] && cmp -s "$WORK/plan/saved1.json" "$WORK/plan/saved2.json"; then
@@ -3584,6 +3584,41 @@ EOF
 		echo "  FAIL  interior styles ($styleImages images, wall slot $imperialWall)"
 		grep -hE 'Interior style|Errors|palette holds' "$WORK/way/style-build.txt" | head -5
 		grep -E 'Light Lens  \[(Bridge|Engine Room) 1\]' "$WORK/way/style-parts.txt" | head -2
+	fi
+	# Room shapes of the interior styles (#25 step 2): the Expanse's pipes,
+	# handles and corners are parts of their own, counted in the build notes;
+	# with the shapes off, or off in a room, there are none there; they face
+	# as the rest do (no more triangles seen from the back than without
+	# them); and the consoles follow the interior style unless one is chosen.
+	cp "$WORK/way/vg.json" "$WORK/way/shapes.json"
+	"$SHIPGEN" plan-tool "$WORK/way/shapes.json" set_settings '{"interiorStyle":"expanse","ceilingLights":"strips"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/shapes.json" --out "$WORK/way/shapes-off.SoH" > "$WORK/way/shapes-off.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/shapes.json" set_settings '{"interiorShapes":true}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/shapes.json" --out "$WORK/way/shapes.SoH" > "$WORK/way/shapes.txt" 2>&1
+	cp "$WORK/way/shapes.json" "$WORK/way/shapes-room.json"
+	"$SHIPGEN" plan-tool "$WORK/way/shapes.json" get_plan 2>/dev/null | sed -n 's/^  \(.*\) \[.*\]: .*/\1/p' | while read -r room; do
+		"$SHIPGEN" plan-tool "$WORK/way/shapes-room.json" edit_room "{\"room\":\"$room\",\"shapes\":\"off\"}" > /dev/null 2>&1
+	done
+	"$SHIPGEN" build-plan "$WORK/way/shapes-room.json" --out "$WORK/way/shapes-room.SoH" > "$WORK/way/shapes-room.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/way/shapes-off.SoH" > "$WORK/way/shapes-off-facing.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/way/shapes.SoH" > "$WORK/way/shapes-facing.txt" 2>&1
+	cp "$WORK/way/vg.json" "$WORK/way/shapes-chairs.json"
+	"$SHIPGEN" plan-tool "$WORK/way/shapes-chairs.json" set_settings '{"interiorStyle":"expanse","bridgeStyle":"hazeron"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$WORK/way/shapes-chairs.json" --out "$WORK/way/shapes-chairs.SoH" > "$WORK/way/shapes-chairs.txt" 2>&1
+	shapeFaces=$(sed -n 's/^Note: Room shapes: [0-9]* part(s) and \([0-9]*\) faces.*/\1/p' "$WORK/way/shapes.txt")
+	backOff=$(sed -n 's/^Other meshes and decals: \([0-9]*\) triangle.*/\1/p' "$WORK/way/shapes-off-facing.txt")
+	backOn=$(sed -n 's/^Other meshes and decals: \([0-9]*\) triangle.*/\1/p' "$WORK/way/shapes-facing.txt")
+	if grep -q 'Errors (0)' "$WORK/way/shapes.txt" && [ -n "$shapeFaces" ] && [ "$shapeFaces" -gt 100 ] &&
+			! grep -q 'Room shapes' "$WORK/way/shapes-off.txt" && ! grep -q 'Room shapes' "$WORK/way/shapes-room.txt" &&
+			[ -n "$backOff" ] && [ "$backOff" = "$backOn" ] &&
+			grep -q 'Console pictures' "$WORK/way/shapes.txt" && ! grep -q 'Console pictures' "$WORK/way/shapes-chairs.txt" &&
+			grep -q '"interiorShapes": true' "$WORK/way/shapes.json" && grep -q '"shapes": "off"' "$WORK/way/shapes-room.json"; then
+		pass=$((pass+1))
+		echo "  ok    room shapes: the Expanse's pipes and handles ($shapeFaces faces), per plan and per room, facing out; consoles follow the style"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  room shapes ($shapeFaces faces, back-facing $backOff / $backOn)"
+		grep -hE 'Room shapes|Errors|Console pictures' "$WORK/way/shapes.txt" | head -4
 	fi
 	# The FTL drive against the game's rules, which the game only calls
 	# "inadequate": a Warp 2 drive on the example ship engages but reaches

@@ -284,6 +284,10 @@ QJsonArray PlanToolDefinitions()
 					"for none, or " + styles.join("; ") + ". A room may have its own (edit_room interiorStyle), and a "
 					"texture from the game's library set for the ship or a room comes first.");
 		}
+		p["interiorShapes"] = Prop("boolean", "The interior style's room shapes as parts of their own: bevelled or "
+				"rounded corners, skirting, pipes, grab handles, ribs, round view screens and light strips, as the "
+				"style has them. They cost faces (the build notes count them). A room may say otherwise (edit_room "
+				"shapes).");
 		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
 				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
 				"faces, no image memory.");
@@ -424,6 +428,8 @@ QJsonArray PlanToolDefinitions()
 		}
 		p["lightColour"] = Prop("string", "Its ceiling lights' colour, as #rrggbb, or an empty string for the plan's "
 				"(set_settings lightColour).");
+		p["shapes"] = Prop("string", "Its room shapes (set_settings interiorShapes): an empty string for the plan's, "
+				"on or off.");
 		p["interiorStyle"] = Prop("string", "Its interior style: an empty string for the plan's (set_settings "
 				"interiorStyle), none for the usual look, or one of " + InteriorStyleKeys().join(", ") + ".");
 		tools << Tool("edit_room", "Renames a room, or changes its type, who may be in it, its lights' colour or its "
@@ -1098,7 +1104,7 @@ QString PlanSummary(const TriPlan& plan)
 			.arg(plan.Depth() * plan.cellFeet).arg(plan.Width() - 1).arg(plan.Depth() - 1);
 	out << QString("Decks: %1, %2 ft apart. Hull style %3.").arg(plan.Decks()).arg(plan.deckFeet).arg(plan.hullStyle);
 	if(!plan.interiorStyle.isEmpty())
-		out << QString("Interior style %1.").arg(plan.interiorStyle);
+		out << QString("Interior style %1%2.").arg(plan.interiorStyle, plan.interiorShapes ? " with room shapes" : "");
 	for(int d = 0; d < plan.Decks(); ++d)
 	{
 		int hull = 0, x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
@@ -1906,7 +1912,7 @@ PlanToolResult ConnectDecks(TriPlan& plan, const QJsonObject& args)
 QPolygonF ItemOutline(const TriPlan& plan, int kind, const QPointF& world, double yawDegrees, const QString& seat, double grow = 0)
 {
 	double halfAcross = 1.64, behind = 1.97, ahead = 3.61;
-	const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.bridgeStyle));
+	const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.StationStyle()));
 	if(kind == 0 && desk)
 	{
 		halfAcross = 2.0;
@@ -2055,7 +2061,7 @@ bool FindSpot(const TriPlan& plan, int room, int kind, const QString& stationTyp
 					double score = 0;
 					if(kind == 0)
 					{
-						const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.bridgeStyle));
+						const bool desk = seat == "desk" || (seat.isEmpty() && IsDeskBridgeStyle(plan.StationStyle()));
 						if(stationType != "command" && wall(at + f * ((desk ? 3.4 : 3.61) + 1.0)))
 							score += 2;
 						if((stationType == "helm" || stationType == "navigator" || stationType == "command") && yi == 0)
@@ -3163,6 +3169,8 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 		}
 		else if(key == "lightRoomsDim")
 			plan.lightRoomsDim = BoolArg(args, "lightRoomsDim", plan.lightRoomsDim);
+		else if(key == "interiorShapes")
+			plan.interiorShapes = BoolArg(args, "interiorShapes", plan.interiorShapes);
 		else if(key == "interiorStyle")
 		{
 			const QString st = args["interiorStyle"].toString();
@@ -3432,8 +3440,16 @@ PlanToolResult EditRoom(TriPlan& plan, const QJsonObject& args)
 		done << (st.isEmpty() ? QString("gave it the plan's interior style") : st == "none" ? QString("gave it no interior style")
 				: "set its interior style to " + st);
 	}
+	if(Has(args, "shapes"))
+	{
+		const QString sh = StrArg(args, "shapes");
+		if(!sh.isEmpty() && sh != "on" && sh != "off")
+			throw Fail{ QString("shapes is empty (the plan's), on or off, not '%1'").arg(sh) };
+		plan.rooms[room].shapes = sh;
+		done << (sh.isEmpty() ? QString("gave it the plan's room shapes") : "switched its room shapes " + sh);
+	}
 	if(done.isEmpty())
-		throw Fail{ "Nothing to change: give label, type, access, lightColour or interiorStyle." };
+		throw Fail{ "Nothing to change: give label, type, access, lightColour, interiorStyle or shapes." };
 	PlanToolResult res;
 	res.changed = true;
 	res.text = QString("%1: %2.").arg(StrArg(args, "room"), done.join(", "));

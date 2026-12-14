@@ -43,6 +43,21 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Room shapes for the interior styles** (Build page, "Room shapes of the
+  style"; Rooms page, "Room shapes" for one room): the style's own shapes in
+  the rooms, as parts of their own for the eye, so doors, windows, desks and
+  walk paths stay as they were. Alliance: bevelled corners, a skirting and
+  round view screens. Imperial: bevelled dark corners, a lit strip and wedge
+  pilasters. Rebel: small bevels, a conduit, a ceiling duct and ribs.
+  Federation: rounded corners and a lit cove under the ceiling. The Expanse:
+  bevels, a heavy skirting with a yellow line, pipes, grab handles and
+  stencilled marks. They cost faces, counted against the face budget in the
+  build notes.
+* **Consoles follow the interior style**: the Bridge style "Follow the
+  interior style" (now the default) builds the consoles that go with the
+  interior style (Alliance upright desks, Imperial angular, Rebel
+  switch-panel, Federation curved, The Expanse slab consoles); any other
+  choice stays as it was picked.
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control
   and engineer station placed by hand.

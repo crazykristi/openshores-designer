@@ -315,6 +315,7 @@ private:
 	QComboBox*		m_shipCeilingTex = 0;
 	QComboBox*		m_shipDoorTex = 0;
 	QComboBox*		m_shipInteriorStyle = 0;	// #25: the rooms' look.
+	QCheckBox*		m_shipShapes = 0;			// #25 step 2: the style's room shapes.
 	QCheckBox*		m_flatWindows = 0;
 	QCheckBox*		m_hullWindows = 0;		// PlanTri::windowStyle "hull".
 	QComboBox*		m_hullWindowGlass = 0;	// TriPlan::hullWindowGlass.
@@ -326,6 +327,7 @@ private:
 	QComboBox*		m_roomFloorTex = 0;
 	QComboBox*		m_roomCeilingTex = 0;
 	QComboBox*		m_roomInteriorStyle = 0;
+	QComboBox*		m_roomShapes = 0;
 	QDoubleSpinBox*	m_carHeight = 0;		// A turbolift's car; shown for lifts only.
 	QWidget*		m_carHeightLabel = 0;
 	QCheckBox*		m_access[4] = {};		// Who may be in the room: officers, crew, passengers, troops.

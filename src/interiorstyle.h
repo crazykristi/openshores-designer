@@ -35,6 +35,10 @@ struct InteriorStyle
 	double		ceilingFeet = 8;
 	DoorColours	doors;
 	QColor		light;			// The ceiling lights' colour, unless the plan or the room sets one.
+	QString		console;		// The console style that goes with it (consolestyle.h), unless the plan picks one (#25 step 3).
+	// The room shapes (interiortrim.h): which of them the style has.
+	QColor		trim;			// The skirting, ribs and brackets.
+	QColor		accent;			// Stripes, handles and screens.
 };
 
 QList<InteriorStyle>	InteriorStyles();

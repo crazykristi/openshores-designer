@@ -93,6 +93,35 @@ AuScDesign*	BuildPlanHullDesign(const TriPlan& plan, const PlanHull& hull);
 // each change of the hull (a fifth of a second for a 1.6 km ship).
 quint32	PlanHullVolume(const TriPlan& plan, const PlanHull& hull);
 
+// The game's limit on a ship's hull (AuScDesign::MaxVolume, cubic meters):
+// above it the game says "Hull too big. Make the hull smaller." Stations count
+// as ships; buildings have a limit of their own (AuBdDesign::MaxVolume).
+double	ShipHullLimitM3();
+enum class HullLimitState { Fine, Close, Over };		// Under 85%, 85% to 100%, above the limit.
+HullLimitState	HullLimitStateOf(double volumeM3);
+// A sentence for a volume: "Hull volume about 62,000,000 m3 - 60% of the game's
+// limit of 104,040,000 m3.", with what to do about it when it is close or over.
+// 'lengthFeet' (0: unknown) is the length the volume is at; the volume grows
+// with its cube, so the longest length that fits is told too. 'metric' only
+// changes the lengths told. 'estimate' says "about" for a count that is not the
+// built hull's own.
+QString	HullLimitText(double volumeM3, double lengthFeet = 0, bool metric = false, bool estimate = true);
+// The length (feet) at which the volume would be at the limit, given it is
+// 'volumeM3' at 'lengthFeet' (0 when either is not known).
+double	LongestLengthThatFits(double volumeM3, double lengthFeet);
+
+// The game's hull volume counted on a 3D model's own triangles (as one hull
+// part, the silhouettes of the model), turned and scaled by 'scale' about the
+// middle of its floor. A model of over a million faces is thinned first (corners
+// snapped to a grid a two-thousandth of its length). Used to tell, before a
+// ship is built from a model, how big its hull will be: the built hull differs
+// a little (grid rounding, smoothing).
+quint32	ModelHullVolume(const AuScTriList& tris, double scale);
+// A model read for ModelHullVolume: as LoadMeshFile, but a binary stl of over a
+// million faces is clustered as it is read (never held whole: 9 million faces
+// took 9 GB), corners snapped to a grid a two-thousandth of its longest side.
+bool	LoadModelForVolume(const QString& fileName, AuScTriList& tris, QString& error);
+
 // Where a contrail emitter ends up, in plan space (feet): on the hull's
 // aftmost surface straight aft of its triangle. False when no hull is aft of it.
 bool	ContrailEmitterAt(const TriPlan& plan, const AuScTriList& hullTris, const PlanEmitter& e, AuPoint& at);
@@ -257,6 +286,7 @@ struct PlanFromModelReport
 {
 	double	keptShare = 0;			// The share of the model (points through its inside) on hull triangles.
 	double	lengthFeet = 0;			// The length it was made at (from the decks, when they were asked for).
+	double	hullVolumeM3 = 0;		// The game's count on the model itself at that length (0: not counted); the built hull is a little different.
 	int		decks = 0;
 	int		suggestedDecks = 0;		// The decks at suggestedLength.
 	// When much is lost (under 85 percent), the shortest length tried that

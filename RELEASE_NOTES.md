@@ -124,6 +124,17 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **The game's hull volume limit is told** (a ship's hull may hold at most
+  104,040,000 m3, 255 x 255 x 1600; above it the game says "Hull too big"):
+  the 3D model import dialog shows the hull volume at the chosen length (the
+  game's own count on the model's silhouettes, counted in the background) as
+  a share of the limit, amber from 85% and red above 100% with the longest
+  length that fits and a button to set it. The Hull page and the volumes box
+  show the shaped hull's share the same way, `build-plan` warns before the
+  engine's own error, and `plan-from-model` and the plan tool's `import_model`
+  put the same line in their notes. `shipgen model-hull-volume <model> --length
+  <ft|m>` counts it from the command line.
+
 * **Apply a style paints the design** (Paint page; plan tool `apply_style`
   with `paint` palette, all or unpainted): besides adding a style's palette,
   it can lay the paints on by reading the plan, so it works on hand drawn

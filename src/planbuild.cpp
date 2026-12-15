@@ -4293,6 +4293,133 @@ quint32 PlanHullVolume(const TriPlan& plan, const PlanHull& hull)
 	return design->Parts().HullVolume();
 }
 
+double ShipHullLimitM3()
+{
+	return AuScDesign::MaxVolume();
+}
+
+HullLimitState HullLimitStateOf(double volumeM3)
+{
+	// The amber from 85%: measured against the built hulls (the estimate on a
+	// model is within a few percent of what the build counts, see the test).
+	const double limit = ShipHullLimitM3();
+	return volumeM3 > limit ? HullLimitState::Over : volumeM3 >= 0.85 * limit ? HullLimitState::Close : HullLimitState::Fine;
+}
+
+double LongestLengthThatFits(double volumeM3, double lengthFeet)
+{
+	if(volumeM3 <= 0 || lengthFeet <= 0)
+		return 0;
+	return lengthFeet * std::cbrt(ShipHullLimitM3() / volumeM3);
+}
+
+QString HullLimitText(double volumeM3, double lengthFeet, bool metric, bool estimate)
+{
+	const QLocale english(QLocale::English);
+	const double limit = ShipHullLimitM3();
+	const int percent = qRound(volumeM3 * 100 / limit);
+	QString text = QString("Hull volume %1%2 m\u00b3 \u2014 %3% of the game's limit of %4 m\u00b3.")
+			.arg(estimate ? "about " : "").arg(english.toString(qint64(qRound64(volumeM3)))).arg(percent)
+			.arg(english.toString(qint64(qRound64(limit))));
+	const HullLimitState state = HullLimitStateOf(volumeM3);
+	const double fits = LongestLengthThatFits(volumeM3, lengthFeet);
+	const QString fitText = fits > 0 ? QString(" The longest that fits is about %1.")
+			.arg(metric ? QString("%1 m").arg(qRound(fits * 0.3048)) : QString("%1 ft").arg(qRound(fits))) : QString();
+	if(state == HullLimitState::Over)
+		text += QString(" That is probably over the game's limit: the game will refuse it (\"Hull too big. Make the hull "
+						"smaller.\").") + fitText;
+	else if(state == HullLimitState::Close)
+		text += QString(" That is close to the game's limit.") + fitText;
+	return text;
+}
+
+bool LoadModelForVolume(const QString& fileName, AuScTriList& tris, QString& error)
+{
+	QFile file(fileName);
+	if(QFileInfo(fileName).suffix().toLower() == "stl" && file.open(QFile::ReadOnly))
+	{
+		const QByteArray head = file.read(84);
+		const quint32 count = head.size() == 84 ? quint32(quint8(head[80])) | quint32(quint8(head[81])) << 8
+				| quint32(quint8(head[82])) << 16 | quint32(quint8(head[83])) << 24 : 0;
+		if(count > 1000000 && file.size() == 84 + qint64(count) * 50)
+		{
+			// The extents first, for the grid.
+			float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+			quint32 done = 0;
+			while(done < count)
+			{
+				const quint32 now = qMin<quint32>(20000, count - done);
+				const QByteArray buffer = file.read(qint64(now) * 50);
+				if(buffer.size() != qint64(now) * 50)
+					break;
+				for(quint32 i = 0; i < now; ++i)
+				{
+					float f[12];
+					memcpy(f, buffer.constData() + qint64(i) * 50, sizeof(f));
+					for(int v = 1; v < 4; ++v)
+						for(int a = 0; a < 3; ++a)
+						{
+							lo[a] = qMin(lo[a], f[v * 3 + a]);
+							hi[a] = qMax(hi[a], f[v * 3 + a]);
+						}
+				}
+				done += now;
+			}
+			file.close();
+			const double longest = qMax(hi[0] - lo[0], qMax(hi[1] - lo[1], hi[2] - lo[2]));
+			if(done == count && longest > 0)
+			{
+				int original = 0;
+				double used = 0;
+				const int streamed = ReadBinaryStlClustered(fileName, 1000000, 1200000, longest / 2000, tris, original, used, error);
+				if(streamed < 0)
+					return false;
+				if(streamed > 0)
+					return !tris.isEmpty();
+			}
+		}
+	}
+	if(!LoadMeshFile(fileName, tris, error))
+		return false;
+	if(tris.isEmpty())
+	{
+		error = QString("%1 has no triangles.").arg(fileName);
+		return false;
+	}
+	return true;
+}
+
+quint32 ModelHullVolume(const AuScTriList& given, double scale)
+{
+	if(given.isEmpty() || scale <= 0)
+		return 0;
+	AuPoint mn, mx;
+	MeshExtents(given, mn, mx);
+	const AuScTriList thinned = given.size() > 1000000
+			? ClusterMesh(given, qMax(mx.x - mn.x, qMax(mx.y - mn.y, mx.z - mn.z)) / 2000) : AuScTriList();
+	const AuScTriList& tris = given.size() > 1000000 ? thinned : given;
+	const AuPoint centre((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, mn.z);
+	AuScFaceList faceList;
+	// One side of each triangle: the silhouette paints a face whichever way it
+	// turns (both sides gave the same count to 0.02%, in twice the time).
+	for(const AuScTri& t : tris)
+	{
+		const AuPoint a = (AuPoint(t.V0()) - centre) * scale, b = (AuPoint(t.V1()) - centre) * scale,
+				c = (AuPoint(t.V2()) - centre) * scale;
+		AuPoint n = (b - a).Cross(c - a);
+		if(n.Length() < 1e-12)
+			continue;
+		n.Unit();
+		faceList.AddFace(AuScFaceTri(AuScPoint(a, 0.f, 0.f, n), AuScPoint(b, 0.f, 0.f, n), AuScPoint(c, 0.f, 0.f, n)));
+	}
+	AuScHull part;
+	part.AddFaces(faceList);
+	AuScParts parts;
+	if(!part.IsValid() || parts.AddPart(part) == 0)
+		return 0;
+	return parts.HullVolumeCounted();
+}
+
 // The inside of a model found slice by slice, which needs no closed surface.
 //
 // The model is cut into thin horizontal slabs. In each slab every square of
@@ -14315,6 +14442,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	}
 	if(design->HullVolume() > 0)
 		report.hullVolumeM3 = design->HullVolume();		// The engine's own measure.
+	// The game's limit on a ship's hull, told before the engine's own error.
+	if(report.hullVolumeM3 > 0 && HullLimitStateOf(report.hullVolumeM3) != HullLimitState::Fine)
+		report.warnings << HullLimitText(report.hullVolumeM3, 0, false, false);
 	report.ok = report.errors.isEmpty();
 	return design;
 }
@@ -15220,6 +15350,9 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 		tris = placed;
 	}
 	MeshExtents(tris, mn, mx);
+	// The game's own count of the hull on the model itself, to tell the user
+	// when it will be over the game's limit (told with the notes below).
+	const double modelVolume = options.asIs ? 0.0 : double(ModelHullVolume(tris, 1.0));
 	// A model made of several pieces that overlap (a crystal and the rings
 	// round it) has no single inside: counting crossings goes wrong where
 	// they overlap. Each piece is tested on its own, and a point is inside
@@ -15619,6 +15752,12 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 				"cell or a %3 ft deck at %4 ft long. Make it longer, or lower 'Inside at least' (now %5).")
 				.arg(qRound(kept * 100)).arg(options.cellFeet).arg(options.deckFeet).arg(lengthFeet)
 				.arg(options.threshold);
+	if(modelVolume > 0)
+	{
+		notes << HullLimitText(modelVolume, lengthFeet);
+		if(report)
+			report->hullVolumeM3 = modelVolume;
+	}
 	return true;
 }
 

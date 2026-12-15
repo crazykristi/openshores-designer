@@ -362,6 +362,8 @@ private:
 	QComboBox*		m_fireControl = 0;
 	QCheckBox*		m_noTransporter = 0;
 	QLabel*			m_hullInfo = 0;
+	QLabel*			m_hullLimit = 0;		// The hull volume against the game's limit (amber or red when close or over).
+	QLabel*			m_volumeLimit = 0;		// The same, in the volumes box.
 
 	// The room page.
 	QListWidget*	m_rooms = 0;

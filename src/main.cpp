@@ -1927,6 +1927,49 @@ int cmdBuildPlan(const QStringList& args)
 // The hull volume counted the new way (rows of bits, AuScSilhouette3d::MakeGrid)
 // and the old way (a point test for every cube), on random hulls and on the
 // blueprints given: the cube counts and the results have to be the same.
+// The game's hull volume counted on a 3D model scaled to a length, with the
+// game's limit on a ship told (the estimate the importer gives).
+int cmdModelHullVolume(const QStringList& args)
+{
+	QString file;
+	double lengthFeet = 0, scale = 0;
+	bool yUp = false;
+	for(int i = 0; i < args.size(); ++i)
+	{
+		if(args[i] == "--length" && i + 1 < args.size())
+			lengthFeet = LengthInFeet(args[++i]);
+		else if(args[i] == "--scale" && i + 1 < args.size())
+			scale = args[++i].toDouble();
+		else if(args[i] == "--y-up")
+			yUp = true;
+		else
+			file = args[i];
+	}
+	if(file.isEmpty() || (lengthFeet <= 0 && scale <= 0))
+	{
+		err() << "usage: shipgen model-hull-volume <model> (--length <ft|70m> | --scale <feet per model unit>) [--y-up]\n";
+		return 2;
+	}
+	AuScTriList tris;
+	QString error;
+	if(!LoadModelForVolume(file, tris, error))
+	{
+		err() << error << "\n";
+		return 1;
+	}
+	AuPoint mn, mx;
+	MeshExtents(tris, mn, mx);
+	const double along = yUp ? qMax(mx.x - mn.x, mx.z - mn.z) : qMax(mx.x - mn.x, mx.y - mn.y);
+	if(scale <= 0)
+		scale = lengthFeet / along;
+	QElapsedTimer clock;
+	clock.start();
+	const quint32 volume = ModelHullVolume(tris, scale);
+	out() << HullLimitText(volume, along * scale) << "\n"
+		  << "Counted in " << QString::number(clock.nsecsElapsed() / 1e9, 'f', 2) << " s (" << tris.size() << " faces)\n";
+	return volume ? 0 : 1;
+}
+
 int cmdHullVolumeCheck(const QStringList& args)
 {
 	int shapes = 200;
@@ -3758,6 +3801,7 @@ void usage()
 			 "                                       turn a plan around, mirror it, turn it upside down, or a\n"
 			 "                                       quarter turn (seen from above), all of it or one deck\n";
 	out() << "  shipgen plan-from-model <model> <plan.json> [--length <ft>] [--threshold <0..1>] [--flip] [--y-up] [--fighter] [--slices-only]\n";
+	out() << "  shipgen model-hull-volume <model> (--length <ft|70m> | --scale <ft per unit>) [--y-up]   (the game's hull volume of a model against its limit)\n";
 	out() << "                     a triangle plan with its hull filled in from a 3D model\n";
 	out() << "  shipgen plan-from-blueprint <design.SoH> <plan.json> [--cell <ft>] [--deck <ft>]\n";
 	out() << "                     a triangle plan from a blueprint: its hull, rooms, doors, ladders and lifts\n";
@@ -4119,6 +4163,7 @@ int main(int argc, char* argv[])
 	}
 
 	if(command == "inspect")			return cmdInspect(rest);
+	if(command == "model-hull-volume")	return cmdModelHullVolume(rest);
 	if(command == "hull-volume-check")	return cmdHullVolumeCheck(rest);
 	if(command == "audit")				return cmdAudit(rest);
 	if(command == "facing-check")		return cmdFacingCheck(rest);

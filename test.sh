@@ -790,6 +790,28 @@ else
 	tail -4 "$WORK/long-plan.log"
 fi
 
+# The game's limit on a ship's hull (255 x 255 x 1600 = 104,040,000 m3): the
+# import tells the model's own hull volume against it, and the build says so
+# before the engine's "Hull too big".
+if "$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/vol-fine.json" --length 3000 > "$WORK/vol-fine.log" 2>&1 &&
+		"$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/vol-close.json" --length 3550 > "$WORK/vol-close.log" 2>&1 &&
+		"$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/vol-over.json" --length 4000 > "$WORK/vol-over.log" 2>&1 &&
+		{ "$SHIPGEN" build-plan "$WORK/vol-over.json" --out "$WORK/vol-over.SoH" > "$WORK/vol-over-build.log" 2>&1 || true; } &&
+		grep -q "^Hull volume about 57,[0-9,]* m.* 55% of the game's limit of 104,040,000" "$WORK/vol-fine.log" &&
+		! grep -Eq "close to the game|over the game" "$WORK/vol-fine.log" &&
+		grep -q "That is close to the game's limit. The longest that fits is about 36" "$WORK/vol-close.log" &&
+		grep -q "130% of the game's limit of 104,040,000 m.. That is probably over the game's limit: the game will refuse it" "$WORK/vol-over.log" &&
+		grep -q "The longest that fits is about 36" "$WORK/vol-over.log" &&
+		grep -q "^Warning: Hull volume 135,260,240 .*probably over the game's limit" "$WORK/vol-over-build.log" &&
+		grep -q "Hull too big" "$WORK/vol-over-build.log"; then
+	pass=$((pass+1))
+	echo "  ok    the import and the build tell a hull volume against the game's limit (plain, close, over)"
+else
+	fail=$((fail+1))
+	echo "  FAIL  hull volume against the game's limit"
+	tail -n 3 "$WORK/vol-fine.log" "$WORK/vol-close.log" "$WORK/vol-over.log"; grep -i "volume" "$WORK/vol-over-build.log" | head -3
+fi
+
 echo "== Files from a newer game build =="
 # The White Star was saved by a game build that writes a part type (90) the
 # engine source does not know. The tolerant loader (src/sohfile.h) must read

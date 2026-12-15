@@ -48,6 +48,10 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMutex>
+#include <QTimer>
+#include <thread>
+#include <functional>
+#include <cmath>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QImage>
@@ -1176,6 +1180,10 @@ QWidget* DesignerWindow::MakeHullPage()
 	m_hullInfo = new QLabel;
 	m_hullInfo->setWordWrap(true);
 	layout->addWidget(m_hullInfo);
+	m_hullLimit = new QLabel;
+	m_hullLimit->setWordWrap(true);
+	m_hullLimit->hide();
+	layout->addWidget(m_hullLimit);
 	layout->addStretch(1);
 
 	connect(shape, &QPushButton::clicked, this, &DesignerWindow::OnShape);
@@ -2304,6 +2312,35 @@ void DesignerWindow::RefreshStationVolumes(const AuScDesign* sc)
 	}
 }
 
+// The longest side of the shaped hull, feet.
+static double HullLongestFeet(const PlanHull& hull)
+{
+	if(hull.tris.isEmpty())
+		return 0;
+	AuPoint mn, mx;
+	MeshExtents(hull.tris, mn, mx);
+	return qMax(mx.x - mn.x, qMax(mx.y - mn.y, mx.z - mn.z));
+}
+
+// The hull volume against the game's limit on a ship (plain under 85%, amber
+// to the limit, red over it); hidden for none, and for a building, which has
+// a limit of its own.
+static void ShowHullLimit(QLabel* label, quint32 volume, double lengthFeet, bool metric, bool building)
+{
+	if(!label)
+		return;
+	if(volume == 0 || building)
+	{
+		label->hide();
+		return;
+	}
+	const HullLimitState state = HullLimitStateOf(volume);
+	label->setStyleSheet(state == HullLimitState::Over ? "QLabel { color: #b00020; }"
+			: state == HullLimitState::Close ? "QLabel { color: #8a4b00; }" : QString());
+	label->setText(HullLimitText(volume, lengthFeet, metric, false));
+	label->show();
+}
+
 void DesignerWindow::RefreshVolumeBox()
 {
 	if(!m_volumeBox)
@@ -2385,6 +2422,7 @@ void DesignerWindow::RefreshVolumeBox()
 		lines << line;
 	}
 	m_volumeTotal->setText(lines.join("\n"));
+	ShowHullLimit(m_volumeLimit, m_hullShaped ? m_hullVolume : 0, HullLongestFeet(m_hull), m_metric, m_plan.IsBuilding());
 	m_volumeTotal->setToolTip(QString("The shaped hull's volume is the game's own count (AuScParts::HullVolume) of the "
 			"hull alone, counted again after each change in %1 s. The build cuts the doors and windows and puts the "
 			"rooms in, which can change it a little; the built blueprint's figure is the one that counts.")
@@ -3502,6 +3540,10 @@ QWidget* DesignerWindow::MakeStatsTab()
 	m_volumeTotal = new QLabel;
 	m_volumeTotal->setWordWrap(true);
 	grid->addWidget(m_volumeTotal, row, 0, 1, 3);
+	m_volumeLimit = new QLabel;
+	m_volumeLimit->setWordWrap(true);
+	m_volumeLimit->hide();
+	grid->addWidget(m_volumeLimit, row + 1, 0, 1, 3);
 	grid->setColumnStretch(2, 1);
 	layout->addWidget(m_volumeBox);
 
@@ -5298,6 +5340,17 @@ void DesignerWindow::NewFromModel(bool fighter)
 	tooLong->setWordWrap(true);
 	tooLong->setStyleSheet("QLabel { color: #8a4b00; }");
 	form->addRow(tooLong);
+	// The hull volume at that length, against the game's limit on a ship.
+	QLabel* volumeNote = new QLabel;
+	volumeNote->setWordWrap(true);
+	volumeNote->setToolTip("The game's own count of the hull (1 m cubes inside the model's silhouettes from all three "
+						   "sides), done on the model scaled to this length. The ship built from it differs a little "
+						   "(grid rounding, smoothing, doors), so this is an estimate. A ship over the limit is refused "
+						   "by the game: \"Hull too big.\"");
+	form->addRow(volumeNote);
+	QPushButton* fitButton = new QPushButton;
+	fitButton->hide();
+	form->addRow(fitButton);
 	auto cellFeet = [this, cellSize, fighter]() {
 		return fighter ? TriPlan::kFighterCellFeet : (m_metric ? cellSize->value() / 0.3048 : cellSize->value());
 	};
@@ -5368,6 +5421,171 @@ void DesignerWindow::NewFromModel(bool fighter)
 	form->addRow(flip);
 	QCheckBox* yUp = new QCheckBox("The model was made with y up");
 	form->addRow(yUp);
+	// The model read once in the background, and its hull counted again (also in
+	// the background, a moment after the length stops changing); between the
+	// counts the last one is scaled by the cube of the length.
+	struct VolumeProbe
+	{
+		AuScTriList		tris;
+		AuPoint			mn, mx;
+		bool			loaded = false, failed = false, counting = false;
+		double			countedScale = 0;		// The scale of the last count (0: none yet).
+		double			countedVolume = 0;
+		double			wantedScale = 0;
+	};
+	auto probe = std::make_shared<VolumeProbe>();
+	// The background threads may finish after the dialog is gone.
+	auto alive = std::make_shared<bool>(true);
+	struct AliveOff { std::shared_ptr<bool> flag; ~AliveOff() { *flag = false; } } aliveOff{alive};
+	auto probeLock = std::make_shared<QMutex>();
+	const bool metric = m_metric;
+	const double deckFeet = fighter ? double(TriPlan::kFighterDeckFeet) : m_plan.deckFeet;
+	// The length the import will make the ship, in feet, and what the model gives for it.
+	auto wantedScale = [=]() {
+		QMutexLocker locked(probeLock.get());
+		if(!probe->loaded)
+			return 0.0;
+		const double ex = probe->mx.x - probe->mn.x, ey = probe->mx.y - probe->mn.y, ez = probe->mx.z - probe->mn.z;
+		const double along = yUp->isChecked() ? qMax(ex, ez) : qMax(ex, ey), height = yUp->isChecked() ? ey : ez;
+		if(along <= 0)
+			return 0.0;
+		double feet = metric ? length->value() / 0.3048 : length->value();
+		if(!fighter && decks->value() > 0 && height > 1e-9)
+			feet = qMin(20000.0, decks->value() * deckFeet * along / height);
+		return feet / along;
+	};
+	auto showVolume = std::make_shared<std::function<void()> >();
+	auto startCount = std::make_shared<std::function<void()> >();
+	*showVolume = [=]() {
+		double scale = wantedScale(), counted, volume;
+		bool failed, loaded;
+		{
+			QMutexLocker locked(probeLock.get());
+			failed = probe->failed;
+			loaded = probe->loaded;
+			counted = probe->countedScale;
+			volume = probe->countedVolume;
+		}
+		if(failed || !loaded || counted <= 0 || scale <= 0)
+		{
+			volumeNote->setStyleSheet(QString());
+			volumeNote->setText(failed ? QString() : QString("Counting the hull volume against the game's limit..."));
+			fitButton->hide();
+			return;
+		}
+		const double estimate = volume * std::pow(scale / counted, 3);
+		const double feet = metric ? length->value() / 0.3048 : length->value();
+		const double decksFeet = !fighter && decks->value() > 0 ? 0 : feet;		// Decks give their own length.
+		double lengthNow = decksFeet;
+		if(lengthNow <= 0)
+		{
+			QMutexLocker locked(probeLock.get());
+			const double ex = probe->mx.x - probe->mn.x, ey = probe->mx.y - probe->mn.y, ez = probe->mx.z - probe->mn.z;
+			lengthNow = scale * (yUp->isChecked() ? qMax(ex, ez) : qMax(ex, ey));
+		}
+		const HullLimitState state = HullLimitStateOf(estimate);
+		volumeNote->setStyleSheet(state == HullLimitState::Over ? "QLabel { color: #b00020; }"
+				: state == HullLimitState::Close ? "QLabel { color: #8a4b00; }" : QString());
+		volumeNote->setText(HullLimitText(estimate, lengthNow, metric, true));
+		const double fits = LongestLengthThatFits(estimate, lengthNow);
+		if(state == HullLimitState::Over && fits >= 10 && decks->value() == 0)
+		{
+			fitButton->setText(QString("Make it %1 long").arg(metric ? QString("%1 m").arg(int(fits * 0.3048))
+					: QString("%1 ft").arg(int(fits))));
+			fitButton->setProperty("fitFeet", int(fits));
+			fitButton->show();
+		}
+		else
+			fitButton->hide();
+	};
+	*startCount = [=]() {
+		const double scale = wantedScale();
+		if(scale <= 0)
+			return;
+		{
+			QMutexLocker locked(probeLock.get());
+			probe->wantedScale = scale;
+			if(probe->counting)
+				return;		// It looks again when this count is done.
+			if(probe->countedScale > 0 && qAbs(scale / probe->countedScale - 1) < 0.004)
+				return;
+			probe->counting = true;
+		}
+		std::thread([=]() {
+			double done = 0, volume = 0;
+			AuScTriList tris;
+			{
+				QMutexLocker locked(probeLock.get());
+				done = probe->wantedScale;
+				tris = probe->tris;
+			}
+			try { volume = ModelHullVolume(tris, done); } catch(...) { volume = 0; }
+			{
+				QMutexLocker locked(probeLock.get());
+				probe->counting = false;
+				if(volume > 0)
+				{
+					probe->countedScale = done;
+					probe->countedVolume = volume;
+				}
+			}
+			QMetaObject::invokeMethod(qApp, [=]() {
+				if(!*alive)
+					return;
+				(*showVolume)();
+				(*startCount)();		// The length may have changed meanwhile.
+			}, Qt::QueuedConnection);
+		}).detach();
+	};
+	QTimer* volumeTimer = new QTimer(&dialog);
+	volumeTimer->setSingleShot(true);
+	volumeTimer->setInterval(400);
+	connect(volumeTimer, &QTimer::timeout, &dialog, [=]() { (*startCount)(); });
+	auto changed = [=]() {
+		(*showVolume)();
+		volumeTimer->start();
+	};
+	connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, changed);
+	connect(decks, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, changed);
+	connect(yUp, &QCheckBox::toggled, &dialog, changed);
+	connect(fitButton, &QPushButton::clicked, &dialog, [=]() {
+		decks->setValue(0);
+		length->setValue(Shown(fitButton->property("fitFeet").toInt()));
+	});
+	{
+		const QString file = modelFile;
+		const bool blueprintFile = file.endsWith(".soh", Qt::CaseInsensitive);
+		if(blueprintFile)
+			volumeNote->hide();
+		else
+			std::thread([=]() {
+				AuScTriList tris;
+				QString error;
+				bool ok = false;
+				try { ok = LoadModelForVolume(file, tris, error) && !tris.isEmpty(); } catch(...) { ok = false; }
+				AuPoint mn, mx;
+				if(ok)
+					MeshExtents(tris, mn, mx);
+				{
+					QMutexLocker locked(probeLock.get());
+					probe->failed = !ok;
+					if(ok)
+					{
+						probe->tris = tris;
+						probe->mn = mn;
+						probe->mx = mx;
+						probe->loaded = true;
+					}
+				}
+				QMetaObject::invokeMethod(qApp, [=]() {
+					if(!*alive)
+						return;
+					(*showVolume)();
+					(*startCount)();
+				}, Qt::QueuedConnection);
+			}).detach();
+	}
+	changed();
 	// What the hull is made of: the model's own surface (the plan keeps the
 	// model), the drawn cells fitted to the model with straight lines
 	// (experimental), or the drawn cells alone (the model let go).
@@ -5548,6 +5766,8 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	}
 	if(m_importBuilding.isEmpty() ? false : true)
 	{
+		// A building has a limit of its own, not the ship's.
+		notes = notes.filter(QRegularExpression("^(?!Hull volume)"));
 		plan.MakeBuilding(m_importBuilding, false);
 		if(!options.gridFit)		// Fitted to the grid, its lines need the angular hull.
 			plan.hullStyle = "smooth";
@@ -5567,7 +5787,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	// What went less than well is worth more than a line in the status bar.
 	// And a longer ship, when that would keep much more of the model, at the
 	// press of a button.
-	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended|A very long ship|Too big for the grid"));
+	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended|A very long ship|Too big for the grid|over the game's limit|close to the game's limit"));
 	if(tell && !worries.isEmpty())
 	{
 		QMessageBox box(QMessageBox::Information, "New plan from a 3D model",
@@ -6557,6 +6777,7 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 	if(!m_hull.notes.isEmpty())
 		info += "\n" + m_hull.notes.join("\n");
 	m_hullInfo->setText(info);
+	ShowHullLimit(m_hullLimit, m_hullShaped ? m_hullVolume : 0, HullLongestFeet(m_hull), m_metric, m_plan.IsBuilding());
 	RefreshVolumeBox();
 	if(m_frameAfterShape)
 	{

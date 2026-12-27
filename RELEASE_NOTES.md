@@ -320,6 +320,9 @@ plan file (`.json`) and what you expected help most.
 
 ## Bug fixes in 0.4.1
 
+* Pictures of the 3D view (the Generate dialog's previews, `--screenshot`, the
+  plan tools' pictures) came out brighter than the screen, with yellow and red
+  specks where see-through parts overlap. They now match the screen.
 * The designer crashed on very big hulls (a 220 by 220 cell plan with 96
   decks): the shaping grid is now coarser past a size, with a note.
 * A saved plan left out the settings at their usual value, so it built

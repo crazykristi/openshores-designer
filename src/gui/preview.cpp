@@ -1323,7 +1323,9 @@ void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 		if(range.blend)
 		{
 			functions->glEnable(GL_BLEND);
-			functions->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			// The picture itself stays opaque: with less, one saved from it
+			// (grabFramebuffer) came out too bright, with yellow specks.
+			functions->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 			functions->glDepthMask(false);
 		}
 		functions->glDrawArrays(GL_TRIANGLES, range.start, range.count);

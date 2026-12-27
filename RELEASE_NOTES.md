@@ -135,6 +135,13 @@ plan file (`.json`) and what you expected help most.
   drawn as a plain part seen from both sides, like the flat sheets. It adds
   no hull volume; the build report counts the bands.
 
+* **Hulls with windows set into them are lit from the right side.** On a ship
+  whose windows follow the hull (most ships made from a 3D model), the
+  hull's shading pointed inwards, so sunlight from above lit the underside
+  and left the top dark. The shape was right all along. Build such a ship
+  again to get it. `shipgen facing-check` now tells how many hull triangles
+  are lit from the inside.
+
 ## Experimental in 0.4.1
 
 * **The 3D view can look as the game does, normal or experimental** (*View >

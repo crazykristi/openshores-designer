@@ -3034,6 +3034,15 @@ PY
 				[ "$(grep -o '"style": *"hull"' "$WORK/plan/winstyle-turned.json" | wc -l)" -eq 10 ]; then
 			pass=$((pass+1))
 			echo "  ok    each window follows the hull or has a frame, as set"
+		# Merging the hull's cuts again turned its shading inwards: the game
+		# lit such a ship from below.
+		if "$SHIPGEN" facing-check "$WORK/plan/hullwin.SoH" 2>&1 | qgrep '^Hull shading: 0 triangle(s) lit from the inside'; then
+			pass=$((pass+1))
+			echo "  ok    a hull with windows set into it is lit from outside"
+		else
+			fail=$((fail+1))
+			echo "  FAIL  a hull with windows set into it is lit from the inside"
+		fi
 		else
 			fail=$((fail+1))
 			echo "  FAIL  window style per window"

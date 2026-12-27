@@ -2843,7 +2843,7 @@ int cmdFacingCheck(const QStringList& args)
 			return false;
 		return e2.Dot(q) / det > 1e-6;
 	};
-	int total = 0, totalIn = 0;
+	int total = 0, totalIn = 0, litInside = 0;
 	for(AuScParts::const_iterator it = design->Parts().constBegin(); it != design->Parts().constEnd(); ++it)
 	{
 		const AuScPart* part = it.value();
@@ -2923,8 +2923,10 @@ int cmdFacingCheck(const QStringList& args)
 				.arg(shadeAgree).arg(shadeAgainst).arg(conflicts).arg(seams);
 		total += ts.size();
 		totalIn += in_;
+		litInside += shadeAgainst;
 	}
 	out() << QString("%1 hull triangles, %2 facing into the solid by the game's rule\n").arg(total).arg(totalIn);
+	out() << QString("Hull shading: %1 triangle(s) lit from the inside\n").arg(litInside);
 
 	// Open pieces (signs, displays, strips, decals): no inside to test, so
 	// each triangle's game normal against the vertex normals it was given,

@@ -2724,7 +2724,10 @@ static int RemergeHullFaces(AuScDesign& design)
 		AuScFaceList out;
 		for(int fi = 0; fi < mesh.Faces(); ++fi)
 		{
-			const AuPoint n = mesh.Normal(fi);
+			// The shading belongs on the side the game shows a face from, the
+			// clockwise one; IndexedMesh's normal is the other. (It was given
+			// as it is, and every hull from a model was lit from inside.)
+			const AuPoint n = -mesh.Normal(fi);
 			if(n.Length() < .5)
 				continue;
 			AuScPoint q[3] = { corner.value(pointKey(mesh.v[mesh.f[fi*3]])), corner.value(pointKey(mesh.v[mesh.f[fi*3 + 1]])),
@@ -3348,7 +3351,7 @@ static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& gr
 						return world(g, c, q.z);
 					};
 					auto tri = [&](AuScFaceList& list, const AuPoint& a, const AuPoint& b, const AuPoint& c) {
-						AuPoint n = (b - a).Cross(c - a);
+						AuPoint n = (c - a).Cross(b - a);		// The side it is seen from: clockwise.
 						if(n.Length() < 1e-6)
 							return;
 						n.Unit();
@@ -3487,7 +3490,8 @@ static bool HullWindow(AuScDesign& design, quint16 roomMeshId, const QString& gr
 					changed = true;
 					for(int v = 1; v + 1 < pts.size(); ++v)
 					{
-						AuPoint n = (AuPoint(pts[v]) - AuPoint(pts[0])).Cross(AuPoint(pts[v + 1]) - AuPoint(pts[0]));
+						// The side the face is seen from: clockwise.
+						AuPoint n = (AuPoint(pts[v + 1]) - AuPoint(pts[0])).Cross(AuPoint(pts[v]) - AuPoint(pts[0]));
 						if(n.Length() < 1e-6)
 							continue;		// Pressed flat to nothing.
 						n.Unit();

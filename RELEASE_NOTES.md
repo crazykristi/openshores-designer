@@ -135,6 +135,10 @@ plan file (`.json`) and what you expected help most.
   put the same line in their notes. `shipgen model-hull-volume <model> --length
   <ft|m>` counts it from the command line.
 
+* **A warning when the game's Preview can freeze**: on a very big ship the
+  game counts the whole hull again on entering Preview, and after 30 seconds
+  it drops you out of the designer. The Hull page, the volumes box, the model
+  import dialog, `build-plan` and the import notes say so.
 * **Apply a style paints the design** (Paint page; plan tool `apply_style`
   with `paint` palette, all or unpainted): besides adding a style's palette,
   it can lay the paints on by reading the plan, so it works on hand drawn

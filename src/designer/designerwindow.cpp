@@ -2325,7 +2325,7 @@ static double HullLongestFeet(const PlanHull& hull)
 // The hull volume against the game's limit on a ship (plain under 85%, amber
 // to the limit, red over it); hidden for none, and for a building, which has
 // a limit of its own.
-static void ShowHullLimit(QLabel* label, quint32 volume, double lengthFeet, bool metric, bool building)
+static void ShowHullLimit(QLabel* label, quint32 volume, const PlanHull& hull, bool metric, bool building)
 {
 	if(!label)
 		return;
@@ -2335,9 +2335,13 @@ static void ShowHullLimit(QLabel* label, quint32 volume, double lengthFeet, bool
 		return;
 	}
 	const HullLimitState state = HullLimitStateOf(volume);
+	AuPoint mn, mx;
+	if(!hull.tris.isEmpty())
+		MeshExtents(hull.tris, mn, mx);
+	const QString freeze = PreviewFreezeText(HullBoxM3(mn, mx), volume);
 	label->setStyleSheet(state == HullLimitState::Over ? "QLabel { color: #b00020; }"
-			: state == HullLimitState::Close ? "QLabel { color: #8a4b00; }" : QString());
-	label->setText(HullLimitText(volume, lengthFeet, metric, false));
+			: state == HullLimitState::Close || !freeze.isEmpty() ? "QLabel { color: #8a4b00; }" : QString());
+	label->setText(HullLimitText(volume, HullLongestFeet(hull), metric, false) + (freeze.isEmpty() ? QString() : "\n" + freeze));
 	label->show();
 }
 
@@ -2422,7 +2426,7 @@ void DesignerWindow::RefreshVolumeBox()
 		lines << line;
 	}
 	m_volumeTotal->setText(lines.join("\n"));
-	ShowHullLimit(m_volumeLimit, m_hullShaped ? m_hullVolume : 0, HullLongestFeet(m_hull), m_metric, m_plan.IsBuilding());
+	ShowHullLimit(m_volumeLimit, m_hullShaped ? m_hullVolume : 0, m_hull, m_metric, m_plan.IsBuilding());
 	m_volumeTotal->setToolTip(QString("The shaped hull's volume is the game's own count (AuScParts::HullVolume) of the "
 			"hull alone, counted again after each change in %1 s. The build cuts the doors and windows and puts the "
 			"rooms in, which can change it a little; the built blueprint's figure is the one that counts.")
@@ -5484,9 +5488,16 @@ void DesignerWindow::NewFromModel(bool fighter)
 			lengthNow = scale * (yUp->isChecked() ? qMax(ex, ez) : qMax(ex, ey));
 		}
 		const HullLimitState state = HullLimitStateOf(estimate);
+		double box = 0;
+		{
+			QMutexLocker locked(probeLock.get());
+			box = HullBoxM3(probe->mn, probe->mx) * std::pow(scale, 3);
+		}
+		const QString freeze = PreviewFreezeText(box, estimate);
 		volumeNote->setStyleSheet(state == HullLimitState::Over ? "QLabel { color: #b00020; }"
-				: state == HullLimitState::Close ? "QLabel { color: #8a4b00; }" : QString());
-		volumeNote->setText(HullLimitText(estimate, lengthNow, metric, true));
+				: state == HullLimitState::Close || !freeze.isEmpty() ? "QLabel { color: #8a4b00; }" : QString());
+		volumeNote->setText(HullLimitText(estimate, lengthNow, metric, true)
+				+ (freeze.isEmpty() ? QString() : "\n" + freeze));
 		const double fits = LongestLengthThatFits(estimate, lengthNow);
 		if(state == HullLimitState::Over && fits >= 10 && decks->value() == 0)
 		{
@@ -5767,7 +5778,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	if(m_importBuilding.isEmpty() ? false : true)
 	{
 		// A building has a limit of its own, not the ship's.
-		notes = notes.filter(QRegularExpression("^(?!Hull volume)"));
+		notes = notes.filter(QRegularExpression("^(?!Hull volume|The game's Preview)"));
 		plan.MakeBuilding(m_importBuilding, false);
 		if(!options.gridFit)		// Fitted to the grid, its lines need the angular hull.
 			plan.hullStyle = "smooth";
@@ -5787,7 +5798,7 @@ bool DesignerWindow::ImportModel(const QString& modelFile, PlanFromModelOptions 
 	// What went less than well is worth more than a line in the status bar.
 	// And a longer ship, when that would keep much more of the model, at the
 	// press of a button.
-	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended|A very long ship|Too big for the grid|over the game's limit|close to the game's limit"));
+	const QStringList worries = notes.filter(QRegularExpression("not closed|not quite closed|separate pieces|little of|Recommended|A very long ship|Too big for the grid|over the game's limit|close to the game's limit|The game's Preview"));
 	if(tell && !worries.isEmpty())
 	{
 		QMessageBox box(QMessageBox::Information, "New plan from a 3D model",
@@ -6777,7 +6788,7 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 	if(!m_hull.notes.isEmpty())
 		info += "\n" + m_hull.notes.join("\n");
 	m_hullInfo->setText(info);
-	ShowHullLimit(m_hullLimit, m_hullShaped ? m_hullVolume : 0, HullLongestFeet(m_hull), m_metric, m_plan.IsBuilding());
+	ShowHullLimit(m_hullLimit, m_hullShaped ? m_hullVolume : 0, m_hull, m_metric, m_plan.IsBuilding());
 	RefreshVolumeBox();
 	if(m_frameAfterShape)
 	{

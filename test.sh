@@ -803,9 +803,12 @@ if "$SHIPGEN" plan-from-model "$HERE/testdata/testhull.stl" "$WORK/vol-fine.json
 		grep -q "130% of the game's limit of 104,040,000 m.. That is probably over the game's limit: the game will refuse it" "$WORK/vol-over.log" &&
 		grep -q "The longest that fits is about 36" "$WORK/vol-over.log" &&
 		grep -q "^Warning: Hull volume 135,260,240 .*probably over the game's limit" "$WORK/vol-over-build.log" &&
-		grep -q "Hull too big" "$WORK/vol-over-build.log"; then
+		grep -q "Hull too big" "$WORK/vol-over-build.log" &&
+		grep -q "^The game's Preview can freeze on a ship this big" "$WORK/vol-fine.log" &&
+		grep -q "^Warning: The game's Preview can freeze on a ship this big" "$WORK/vol-over-build.log" &&
+		! grep -q "game's Preview" "$WORK/short-plan.log"; then
 	pass=$((pass+1))
-	echo "  ok    the import and the build tell a hull volume against the game's limit (plain, close, over)"
+	echo "  ok    the import and the build tell a hull volume against the game's limit (plain, close, over), and when Preview can freeze"
 else
 	fail=$((fail+1))
 	echo "  FAIL  hull volume against the game's limit"

@@ -4306,6 +4306,25 @@ HullLimitState HullLimitStateOf(double volumeM3)
 	return volumeM3 > limit ? HullLimitState::Over : volumeM3 >= 0.85 * limit ? HullLimitState::Close : HullLimitState::Fine;
 }
 
+double GameHullCountSeconds(double boxM3, double volumeM3)
+{
+	return 0.25e-6 * boxM3 + 0.35e-6 * volumeM3;
+}
+
+double HullBoxM3(const AuPoint& mn, const AuPoint& mx)
+{
+	return qMax(0.0, mx.x - mn.x) * qMax(0.0, mx.y - mn.y) * qMax(0.0, mx.z - mn.z) * CubicMetersPerCubicFoot();
+}
+
+QString PreviewFreezeText(double boxM3, double volumeM3)
+{
+	if(volumeM3 <= 0 || GameHullCountSeconds(boxM3, volumeM3) < 20)
+		return QString();
+	return QString("The game's Preview can freeze on a ship this big and then drop you out of the designer: it counts the "
+				   "whole hull again first, and gives up on you after 30 seconds. Save in the game before trying it, "
+				   "and test details on a small ship.");
+}
+
 double LongestLengthThatFits(double volumeM3, double lengthFeet)
 {
 	if(volumeM3 <= 0 || lengthFeet <= 0)
@@ -14445,6 +14464,13 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// The game's limit on a ship's hull, told before the engine's own error.
 	if(report.hullVolumeM3 > 0 && HullLimitStateOf(report.hullVolumeM3) != HullLimitState::Fine)
 		report.warnings << HullLimitText(report.hullVolumeM3, 0, false, false);
+	{
+		AuPoint hullMin, hullMax;
+		design->Parts().HullExtents(hullMin, hullMax);
+		const QString freeze = PreviewFreezeText(HullBoxM3(hullMin, hullMax), report.hullVolumeM3);
+		if(!freeze.isEmpty())
+			report.warnings << freeze;
+	}
 	report.ok = report.errors.isEmpty();
 	return design;
 }
@@ -15353,6 +15379,7 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 	// The game's own count of the hull on the model itself, to tell the user
 	// when it will be over the game's limit (told with the notes below).
 	const double modelVolume = options.asIs ? 0.0 : double(ModelHullVolume(tris, 1.0));
+	const double modelBox = HullBoxM3(mn, mx);
 	// A model made of several pieces that overlap (a crystal and the rings
 	// round it) has no single inside: counting crossings goes wrong where
 	// they overlap. Each piece is tested on its own, and a point is inside
@@ -15755,6 +15782,9 @@ bool PlanFromModel(const QString& modelFile, const PlanFromModelOptions& options
 	if(modelVolume > 0)
 	{
 		notes << HullLimitText(modelVolume, lengthFeet);
+		const QString freeze = PreviewFreezeText(modelBox, modelVolume);
+		if(!freeze.isEmpty())
+			notes << freeze;
 		if(report)
 			report->hullVolumeM3 = modelVolume;
 	}

@@ -106,6 +106,19 @@ HullLimitState	HullLimitStateOf(double volumeM3);
 // changes the lengths told. 'estimate' says "about" for a count that is not the
 // built hull's own.
 QString	HullLimitText(double volumeM3, double lengthFeet = 0, bool metric = false, bool estimate = true);
+// How long the game's own count of a hull takes, seconds, on a fast computer:
+// it tests every cubic meter of the box round the hull (boxM3) and keeps a map
+// entry for each one inside. Measured on ships of 3.6 to 26 million m3 and one of
+// 1.6 km; more than this for the very biggest.
+double	GameHullCountSeconds(double boxM3, double volumeM3);
+// The box round some hull corners, cubic meters.
+double	HullBoxM3(const AuPoint& mn, const AuPoint& mx);
+// Said when the game's Preview can go wrong on a ship this big, empty when not.
+// Entering Preview counts the hull again with the world held still, and a player
+// the game has not heard from for 30 seconds is taken out of the designer
+// (DaPerson, c_SecsToOffLine), offline as well. Told from 20 seconds, as other
+// computers are slower.
+QString	PreviewFreezeText(double boxM3, double volumeM3);
 // The length (feet) at which the volume would be at the limit, given it is
 // 'volumeM3' at 'lengthFeet' (0 when either is not known).
 double	LongestLengthThatFits(double volumeM3, double lengthFeet);

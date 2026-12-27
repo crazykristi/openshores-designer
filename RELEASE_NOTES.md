@@ -171,6 +171,9 @@ plan file (`.json`) and what you expected help most.
   <ft|m>` counts it from the command line.
 
 * **A warning when the game's Preview can freeze**: on a very big ship the
+  Both hide the back of every face, as the game does, so a face turned the
+  wrong way shows as a hole.
+
   game counts the whole hull again on entering Preview, and after 30 seconds
   it drops you out of the designer. The Hull page, the volumes box, the model
   import dialog, `build-plan` and the import notes say so.

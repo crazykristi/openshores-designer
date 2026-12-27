@@ -1227,6 +1227,14 @@ void DesignPreview::focusOutEvent(QFocusEvent* event)
 void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 {
 	QOpenGLFunctions* functions = context()->functions();
+	// The game shows a face from one side only, the one its corners go round
+	// clockwise on; the working view shows both.
+	if(m_look != LookWorking)
+	{
+		functions->glEnable(GL_CULL_FACE);
+		functions->glFrontFace(GL_CW);
+		functions->glCullFace(GL_BACK);
+	}
 	m_program->bind();
 	m_program->setUniformValue("uMvp", mvp);
 	m_program->setUniformValue("uLight", QVector3D(0.4f, 0.3f, 0.9f));
@@ -1333,6 +1341,8 @@ void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 	m_vbo.release();
 	m_vao.release();
 	m_program->release();
+	functions->glDisable(GL_CULL_FACE);
+	functions->glFrontFace(GL_CCW);
 }
 
 void DesignPreview::paintGL()

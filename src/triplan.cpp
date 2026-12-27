@@ -1898,6 +1898,55 @@ TriPlan TriPlan::ForBuild() const
 			p.slot = slotOf.value(key);
 		}
 	}
+	// A fighter's cockpit under glass that follows the hull is a canopy: with
+	// ceiling windows the frame round the opening stood between the pilot's
+	// eye and the nose (the user, 27 December 2026). A flat pane stays one.
+	if(plan.IsFighter())
+	{
+		QSet<QPair<int, int> > glazed;		// (deck and row, column).
+		for(const PlanSkylight& w : plan.skylights)
+			glazed.insert(qMakePair(w.deck * 100000 + w.cy, w.cx));
+		QMap<int, int> foremost;			// By deck and row, of those turned into canopy.
+		for(PlanSkylight& w : plan.skylights)
+		{
+			if(w.skip || w.floor || w.shape == "canopy" || !SkylightIsHull(w))
+				continue;
+			const int room = w.k >= 0 ? Room(TriRef(w.deck, w.cx, w.cy, w.k)) : CellRoom(w.deck, w.cx, w.cy);
+			if(room < 0 || room >= rooms.size() || rooms.at(room).type != "Bridge")
+				continue;
+			w.shape = "canopy";
+			const int row = w.deck * 100000 + w.cy;
+			foremost[row] = qMax(foremost.value(row, -1), w.cx);
+		}
+		// On over the nose, about 5 ft: a model's bubble runs on ahead of the
+		// cockpit's cells, and what is left of it there is a wall ahead.
+		const int further = qBound(1, qRound(5.0 / cellFeet), 4);
+		for(auto it = foremost.constBegin(); it != foremost.constEnd(); ++it)
+			for(int c = 1; c <= further; ++c)
+			{
+				PlanSkylight w;
+				w.deck = it.key() / 100000;
+				w.cy = it.key() % 100000;
+				w.cx = it.value() + c;
+				w.shape = "canopy";
+				if(glazed.contains(qMakePair(it.key(), w.cx)) || !SkylightFits(w))
+					break;
+				plan.skylights << w;
+				if(c > 1)
+					continue;
+				// A window in the front wall under it would only look into the nose.
+				for(int k = plan.windows.size() - 1; k >= 0; --k)
+				{
+					const PlanDoor& front = plan.windows.at(k);
+					const TriRef in(front.deck, front.cx, front.cy, front.side);
+					const TriRef out = AcrossCellEdge(front.deck, front.cx, front.cy, front.side);
+					const bool here = (in.cx == w.cx && in.cy == w.cy && Valid(out) && out.cx == it.value() && out.cy == w.cy) ||
+							(in.cx == it.value() && in.cy == w.cy && Valid(out) && out.cx == w.cx && out.cy == w.cy);
+					if(front.deck == w.deck && here)
+						plan.windows.removeAt(k);
+				}
+			}
+	}
 	if(plan.IsFighter())
 		plan.ftlDrive = "none";		// The FTL drive's least volume is more than a fighter's hull.
 	DropSkipped(plan.doors);
@@ -2414,6 +2463,8 @@ QJsonObject TriPlan::ToJson() const
 	root["windowStyle"] = windowStyle.isEmpty() ? QString("flat") : windowStyle;
 	root["hullWindowGlass"] = hullWindowGlass;
 	root["windowLining"] = windowLining;
+	root["canopyInside"] = canopyOpen ? "open" : "closed";
+	root["pilotEye"] = pilotEyeFeet;
 	if(shieldColour != QColor(70, 160, 255))
 		root["shieldColour"] = shieldColour.name();
 	if(shieldOpacity != .2)
@@ -3068,6 +3119,8 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	if(plan.hullWindowGlass != "faces" && plan.hullWindowGlass != "slope")
 		plan.hullWindowGlass = "pane";
 	plan.windowLining = root["windowLining"].toBool(true);
+	plan.canopyOpen = root["canopyInside"].toString() == "open";
+	plan.pilotEyeFeet = root["pilotEye"].toDouble(0);
 	plan.shieldColour = QColor(root["shieldColour"].toString("#46a0ff"));
 	if(!plan.shieldColour.isValid())
 		plan.shieldColour = QColor(70, 160, 255);

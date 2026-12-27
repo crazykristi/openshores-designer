@@ -384,6 +384,8 @@ private:
 	QLabel*			m_toolInfo = 0;			// What the tool picked does (doors, windows between rooms, ...).
 	QWidget*		m_skylightRow = 0;		// Shown with the ceiling window tool.
 	QComboBox*		m_skylightShape = 0;
+	QComboBox*		m_canopyInside = 0;
+	QDoubleSpinBox*	m_pilotEye = 0;
 	QCheckBox*		m_livery = 0;			// The colour picked is a livery colour.
 	// The finish of the colour picked (PlanPaint opacity, selfLit, shine,
 	// reflect, glow, effect).

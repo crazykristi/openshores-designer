@@ -15,6 +15,7 @@
 #ifndef SHIPGEN_WINDOWLEAK_H
 #define SHIPGEN_WINDOWLEAK_H
 
+#include <QHash>
 #include <QList>
 #include <QPair>
 #include <QStringList>
@@ -34,12 +35,16 @@ struct WindowLeaks
 
 // 'grid' rays across each window (and its margin) from each place looked
 // from; sealing looks with more, and again with other grids.
-WindowLeaks		FindWindowLeaks(const AuDesign& design, int grid = 10, const QStringList& skipRooms = QStringList());
+WindowLeaks		FindWindowLeaks(const AuDesign& design, int grid = 10, const QStringList& skipRooms = QStringList(),
+					const QHash<QString, QList<AuPoint> >& eyes = QHash<QString, QList<AuPoint> >());
 
 // Covers the hull faces seen from inside through the windows. Returns how
 // many faces the lining has (0: nothing to seal). The windows of the rooms
 // in 'skipRooms' are left as they are: under a canopy the pilot looks out
 // through the hull's undrawn inside, and a lining would stand in the way.
-int				SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& skipRooms = QStringList());
+// 'eyes' has, by room, the places a pilot looks from: from there it is looked
+// all round, not only at the windows.
+int				SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& skipRooms = QStringList(),
+					const QHash<QString, QList<AuPoint> >& eyes = QHash<QString, QList<AuPoint> >());
 
 #endif // SHIPGEN_WINDOWLEAK_H

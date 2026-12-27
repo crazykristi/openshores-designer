@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QMutexLocker>
 #include "windowleak.h"
+#include "cockpit.h"
 #include "sohfile.h"
 #include <atomic>
 #include <thread>
@@ -3781,8 +3782,10 @@ static double TrisDistance(const QList<QVector<QPointF> >& tris, const QPointF& 
 struct CanopyCut
 {
 	bool	on = false;
-	double	sill = 0;		// The z the glass and the opened walls start at.
+	double	sill = 0;		// The z the glass starts at.
+	double	wallSill = 0;	// The z the walls are opened from (the sill, or higher in a closed cockpit).
 	double	eye = 0;		// The z of the eye the glass is looked at from.
+	double	seatEye = 0;	// Closed cockpit: the pilot's own eye as well (0: not).
 	double	reach = 0;		// How far past the outline (in the plan) the glass may be: the
 							// hull is not cut along the outline, its own faces are taken
 							// whole, so the glass ends where the model's canopy does.
@@ -3919,8 +3922,9 @@ static bool HullSkylight(AuScDesign& design, quint16 roomMeshId, const QString& 
 			if(canopy.on)
 			{
 				// Seen from the eye, with nothing of the hull before it.
-				AuPoint toEye = eyePoint;
-				if(hullFaces.Sight(centre - n * .05, toEye))
+				AuPoint toEye = eyePoint, toSeat(eyePoint.x, eyePoint.y, canopy.seatEye);
+				if(hullFaces.Sight(centre - n * .05, toEye) &&
+						(canopy.seatEye <= 0 || hullFaces.Sight(centre - n * .05, toSeat)))
 					continue;
 			}
 			else
@@ -3982,8 +3986,8 @@ static bool HullSkylight(AuScDesign& design, quint16 roomMeshId, const QString& 
 		}
 		AuScFaceList faces, kept;
 		roomPart->Faces(faces);
-		const AuPoint p0(rmn.x - 1, rmn.y - 1, canopy.sill), p1(rmx.x + 1, rmn.y - 1, canopy.sill),
-				p2(rmx.x + 1, rmx.y + 1, canopy.sill), p3(rmn.x - 1, rmx.y + 1, canopy.sill);
+		const AuPoint p0(rmn.x - 1, rmn.y - 1, canopy.wallSill), p1(rmx.x + 1, rmn.y - 1, canopy.wallSill),
+				p2(rmx.x + 1, rmx.y + 1, canopy.wallSill), p3(rmn.x - 1, rmx.y + 1, canopy.wallSill);
 		const AuPoint up(0, 0, 1);
 		faces.Slice(AuScFaceQuad(AuScPoint(p0, 0, 0, up), AuScPoint(p1, 0, 1, up), AuScPoint(p2, 1, 1, up), AuScPoint(p3, 1, 0, up)));
 		int walls = 0;
@@ -3997,7 +4001,7 @@ static bool HullSkylight(AuScDesign& design, quint16 roomMeshId, const QString& 
 				open = fabs(n.z) < .5;
 			}
 			for(int v = 0; v < f->VertexCount() && open; ++v)
-				open = AuPoint(f->Vertex(v)).z > canopy.sill - .01;
+				open = AuPoint(f->Vertex(v)).z > canopy.wallSill - .01;
 			const AuPoint c = f->FaceLocation();
 			if(open && TrisDistance(tris, QPointF(c.x, c.y)) < .6)
 				++walls;
@@ -10825,6 +10829,14 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			const TriRef b = plan.AcrossCellEdge(d.deck, d.cx, d.cy, d.side);
 			wayIn = wayIn || plan.Room(a) < 0 || !plan.Valid(b) || plan.Room(b) < 0;
 		}
+		int asCanopy = 0;
+		for(const PlanSkylight& w : plan.skylights)
+			asCanopy += w.shape == "canopy";
+		for(const PlanSkylight& w : drawn.skylights)
+			asCanopy -= w.shape == "canopy" && !w.skip;
+		if(asCanopy > 0)
+			report.notes << QString("The cockpit's ceiling windows that follow the hull were built as a canopy, on over the nose "
+					"where there is hull, so that the pilot sees out ahead. Ceiling windows drawn flat stay as they are.");
 		if(!cockpit)
 			report.warnings << "Fighter mode: there is no cockpit. Draw a room of type Bridge (the Cockpit) for the pilot.";
 		if(!wayIn)
@@ -12446,6 +12458,12 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				canopy.sill = z0 + qMin(plan.windowSillFeet, (z1 - z0) / 2);
 				canopy.eye = z0 + qMax(canopy.sill - z0 + .3, qMin(3.0, z1 - z0 - .3));
 				canopy.reach = s * .6;
+				// A closed cockpit: walls up to a little under the eye of the
+				// one in the seat (a seat is about 1.7 ft high).
+				canopy.wallSill = plan.canopyOpen ? canopy.sill
+						: qMax(canopy.sill, z0 + 1.7 + plan.PilotEye() - .6);
+				if(!plan.canopyOpen)
+					canopy.seatEye = z0 + 1.7 + plan.PilotEye();
 			}
 			if(HullSkylight(*design, first.room->meshId, first.room->group, tris, edges, plane, sgn, gap, canopy))
 			{
@@ -12453,7 +12471,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					sky[j].done = true;
 				++report.skylights;
 				++report.hullSkylights;
-				if(canopy.on && !report.canopyRooms.contains(first.room->group))
+				if(canopy.on && !plan.canopyOpen && !report.closedCanopies.contains(first.room->group))
+					report.closedCanopies << first.room->group;
+				if(canopy.on && plan.canopyOpen && !report.canopyRooms.contains(first.room->group))
 					report.canopyRooms << first.room->group;
 				if(first.canopy)
 					++report.canopies;
@@ -14384,10 +14404,30 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			report.hullFaces += faces.size();
 		}
 
+	// A closed cockpit: nothing in the way ahead, and no look into the craft.
+	if(!plan.canopyOpen)
+		for(const QString& room : report.closedCanopies)
+		{
+			const CockpitShell shell = CloseCockpit(*design, room, plan.PilotEye());
+			if(shell.glass || shell.ledge || shell.bulkhead)
+				report.notes << QString("Closed cockpit '%1': %2 more hull faces ahead of the pilot are glass; a ledge from the "
+						"walls out to the hull (%3 faces) and a bulkhead behind the seat (%4).").arg(room).arg(shell.glass)
+						.arg(shell.ledge).arg(shell.bulkhead);
+		}
+
 	// The hull's inside, seen through the windows, covered (the game does
 	// not draw it, and the sky shows through).
 	if(plan.windowLining)
-		report.windowLining = SealWindowLeaks(*design, report.notes, report.canopyRooms);
+	{
+		// In a closed cockpit also what the pilot sees from the seat, and
+		// someone rather shorter or taller.
+		QHash<QString, QList<AuPoint> > eyes;
+		if(report.canopies && !plan.canopyOpen)
+			for(double off : { -.8, 0.0, .8 })
+				for(const StationView& v : CheckStationViews(design->Parts(), qMax(.8, plan.PilotEye() + off)))
+					eyes[v.group] << v.eye;
+		report.windowLining = SealWindowLeaks(*design, report.notes, report.canopyRooms, eyes);
+	}
 
 	// Decals, last, so that they lie on the finished hull.
 	ApplyPlanTexturePaint(*design, plan, originShift.z, report);
@@ -14426,14 +14466,29 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// A fighter's pilot has to see out: what the helm (and a captain's
 	// chair) sees from the seat (`shipgen view-check` for the whole of it).
 	if(plan.IsFighter())
-		for(const StationView& v : CheckStationViews(design->Parts()))
+	{
+		QStringList sees;
+		for(double eye : { 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0, 4.4 })
+			for(const StationView& v : CheckStationViews(design->Parts(), eye))
+				if(v.type.contains("Helm") && v.SeesAhead())
+				{
+					sees << QString::number(eye);
+					break;
+				}
+		if(!sees.isEmpty())
+			report.notes << QString("The pilot sees out ahead with eyes from %1 to %2 ft above the seat (tried from 1.2 to "
+					"4.4 ft); the plan's own eye height is %3 ft.").arg(sees.first(), sees.last()).arg(plan.PilotEye());
+	}
+	if(plan.IsFighter())
+		for(const StationView& v : CheckStationViews(design->Parts(), plan.PilotEye()))
 		{
 			const ViewSector* ahead = v.Sector("ahead");
 			if(!ahead || !ahead->rays)
 				continue;
 			if(!v.SeesAhead())
 				report.warnings << QString("The %1 sees out ahead only %2 % of the way (glass %3 %); a canopy over the "
-						"cockpit (ceiling window tool, Canopy) lets the pilot see out all round.")
+						"cockpit and on over the nose (ceiling window tool, Canopy) lets the pilot see out, and with Canopy "
+						"inside: Open all round nothing of the craft is in the way.")
 						.arg(v.type).arg(ahead->Percent(ahead->SeesOut())).arg(ahead->Percent(ahead->glass));
 			else
 				report.notes << QString("The %1 sees out ahead %2 % of the way, %3 % through glass.")

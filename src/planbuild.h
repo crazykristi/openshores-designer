@@ -175,6 +175,7 @@ struct PlanBuildReport
 	int				zeroGJoins = 0;		// Zero-G shafts opened into the one above.
 	int				zeroGNoLadder = 0;
 	int				windowLining = 0;	// Faces covering the hull's inside behind windows.
+	QStringList		closedCanopies;		// Rooms under a canopy kept as a closed cockpit.
 	QStringList		canopyRooms;		// Rooms under a canopy: seen through, never lined.	// Of those, joins with no ladder placed by hand.
 	int				openJoins = 0;		// "Open to Deck Below" rooms opened into the room below.
 	int				stairs = 0;

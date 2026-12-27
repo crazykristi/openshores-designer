@@ -869,7 +869,7 @@ keys = ("maneuverDrive station fireControlModule maxFaces windowSill windowTop j
         "ceilingTexture doorTexture flatWindows windowStyle hullWindowGlass windowLining roofsWalkable bridgeStyle "
         "deskStanding consoleHolo statusDisplays directionSigns deckPlans holoDisplays volumeGrid panelLines "
         "ceilingLights lightColour lightStrength lightRoomsDim interiorStyle interiorShapes textureCompression textureMaxSide "
-        "deskHeight handModules statsQuality hullDoorExit hullStyle slopedDecks smoothing panels").split()
+        "deskHeight canopyInside pilotEye handModules statsQuality hullDoorExit hullStyle slopedDecks smoothing panels").split()
 print(" ".join(k for k in keys if k not in d))' "$WORK/plan/saved1.json" 2>&1)
 	if [ -z "$missing" ] && cmp -s "$WORK/plan/saved1.json" "$WORK/plan/saved2.json"; then
 		pass=$((pass+1))
@@ -1510,7 +1510,7 @@ MCP
 			qgrep '"My blue".* on 0 hull' "$SP/all-plan.txt" &&
 			qgrep 'Painted [0-9]* hull triangle(s):' "$SP/unpainted.txt" &&
 			[ "$(grep '"My blue"' "$SP/unpainted-plan.txt" | grep -o 'on [0-9]* hull')" = "$blue_raw" ] &&
-			[ "$shipsum" = "6c78bb7b278feb0336b8c0e677d8b66a03f64248e6ff303652a17f24e18def8a" ]; then
+			[ "$shipsum" = "551231fa01c7c016eeb29f77f6f953f14ffd7f85e2d17560847484afc7244678" ]; then
 		pass=$((pass+1))
 		echo "  ok    apply_style: palette only, all, only the unpainted (hand paint kept), generated ship unchanged"
 	else
@@ -1584,6 +1584,10 @@ if all(h[(y * W + x) * 4 + k] for y in rows for k in range(4)):
 p['skylights'] = sky
 json.dump(p, open(sys.argv[2], 'w'))
 PY
+	# This box of a hull has no bubble: its cockpit is seen out of only with
+	# the canopy open all round.
+	cp "$WORK/plan/fighter-canopy.json" "$WORK/plan/fighter-closed.json"
+	sed -i 's/"canopyInside": *"closed"/"canopyInside": "open"/' "$WORK/plan/fighter-canopy.json"
 	"$SHIPGEN" build-plan "$WORK/plan/fighter-canopy.json" --out "$WORK/plan/fighter-canopy.SoH" > "$WORK/plan/fighter-canopy.txt" 2>&1
 	"$SHIPGEN" audit "$WORK/plan/fighter-canopy.SoH" > "$WORK/plan/fighter-canopy.audit" 2>&1
 	"$SHIPGEN" view-check "$WORK/plan/fighter-canopy.SoH" > "$WORK/plan/fighter-canopy.view" 2>&1; viewOk=$?
@@ -1601,6 +1605,39 @@ PY
 		grep -E 'Canop|sees out|reaches|Error|Warning' "$WORK/plan/fighter-canopy.txt"
 		sed -n '/Parts sticking/,$p' "$WORK/plan/fighter-canopy.audit"
 		cat "$WORK/plan/fighter-canopy.view"
+	fi
+	# Ceiling windows that follow the hull over a fighter's cockpit are built
+	# as a canopy: their frame stood between the pilot and the nose.
+	sed 's/"shape": *"canopy"/"shape": "hull"/g' "$WORK/plan/fighter-canopy.json" > "$WORK/plan/fighter-glass.json"
+	if "$SHIPGEN" build-plan "$WORK/plan/fighter-glass.json" --out "$WORK/plan/fighter-glass.SoH" > "$WORK/plan/fighter-glass.txt" 2>&1 &&
+			grep -q 'were built as a canopy' "$WORK/plan/fighter-glass.txt" && grep -q '^Canopies     : 1$' "$WORK/plan/fighter-glass.txt" &&
+			grep -q 'sees out ahead 100 %' "$WORK/plan/fighter-glass.txt" && grep -q 'Errors (0)' "$WORK/plan/fighter-glass.txt"; then
+		pass=$((pass+1))
+		echo "  ok    a fighter's cockpit under hull glass gets a canopy, and the pilot sees out ahead"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a fighter's cockpit under hull glass"
+		grep -E 'Canop|canopy|sees out|Error' "$WORK/plan/fighter-glass.txt"
+	fi
+	# A closed cockpit (the default) keeps the room's walls up to just under
+	# the pilot's eye, whose height the plan has, and lines the hull's inside.
+	sed 's/"pilotEye": *[0-9.]*/"pilotEye": 1.2/' "$WORK/plan/fighter-closed.json" > "$WORK/plan/fighter-short.json"
+	for f in fighter-closed fighter-short; do
+		"$SHIPGEN" build-plan "$WORK/plan/$f.json" --out "$WORK/plan/$f.SoH" > "$WORK/plan/$f.txt" 2>&1
+	done
+	roomTop() { "$SHIPGEN" parts "$1" 2>&1 | grep '  Room  ' | head -1 | sed 's/.*\.\.//'; }
+	topOpen=$(roomTop "$WORK/plan/fighter-canopy.SoH"); topShort=$(roomTop "$WORK/plan/fighter-short.SoH"); topClosed=$(roomTop "$WORK/plan/fighter-closed.SoH")
+	if grep -q 'Errors (0)' "$WORK/plan/fighter-closed.txt" && grep -q 'Errors (0)' "$WORK/plan/fighter-short.txt" &&
+			grep -q "Closed cockpit 'Cockpit': .*out to the hull ([1-9].*a bulkhead behind the seat ([1-9]" "$WORK/plan/fighter-closed.txt" &&
+			! grep -q "Closed cockpit" "$WORK/plan/fighter-canopy.txt" &&
+			grep -q '^Window lining: ' "$WORK/plan/fighter-closed.txt" && ! grep -q '^Window lining: ' "$WORK/plan/fighter-canopy.txt" &&
+			awk "BEGIN { exit !($topOpen < $topShort && $topShort < $topClosed) }"; then
+		pass=$((pass+1))
+		echo "  ok    a closed cockpit keeps its walls up to the pilot's eye ($topOpen open, $topShort short, $topClosed usual)"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a closed cockpit ($topOpen open, $topShort short, $topClosed usual)"
+		grep -E 'Error|Window lining' "$WORK/plan/fighter-closed.txt" "$WORK/plan/fighter-short.txt"
 	fi
 	# Stations, berths and paths placed by hand (Crew step) are built where
 	# they are, and the build adds only the rest; what the Build page leaves
@@ -2997,6 +3034,15 @@ CALLS
 			echo "  FAIL  windows following the hull"
 			grep -E '^Hull windows|^Windows|Error' "$WORK/plan/hullwin.txt"
 		fi
+		# Merging the hull's cuts again turned its shading inwards: the game
+		# lit such a ship from below.
+		if "$SHIPGEN" facing-check "$WORK/plan/hullwin.SoH" 2>&1 | qgrep '^Hull shading: 0 triangle(s) lit from the inside'; then
+			pass=$((pass+1))
+			echo "  ok    a hull with windows set into it is lit from outside"
+		else
+			fail=$((fail+1))
+			echo "  FAIL  a hull with windows set into it is lit from the inside"
+		fi
 		# Windows dragged out together (one row) are one window even without
 		# joinWindows; a window of no row stays on its own.
 		python3 - "$WORK/plan/hullwin.json" "$WORK/plan/winrow.json" <<'PY'
@@ -3034,15 +3080,6 @@ PY
 				[ "$(grep -o '"style": *"hull"' "$WORK/plan/winstyle-turned.json" | wc -l)" -eq 10 ]; then
 			pass=$((pass+1))
 			echo "  ok    each window follows the hull or has a frame, as set"
-		# Merging the hull's cuts again turned its shading inwards: the game
-		# lit such a ship from below.
-		if "$SHIPGEN" facing-check "$WORK/plan/hullwin.SoH" 2>&1 | qgrep '^Hull shading: 0 triangle(s) lit from the inside'; then
-			pass=$((pass+1))
-			echo "  ok    a hull with windows set into it is lit from outside"
-		else
-			fail=$((fail+1))
-			echo "  FAIL  a hull with windows set into it is lit from the inside"
-		fi
 		else
 			fail=$((fail+1))
 			echo "  FAIL  window style per window"

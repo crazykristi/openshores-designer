@@ -144,6 +144,23 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
+* **Fighter cockpits: closed or open, for a pilot of any height.** Under the
+  ceiling window tool:
+  * *Canopy inside*: *Closed cockpit* (the default) keeps the walls up to
+    just under the pilot's eyes, with a ledge from them out to the hull and a
+    bulkhead behind the seat. Hull in the way ahead becomes glass; *Open all
+    round* is the canopy as it was, looking out through the craft, as with a
+    VR helmet.
+  * *Pilot's eye height*: above the seat, about 2.4 ft for a human. The walls
+    and the build's word on the view ahead go by it, and the build says for
+    which eye heights the pilot sees out ahead.
+  * Ceiling windows that follow the hull over a fighter's cockpit are built
+    as a canopy, about 5 ft on over the nose: their frame stood in the way
+    ahead. Windows in the front wall under it are left out. Flat ceiling
+    windows stay as drawn.
+
+  In the plan: `"canopyInside": "closed"` or `"open"`, `"pilotEye"` in feet.
+
 * **The 3D view can look as the game does, normal or experimental** (*View >
   3D view look*; **F7** switches between the two):
   * *Working view*: the see-through hull, as before.
@@ -153,6 +170,9 @@ plan file (`.json`) and what you expected help most.
   * *As the game, experimental*: the same with OpenShores' new
     "Experimental" graphics style: HDR light, automatic exposure, bloom and
     its softer colours.
+
+  Both hide the back of every face, as the game does, so a face turned the
+  wrong way shows as a hole.
 
   It is an approximation: one white sun, no star sky, shadows, lens flare or
   planet light, and the exposure adapts at once. The choice is remembered.
@@ -171,9 +191,6 @@ plan file (`.json`) and what you expected help most.
   <ft|m>` counts it from the command line.
 
 * **A warning when the game's Preview can freeze**: on a very big ship the
-  Both hide the back of every face, as the game does, so a face turned the
-  wrong way shows as a hole.
-
   game counts the whole hull again on entering Preview, and after 30 seconds
   it drops you out of the designer. The Hull page, the volumes box, the model
   import dialog, `build-plan` and the import notes say so.

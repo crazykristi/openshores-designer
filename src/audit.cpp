@@ -837,6 +837,8 @@ bool ShouldBeInside(const AuScPart* part)
 		return false;		// Outdoors on purpose (walkways and their railings, #19).
 	if(part->GroupName() == "Model Sheets" && !part->IsHullMesh())
 		return false;		// A model's flat sheets (solar wings), outside the hull on purpose.
+	if(part->GroupName() == "Window Lining")
+		return false;		// Copies of the hull's own faces, 0.03 ft in from them: at most a sliver at a thin edge.
 	if(part->IsHullMesh())
 		return part->GroupName() == "Frame";
 	if(part->IsRoomVoid())

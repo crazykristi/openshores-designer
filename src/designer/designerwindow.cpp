@@ -1605,6 +1605,21 @@ QWidget* DesignerWindow::MakeRoomPage()
 									"sill up, its sides too, and the room's walls there are open above the sill, so "
 									"the pilot sees out all round. Drawn filled.");
 		skyForm->addRow("Glass", m_skylightShape);
+		m_canopyInside = new QComboBox;
+		m_canopyInside->addItem("Closed cockpit", false);
+		m_canopyInside->addItem("Open all round", true);
+		m_canopyInside->setToolTip("What the pilot sees inside a canopy, for the whole craft.\n\n"
+				"Closed cockpit: the walls stay, up to just under the pilot's eyes, and the hull is seen from inside.\n\n"
+				"Open all round: the walls are open from the window sill up and the hull is not seen from inside, so "
+				"the pilot looks out through the craft, as with a VR helmet.");
+		skyForm->addRow("Canopy inside", m_canopyInside);
+		connect(m_canopyInside, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+		m_pilotEye = new QDoubleSpinBox;
+		m_pilotEye->setToolTip("How high the pilot's eyes are above the seat, for the whole craft: about 2.4 ft (0.73 m) for "
+				"a human. Races differ a lot; set it for yours. The cockpit's walls and the build's word on the "
+				"view ahead go by it.");
+		skyForm->addRow("Pilot's eye height", m_pilotEye);
+		connect(m_pilotEye, &QDoubleSpinBox::editingFinished, this, &DesignerWindow::OnSettingsChanged);
 		QVBoxLayout* helpRow = new QVBoxLayout;
 		m_skylightDiagram = new WindowDiagram;
 		m_skylightDiagram->setFixedSize(150, 150);
@@ -4188,6 +4203,8 @@ void DesignerWindow::RefreshAll()
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
+	m_canopyInside->setCurrentIndex(m_plan.canopyOpen ? 1 : 0);
+	m_pilotEye->setValue(Shown(m_plan.PilotEye()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
 	m_consoleHolo->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()) && m_plan.StationStyle() != "holographic");
@@ -4195,6 +4212,17 @@ void DesignerWindow::RefreshAll()
 	m_planKind->setCurrentIndex(qMax(0, m_planKind->findData(m_plan.IsBuilding() ? "building" : m_plan.IsFighter()
 			? "fighter" : m_plan.station ? "station" : "ship")));
 	m_fighterBanner->setVisible(m_plan.IsFighter());
+	// A fighter's ceiling glass starts as a canopy, as the build makes it.
+	if(m_plan.IsFighter() && m_skylightShape->currentData().toString().isEmpty())
+	{
+		m_skylightShape->setCurrentIndex(m_skylightShape->findData("canopy"));
+		m_skylightShape->setProperty("forFighter", true);
+	}
+	else if(!m_plan.IsFighter() && m_skylightShape->property("forFighter").toBool())
+	{
+		m_skylightShape->setCurrentIndex(m_skylightShape->findData(""));
+		m_skylightShape->setProperty("forFighter", false);
+	}
 	m_updating = false;
 	RefreshBuilding();
 	RefillRoomTypes();
@@ -5296,7 +5324,7 @@ void DesignerWindow::ApplyUnits()
 	struct Box { QDoubleSpinBox* box; double lo, hi, step; };
 	const Box boxes[] = {
 		{ m_cellFeet, 2, TriPlan::kBiggestCellFeet, .5 }, { m_deckFeet, m_plan.IsFighter() ? 4.0 : 8.0, 40, .5 }, { m_floorFeet, .5, 4, .5 }, { m_skin, .5, 10, .5 },
-		{ m_windowSill, 0, 6, .5 }, { m_deskHeight, 2.2, 5.5, .1 }, { m_windowTop, 3, 20, .5 }, { m_emitterSize, 1, 200, .5 },
+		{ m_windowSill, 0, 6, .5 }, { m_deskHeight, 2.2, 5.5, .1 }, { m_pilotEye, .8, 10, .1 }, { m_windowTop, 3, 20, .5 }, { m_emitterSize, 1, 200, .5 },
 	};
 	const bool wasUpdating = m_updating;
 	m_updating = true;
@@ -6196,6 +6224,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.windowStyle = m_hullWindows->isChecked() ? QString("hull") : QString();
 	m_plan.hullWindowGlass = m_hullWindowGlass->currentData().toString();
 	m_plan.windowLining = m_windowLining->isChecked();
+	m_plan.canopyOpen = m_canopyInside->currentData().toBool();
 	UpdateWindowHelp();
 	m_plan.shieldColour = m_shieldColourNow;
 	m_plan.shieldOpacity = m_shieldOpacity->value() / 100.0;
@@ -6205,6 +6234,8 @@ void DesignerWindow::OnSettingsChanged()
 	if(fabs(m_deskHeight->value() - Shown(m_plan.DeskTopFeet())) > 1e-9)
 		m_plan.deskHeightFeet = Feet(m_deskHeight->value());
 	m_plan.deskStanding = m_deskPosture->currentData().toBool();
+	if(fabs(m_pilotEye->value() - Shown(m_plan.PilotEye())) > .006)
+		m_plan.pilotEyeFeet = Feet(m_pilotEye->value());
 	m_plan.consoleHolo = m_consoleHolo->isChecked() && m_plan.StationStyle() != "holographic";
 	m_plan.statusDisplays = m_statusDisplays->isChecked();
 	m_plan.directionSigns = m_directionSigns->isChecked();

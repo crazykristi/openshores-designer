@@ -797,6 +797,15 @@ public:
 	// Inward copies of the hull faces seen from inside through a window
 	// (windowleak.h), so the sky does not show through them.
 	bool	windowLining = true;
+	// Under a canopy: false keeps the room as a closed cockpit (its walls up
+	// to just under the pilot's eye, the hull's inside lined), true opens the
+	// walls from the window sill up and lines nothing, so the pilot sees out
+	// all round through the craft itself.
+	bool	canopyOpen = false;
+	// The pilot's eye above the seat, in feet; 0 the usual 2.4. The game's
+	// races differ a lot in height.
+	double	pilotEyeFeet = 0;
+	double	PilotEye() const { return pilotEyeFeet > 0 ? qBound(.8, pilotEyeFeet, 10.0) : 2.4; }
 	// The colour of shields (door kinds "shield" and "shieldDoor") and of
 	// the panes of "screen" windows, and how solid they look (0 to 1).
 	QColor	shieldColour = QColor(70, 160, 255);

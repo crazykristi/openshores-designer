@@ -298,6 +298,11 @@ QJsonArray PlanToolDefinitions()
 		p["panelLines"] = Prop("string", "Ships: thin strips a shade darker than the hull just off its skin: none, decks "
 				"(round the hull at every deck line) or grid (and across it every 20 ft along its length). They cost "
 				"faces, no image memory.");
+		p["canopyInside"] = Prop("string", "Under a canopy (a fighter's cockpit): closed keeps the walls up to just under the "
+				"pilot's eyes and lines the hull's inside; open opens the walls and lines nothing, so the pilot sees "
+				"out all round through the craft.");
+		p["pilotEye"] = Prop("number", "The pilot's eyes above the seat, in feet (0.8 to 10; 0 the usual 2.4). Races "
+				"differ a lot in height.");
 		p["statusDisplays"] = Prop("boolean", "The game's status displays (alert, mission, world map, life support) "
 								   "framed on the bridge walls above the desks (true, the default).");
 		p["textureCompression"] = Prop("string", "How the design's own texture images are stored, so they take less "
@@ -3295,6 +3300,20 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			plan.autoPads = BoolArg(args, "autoPads", plan.autoPads);
 		else if(key == "autoPaths")
 			plan.autoPaths = BoolArg(args, "autoPaths", plan.autoPaths);
+		else if(key == "canopyInside")
+		{
+			const QString inside = args["canopyInside"].toString();
+			if(inside != "closed" && inside != "open")
+				throw Fail{ QString("canopyInside is closed or open, not '%1'").arg(inside) };
+			plan.canopyOpen = inside == "open";
+		}
+		else if(key == "pilotEye")
+		{
+			const double feet = args["pilotEye"].toDouble(-1);
+			if(feet < 0 || feet > 10 || (feet > 0 && feet < .8))
+				throw Fail{ QString("pilotEye is 0.8 to 10 feet above the seat, or 0 for the usual 2.4") };
+			plan.pilotEyeFeet = feet;
+		}
 		else if(key == "statusDisplays")
 			plan.statusDisplays = BoolArg(args, "statusDisplays", plan.statusDisplays);
 		else if(key == "directionSigns")

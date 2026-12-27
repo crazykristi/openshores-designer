@@ -102,13 +102,31 @@ QString Text(const AuPoint& p)
 
 } // namespace
 
-WindowLeaks FindWindowLeaks(const AuDesign& design, int grid, const QStringList& skipRooms)
+WindowLeaks FindWindowLeaks(const AuDesign& design, int grid, const QStringList& skipRooms,
+		const QHash<QString, QList<AuPoint> >& pilotEyes)
 {
 	WindowLeaks result;
 	const QVector<Tri> tris = CollectTris(design);
 	const AuScParts& parts = design.Parts();
 	const int eyesWanted = grid > 10 ? 6 : 4;
 	QSet<QPair<quint16, int> > inside;
+	// All round from a pilot's eye. The steps go by the grid, so that each
+	// round of sealing looks along other lines.
+	for(auto it = pilotEyes.constBegin(); it != pilotEyes.constEnd(); ++it)
+		for(const AuPoint& eye : it.value())
+		{
+			const int rows = grid * 3, columns = grid * 6;
+			for(int i = 0; i < rows; ++i)
+				for(int j = 0; j < columns; ++j)
+				{
+					const double pitch = M_PI * ((i + .5) / rows - .5), yaw = 2 * M_PI * (j + (i % 2) * .5) / columns;
+					const AuPoint d(cos(yaw) * cos(pitch), sin(yaw) * cos(pitch), sin(pitch));
+					double dist;
+					const int hit = FirstHit(tris, eye, d, dist);
+					if(hit >= 0 && tris.at(hit).kind == HullFace && tris.at(hit).out.Dot(d) > 0)
+						inside.insert(qMakePair(tris.at(hit).part, tris.at(hit).face));
+				}
+		}
 	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
 	{
 		const AuScPart* window = it.value();
@@ -202,7 +220,8 @@ WindowLeaks FindWindowLeaks(const AuDesign& design, int grid, const QStringList&
 	return result;
 }
 
-int SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& skipRooms)
+int SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& skipRooms,
+		const QHash<QString, QList<AuPoint> >& eyes)
 {
 	// Each face turned round and moved in a little along its own normal, so
 	// that from inside it is seen instead of the sky. Looked for again with
@@ -215,7 +234,7 @@ int SealWindowLeaks(AuDesign& design, QStringList& notes, const QStringList& ski
 	QSet<QPair<quint16, int>> lined;
 	for(int grid : { 16, 13, 11 })
 	{
-		const WindowLeaks leaks = FindWindowLeaks(design, grid, skipRooms);
+		const WindowLeaks leaks = FindWindowLeaks(design, grid, skipRooms, eyes);
 		windows = qMax(windows, leaks.leaky);
 		if(leaks.insideFaces.isEmpty())
 			break;

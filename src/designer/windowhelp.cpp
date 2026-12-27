@@ -23,7 +23,7 @@ QString WindowStyleKey(const TriPlan& plan, const QString& style)
 QString SkylightStyleKey(const TriPlan& plan, const QString& shape)
 {
 	if(shape == "canopy")
-		return "sky-canopy";
+		return plan.canopyOpen ? "sky-canopy" : "sky-canopy-closed";
 	if(shape == "hull" || (shape.isEmpty() && plan.windowStyle == "hull"))
 		return "sky-hull";
 	return "sky-frame";
@@ -100,6 +100,13 @@ QString WindowStyleText(const TriPlan& plan, const QString& chosen, bool ceiling
 				"any shape.")
 			+ Entry("Outside:", "the glass is part of the hull's surface, with no frame.")
 			+ Entry("Pick it:", "under a curved or sloping hull top.");
+	else if(key == "sky-canopy-closed")
+		text += Entry("Hull:", "the hull over the room's cells is glass from the window sill up, its sides too.")
+			+ Entry("Room walls:", "stay, up to just under the pilot's eyes (the eye height above).")
+			+ Entry("Inside:", "a closed cockpit under a bubble of glass; the hull is seen from inside.")
+			+ Entry("Outside:", "a glass canopy standing in the hull.")
+			+ Entry("Pick it:", "for a cockpit under a bubble (a fighter's); draw it over the cells under the canopy and on "
+					"over the nose as far as the bubble goes. <i>Open all round</i> takes the walls away too.");
 	else if(key == "sky-canopy")
 		text += Entry("Hull:", "the hull over the room's cells is glass from the window sill up, its sides too.")
 			+ Entry("Room walls:", "open above the sill, so the pilot sees out all round.")
@@ -160,7 +167,7 @@ void WindowDiagram::paintEvent(QPaintEvent*)
 	const QColor wallColour(150, 156, 168), hullColour(110, 140, 180), glass(120, 210, 255), frame(255, 170, 60);
 	const QColor roomColour(52, 58, 70), skyColour(24, 28, 40);
 	const bool ceiling = m_key.startsWith("sky-");
-	const bool canopy = m_key == "sky-canopy";
+	const bool closed = m_key == "sky-canopy-closed", canopy = closed || m_key == "sky-canopy";
 	const QString key = ceiling ? (m_key == "sky-hull" ? QString("faces") : m_key == "sky-frame" ? QString("frame") : m_key)
 			: m_key;
 	QFont small = font();
@@ -196,22 +203,26 @@ void WindowDiagram::paintEvent(QPaintEvent*)
 		p.fillRect(QRectF(0, 0, 120, 120), skyColour);
 		p.fillRect(QRectF(20, 70, 80, 40), roomColour);
 		p.setPen(QPen(wallColour, 3));
-		p.drawLine(20, 110, 20, 86);
-		p.drawLine(100, 110, 100, 86);
+		const int wallTop = closed ? 72 : 86;
+		p.drawLine(20, 110, 20, wallTop);
+		p.drawLine(100, 110, 100, wallTop);
 		p.setPen(QPen(hullColour, 3));
 		p.drawLine(4, 110, 20, 110);
 		p.drawLine(100, 110, 116, 110);
 		p.setPen(QPen(glass, 2.5));
 		p.drawArc(QRectF(12, 20, 96, 100), 0, 180 * 16);
 		p.setPen(QPen(wallColour, 1, Qt::DotLine));
-		p.drawLine(20, 86, 20, 36);
-		p.drawLine(100, 86, 100, 36);
+		if(!closed)
+		{
+			p.drawLine(20, 86, 20, 36);
+			p.drawLine(100, 86, 100, 36);
+		}
 		p.setBrush(QColor(255, 255, 255, 140));
 		p.setPen(Qt::NoPen);
-		p.drawEllipse(QPointF(60, 96), 5, 5);
+		p.drawEllipse(QPointF(60, closed ? 66 : 96), 5, 5);
 		label("inside", QPointF(60, 114), QColor(190, 190, 200));
 		label("sky", QPointF(60, 8), QColor(190, 190, 200));
-		label("walls open", QPointF(60, 58), glass);
+		label(closed ? "walls up to the eye" : "walls open", QPointF(60, closed ? 84 : 58), glass);
 		return;
 	}
 	// The room's wall.

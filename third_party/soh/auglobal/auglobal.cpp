@@ -20,6 +20,12 @@
 #include <QString>
 #include <QAtomicInt>
 #include <QTextStream>
+#include <QThread>
+#include <QStringList>
+#if defined(Q_OS_LINUX)
+#include <execinfo.h>
+#include <stdlib.h>
+#endif
 
 AUGLOBAL_DLL AuGlobal*					gp_AuGlobal = 0;		// This is the one and only global data pointer.
 
@@ -535,7 +541,7 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_EnablePirateEncounters = true;
 	m_EnableReportOfficers = true;
 	m_EnableCityCitizens = true;
-	m_EnableVekTar = false;
+	m_EnableVekTar = true;
 	m_EnableSensorScanByCity = true;
 	m_EnableSensorScanByShip = true;
 	m_EnableSensorScanByStation = true;
@@ -2851,6 +2857,8 @@ void AuGlobal::SetDrawClouds(int drawClouds)
 	m_Settings.writeEntry("/Settings/DrawClouds", m_DrawClouds);
 }
 
+bool AuGlobal::s_ClassicGraphics = false;
+
 void AuGlobal::SetCloudMode(int cloudMode)
 {
 	m_CloudMode = cloudMode == 1 ? 1 : 0;
@@ -3151,3 +3159,22 @@ QString AuGlobal::GameName() const
 
 //static
 
+const DbCommodity& AuGlobal::BadCommodity(COMMODITYID cid) const
+{
+	static QAtomicInt s_Reported(0);
+	if(s_Reported.fetchAndAddRelaxed(1) < 20)
+	{
+		QStringList stack;
+#if defined(Q_OS_LINUX)
+		void* frames[24];
+		int n = backtrace(frames, 24);
+		char** names = backtrace_symbols(frames, n);
+		for(int i = 1; names && i < n; i++)
+			stack << QString::fromLatin1(names[i]);
+		free(names);
+#endif
+		qWarning().noquote() << "warning: bad commodity id" << (quint32)cid << "of" << m_CommodityArray.count() << "thread"
+				<< QString::number((quintptr)QThread::currentThreadId(), 16) << "stack" << stack.join(" | ");
+	}
+	return m_CommodityArray[CID_Invalid];
+}

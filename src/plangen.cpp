@@ -4869,8 +4869,8 @@ struct Builder
 	// Windows on the outside walls. Each room's windows are a group (one
 	// shared row in a ribbon, or one each); the groups are kept to a budget,
 	// spread evenly, as every window costs faces (the cut, the frame, the
-	// lining of what is seen through it): the game takes a building of 14 MB
-	// at most, and the engine's cut grows slow with very many windows. A
+	// lining of what is seen through it): the game takes a building of 60 MB
+	// at most (7 MB compressed), and the engine's cut grows slow with very many windows. A
 	// bridge keeps its windows.
 	void Windows()
 	{
@@ -5431,7 +5431,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		SizePowerPlant(plan.building);
 	const int decks = qMax(1, cv.decks.size());
 	// Every room costs about 33 KB of the blueprint (the room and its void),
-	// and the game takes a building of 14 MB at most: with too many rooms
+	// and the game takes a building of 60 MB at most (7 MB compressed): with too many rooms
 	// the plan is laid out again with bigger ones (doors further apart).
 	const int roomBudget = 160;
 	const TriPlan base = plan;
@@ -5510,7 +5510,7 @@ Try MakeTry(const PlanGenSettings& s, const StyleDef& style, const QString& purp
 		t.log << QString("Rooms made bigger (doors %1 times as far apart) so that the blueprint stays within the "
 				"game's size limit: %2 rooms.").arg(1 + .6 * attempt, 0, 'f', 1).arg(plan.rooms.size());
 	if(plan.rooms.size() > roomBudget)
-		t.log << QString("%1 rooms: the blueprint may be bigger than the game takes (14 MB for a building); a smaller "
+		t.log << QString("%1 rooms: the blueprint may be bigger than the game takes (60 MB for a building, 7 MB compressed); a smaller "
 				"or lower design is safer.").arg(plan.rooms.size());
 	if(!missing.isEmpty())
 		t.log << "Not placed (no room left for them): " + missing.join(", ") + ".";

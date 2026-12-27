@@ -151,7 +151,7 @@ int					DesignFaceCount(const AuDesign& design);
 int					DesignTriangleCount(const AuDesign& design);
 
 // How full the design is, as a percentage of the game's blueprint size
-// limit (14,000,000 bytes uncompressed).
+// limit (uncompressed: 120,000,000 bytes for a ship, 60,000,000 for a building).
 double				DesignSizePercent(const AuDesign& design);
 
 #endif // SHIPGEN_DECAL_H

@@ -13,13 +13,15 @@
 #include "auscparts.h"
 #include "interior.h"
 #include "paint.h"
+#include "texcompress.h"
+#include "aubdreport.h"
+#include "auscreport.h"
 
 namespace
 {
 
 const double	kLift = 0.02;			// Feet the decal stands off the hull, so that it never flickers.
 const double	kFacing = 0.17;			// cos 80 degrees: faces turned further away get no decal.
-const double	kSizeLimit = 14000000.0;	// The game's blueprint size limit, uncompressed.
 const int		kPad = 2;				// Transparent pixels round the image; the game repeats textures.
 
 struct HullTri
@@ -911,7 +913,8 @@ int DesignTriangleCount(const AuDesign& design)
 
 double DesignSizePercent(const AuDesign& design)
 {
-	return double(design.MemoryUsage()) * 100.0 / kSizeLimit;
+	const double limit = design.Type() == AuDesign::BLUEPRINT_Building ? AuBdReport::SizeLimit() : AuScReport::SizeLimit();
+	return double(design.MemoryUsage()) * 100.0 / limit;
 }
 
 bool AddDecal(AuDesign& design, const DecalOptions& opts, DecalResult& result, QString& error)
@@ -933,7 +936,7 @@ bool AddDecal(AuDesign& design, const DecalOptions& opts, DecalResult& result, Q
 	QImage loaded;
 	if(!LoadPaintImage(opts.image, loaded, error))
 		return false;
-	const int maxContent = AuDesignTex::MaxImageDimension() - 2 * kPad;
+	const int maxContent = kGameDesignerImageSide - 2 * kPad;
 	QImage content = loaded;
 	if(content.width() > maxContent || content.height() > maxContent)
 		content = content.scaled(maxContent, maxContent, Qt::KeepAspectRatio, Qt::SmoothTransformation);

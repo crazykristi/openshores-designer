@@ -515,6 +515,7 @@ private:
 
 	int									m_DrawBody;				// 0=no, 1=yes, 2=headless
 	int									m_DrawClouds;			// 0=no, 1=thin, 2=thick, 3=thickest
+	static bool							s_ClassicGraphics;
 	int									m_CloudMode;
 	int									m_CloudVolumeScale;
 	bool								m_DrawGun;
@@ -965,6 +966,16 @@ public:
 		return m_DbChangeGeneration.loadAcquire();
 	}
 
+	inline int ScDesignGeneration() const
+	{
+		return m_ScDesignGeneration.loadAcquire();
+	}
+
+	inline void NextScDesignGeneration()
+	{
+		m_ScDesignGeneration.fetchAndAddOrdered(1);
+	}
+
 	inline void NextDbChangeGeneration()
 	{
 		m_DbChangeGeneration.fetchAndAddOrdered(1);
@@ -972,6 +983,7 @@ public:
 
 private:
 	QAtomicInt							m_DbChangeGeneration;
+	QAtomicInt							m_ScDesignGeneration;
 
 public:
 	virtual void AtomChanged(const AuId& /*id*/)
@@ -1150,11 +1162,15 @@ public:
 	}
 
 	// Commodities
+	const DbCommodity& BadCommodity(COMMODITYID cid) const;
+
 	inline const DbCommodity& Commodity(COMMODITYID cid) const
 	{
 		// Redirect obsolete computer to new computer, to prevent crash.
 		if(cid == CID_ComputerObsolete)
 			cid = CID_Computer;
+		if((quint32)cid >= (quint32)m_CommodityArray.count())
+			return BadCommodity(cid);
 
 		Q_ASSERT(cid < m_CommodityArray.count());
 		Q_ASSERT(m_CommodityArray[cid].m_id == cid);
@@ -1766,9 +1782,19 @@ public:
 		return m_DrawClouds;
 	}
 
+	static void SetClassicGraphics(bool on)
+	{
+		s_ClassicGraphics = on;
+	}
+
+	static bool ClassicGraphics()
+	{
+		return s_ClassicGraphics;
+	}
+
 	inline int CloudMode() const
 	{
-		return m_CloudMode;
+		return s_ClassicGraphics ? 0 : m_CloudMode;
 	}
 
 	inline int CloudVolumeScale() const
@@ -1828,7 +1854,7 @@ public:
 
 	inline bool UseClassicLoadingAnimation() const
 	{
-		return m_UseClassicLoadingAnimation;
+		return s_ClassicGraphics || m_UseClassicLoadingAnimation;
 	}
 
 	static inline const char* PerPixelLightingKey()	{ return "/Settings/PerPixelLighting"; }
@@ -1878,17 +1904,17 @@ public:
 
 	inline bool NewFlora() const
 	{
-		return m_NewFlora;
+		return !s_ClassicGraphics && m_NewFlora;
 	}
 
 	inline bool TerrainBlending() const
 	{
-		return m_TerrainBlending;
+		return !s_ClassicGraphics && m_TerrainBlending;
 	}
 
 	inline bool ClassicGroundTextures() const
 	{
-		return m_ClassicGroundTextures;
+		return s_ClassicGraphics || m_ClassicGroundTextures;
 	}
 
 	inline bool MipmapGroundTextures() const
@@ -2155,6 +2181,7 @@ public:
 	{
 		Q_ASSERT(m_Data);
 		m_rwScDesigns.lockForWrite();
+		m_ScDesignGeneration.fetchAndAddOrdered(1);
 		return *m_Data;
 	}
 
@@ -2536,10 +2563,16 @@ public:
 		return true;
 	}
 
+	static inline bool LockProbeRead()
+	{
+		static const bool s_On = qEnvironmentVariableIntValue("AU_LOCK_PROBE_READ") > 0;
+		return s_On;
+	}
+
 	// Tests the building designs lock for deadlock.
 	inline bool TestBdLock()
 	{
-		if(m_rwBdDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
+		if(LockProbeRead() ? m_rwBdDesigns.tryLockForRead(3000) : m_rwBdDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
 		{
 			m_rwBdDesigns.unlock();				// Let it go as soon as I get it.
 			return true;						// I am not deadlocked.
@@ -2550,7 +2583,7 @@ public:
 	// Tests the data lock for deadlock.
 	inline bool TestDataLock()
 	{
-		if(m_rwData.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
+		if(LockProbeRead() ? m_rwData.tryLockForRead(3000) : m_rwData.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
 		{
 			m_rwData.unlock();				// Let it go as soon as I get it.
 			return true;					// I am not deadlocked.
@@ -2576,7 +2609,7 @@ public:
 	// Tests the building designs lock for deadlock.
 	inline bool TestItLock()
 	{
-		if(m_rwItDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
+		if(LockProbeRead() ? m_rwItDesigns.tryLockForRead(3000) : m_rwItDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
 		{
 			m_rwItDesigns.unlock();				// Let it go as soon as I get it.
 			return true;						// I am not deadlocked.
@@ -2587,7 +2620,7 @@ public:
 	// Tests the spacecraft designs lock for deadlock.
 	inline bool TestScLock()
 	{
-		if(m_rwScDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
+		if(LockProbeRead() ? m_rwScDesigns.tryLockForRead(3000) : m_rwScDesigns.tryLockForWrite(3000))	// Attempt to acquire the lock but don't wait forever.
 		{
 			m_rwScDesigns.unlock();				// Let it go as soon as I get it.
 			return true;						// I am not deadlocked.

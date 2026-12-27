@@ -8,8 +8,10 @@
 #ifndef AuScParts_H
 #define AuScParts_H
 
+#include <atomic>
 #include <memory>
 #include <QSet>
+#include <QVector>
 #include <cstring>
 #include <unordered_map>
 #include <vector>
@@ -491,12 +493,34 @@ private:
 	int m_TestUnsure = 0;
 };
 
+struct AUDATA_DLL AuScPartsIndex
+{
+	struct Entry
+	{
+		quint16								m_Id = 0;
+		AuScPart*							m_Part = 0;
+	};
+
+	bool									m_HullAny = false;
+	bool									m_HullExact = true;
+	AuPoint									m_HullMin;
+	AuPoint									m_HullMax;
+	QVector<Entry>							m_HullLive;
+	QVector<Entry>							m_Barriers;
+	QVector<Entry>							m_Voids;
+	QVector<Entry>							m_Solids;
+	QVector<Entry>							m_Ladders;
+};
+
 class AUDATA_DLL AuScParts : public QHash<quint16, AuScPart*>
 {
 private:
 	quint16								m_PartId;				// Starting point for finding the next part id. Not stored.
 	QSet<quint16>						m_Generated;
 	QSet<quint16>						m_Refilled;
+	mutable std::atomic<int>			m_PlanCacheSize{-1};
+	mutable std::atomic<int>			m_PlanCacheKey{0};
+	mutable std::atomic<const AuScPart*>	m_PlanCachePart{nullptr};
 
 public:	// Constructors
 	AuScParts();
@@ -922,6 +946,16 @@ public:	// Methods
 	// 'landingGearStates' is the current state of landing gear, not the states of the landing gear in the design.
 	bool IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPoint& hitLoc, AuPoint& hitNormal,
 			const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops) const;
+
+	void BuildIndex(AuScPartsIndex& index) const;
+	void HullExtents(AuPoint& min, AuPoint& max, const AuLandingGearStateHash& landingGearStates,
+			const AuScPartsIndex& index) const;
+	bool IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPoint& hitLoc, AuPoint& hitNormal,
+			const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops,
+			const AuScPartsIndex& index, int& voidHint) const;
+	bool FindLadderToGrab(const AuPoint& fromLoc, AuMatrix4x4& mLadder, const AuDoorStateHash& doorStates,
+			const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, const AuScPartsIndex& index,
+			int& voidHint) const;
 
 	// Returns true if 'loc' is outside the hull or contained inside any void, ignoring associated part states.
 	// Returns false if 'loc' is never unobstructed.

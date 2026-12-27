@@ -20,13 +20,21 @@ bool AuAtomTickerHash::LockAtom(const AuId& atomId) const
 
 bool AuAtomTickerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& systemId) const
 {
+	static const bool s_TickNow = qEnvironmentVariableIntValue("AU_TICK_NOW") == 1;
+	QElapsedTimer scanStart;
+	const QElapsedTimer* now = 0;
+	if(s_TickNow)
+	{
+		scanStart.start();
+		now = &scanStart;
+	}
 	if(size() == 1)
 	{
 		// Only one ticker, so far.
 		const_iterator ti = cbegin();
 		if(!g_Au.m_ExcludeFromTick.contains(ti.key()) && !g_Au.m_ExcludeFromTickType.contains((*ti).AtomType()))
 		{
-			if(((AuAtomTicker&)(*ti)).TryLockForProcess())
+			if(((AuAtomTicker&)(*ti)).TryLockForProcessAt(now))
 			{
 				// We acquired the lock on the atom.
 				atomId = (*ti).AtomId();
@@ -64,7 +72,7 @@ bool AuAtomTickerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& 
 			// Try to acquire the lock on the next atom.
 			if(!g_Au.m_ExcludeFromTick.contains(ti.key()) && !g_Au.m_ExcludeFromTickType.contains((*ti).AtomType()))
 			{
-				if(((AuAtomTicker&)(*ti)).TryLockForProcess())
+				if(((AuAtomTicker&)(*ti)).TryLockForProcessAt(now))
 				{
 					// We acquired the lock on the atom.
 					atomId = (*ti).AtomId();
@@ -236,6 +244,13 @@ bool AuAtomTockerHash::LockAtom(const AuId& atomId) const
 		return false;
 	((AuAtomTocker&)(*ti)).Lock();
 	return true;
+}
+
+//static
+bool AuAtomTockerHash::FastUpdate()
+{
+	static const bool s_Fast = qEnvironmentVariableIntValue("AU_TOCK_FAST") == 1;
+	return s_Fast;
 }
 
 //static

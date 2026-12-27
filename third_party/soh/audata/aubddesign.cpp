@@ -8,6 +8,7 @@
 #include "aubddesign.h"
 //
 #include "aubdreport.h"
+#include "aubpv2.h"
 #include "aucombat.h"
 #include "auglobal.h"
 #include "auitem.h"
@@ -71,18 +72,23 @@ void AuBdDesignHash::LoadArchitect(const AuId& idArchitect)
 		if(!qry.value(qvi).isNull())
 		{
 			QByteArray bac = qry.value(qvi).toByteArray();
-			QByteArray ba;
-			if(!bac.isEmpty())
-				ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(ob.Id()));
-			if(ba.isEmpty())
+			if(AuBpV2::IsV2(bac))
+				AuBpV2::Load(bac, *ob.m_Parts, QString("%1").arg(ob.Id()));
+			else
 			{
-				qDebug() << "AuBdDesignHash::LoadArchitect Z_DATA_ERROR handled ok." << ob.Id() << ob.Name() << ob.ArchitectId()
-					<< ob.ArchitectName();
-				ba = bac;
+				QByteArray ba;
+				if(!bac.isEmpty())
+					ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(ob.Id()));
+				if(ba.isEmpty())
+				{
+					qDebug() << "AuBdDesignHash::LoadArchitect Z_DATA_ERROR handled ok." << ob.Id() << ob.Name() << ob.ArchitectId()
+						<< ob.ArchitectName();
+					ba = bac;
+				}
+				QDataStream in(ba);
+				in.setVersion(QDataStream::Qt_5_0);
+				in >> *ob.m_Parts;
 			}
-			QDataStream in(ba);
-			in.setVersion(QDataStream::Qt_5_0);
-			in >> *ob.m_Parts;
 		}
 
 		// System Modules
@@ -203,18 +209,23 @@ void AuBdDesignHash::LoadSoloInit()
 		if(!qry.value(qvi).isNull())
 		{
 			QByteArray bac = qry.value(qvi).toByteArray();
-			QByteArray ba;
-			if(!bac.isEmpty())
-				ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(ob.Id()));
-			if(ba.isEmpty())
+			if(AuBpV2::IsV2(bac))
+				AuBpV2::Load(bac, *ob.m_Parts, QString("%1").arg(ob.Id()));
+			else
 			{
-				qDebug() << "AuBdDesignHash::LoadSoloInit Z_DATA_ERROR handled ok." << ob.Id() << ob.Name() << ob.ArchitectId()
-					<< ob.ArchitectName();
-				ba = bac;
+				QByteArray ba;
+				if(!bac.isEmpty())
+					ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(ob.Id()));
+				if(ba.isEmpty())
+				{
+					qDebug() << "AuBdDesignHash::LoadSoloInit Z_DATA_ERROR handled ok." << ob.Id() << ob.Name() << ob.ArchitectId()
+						<< ob.ArchitectName();
+					ba = bac;
+				}
+				QDataStream in(ba);
+				in.setVersion(QDataStream::Qt_5_0);
+				in >> *ob.m_Parts;
 			}
-			QDataStream in(ba);
-			in.setVersion(QDataStream::Qt_5_0);
-			in >> *ob.m_Parts;
 		}
 
 		// System Modules
@@ -556,18 +567,23 @@ void AuBdDesign::Load(quint32 idDesign)
 		if(!qry.value(qvi).isNull())
 		{
 			QByteArray bac = qry.value(qvi).toByteArray();
-			QByteArray ba;
-			if(!bac.isEmpty())
-				ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(Id()));
-			if(ba.isEmpty())
+			if(AuBpV2::IsV2(bac))
+				AuBpV2::Load(bac, *m_Parts, QString("%1").arg(Id()));
+			else
 			{
-				qDebug() << "AuBdDesign::Load Z_DATA_ERROR handled ok." << Id() << Name() << ArchitectId()
-					<< ArchitectName();
-				ba = bac;
+				QByteArray ba;
+				if(!bac.isEmpty())
+					ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(Id()));
+				if(ba.isEmpty())
+				{
+					qDebug() << "AuBdDesign::Load Z_DATA_ERROR handled ok." << Id() << Name() << ArchitectId()
+						<< ArchitectName();
+					ba = bac;
+				}
+				QDataStream in(ba);
+				in.setVersion(QDataStream::Qt_5_0);
+				in >> *m_Parts;
 			}
-			QDataStream in(ba);
-			in.setVersion(QDataStream::Qt_5_0);
-			in >> *m_Parts;
 		}
 
 		// System Modules
@@ -837,7 +853,7 @@ void AuBdDesign::Insert(QSqlDatabase& db) const
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_5_0);
 		out << *m_Parts;
-		QByteArray bac = qCompress(ba);
+		QByteArray bac = AuBpV2::StoreBlob(*m_Parts, ba, AuBpV2::ForDatabase);
 		qa.addBindValue(bac);
 	}
 
@@ -929,7 +945,7 @@ void AuBdDesign::Update(QSqlDatabase& db) const
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_5_0);
 		out << *m_Parts;
-		QByteArray bac = qCompress(ba);
+		QByteArray bac = AuBpV2::StoreBlob(*m_Parts, ba, AuBpV2::ForDatabase);
 		qa.addBindValue(bac);
 	}
 
@@ -1001,7 +1017,7 @@ void AuBdDesign::Tx(QDataStream& out) const
 		QDataStream packout(&ba, QIODevice::WriteOnly);
 		packout.setVersion(QDataStream::Qt_5_0);
 		packout << *m_Parts;
-		QByteArray bac = qCompress(ba);
+		QByteArray bac = AuBpV2::StoreBlob(*m_Parts, ba, AuBpV2::ForNetwork);
 		out << bac;
 	}
 	out << m_Structure;
@@ -1048,12 +1064,17 @@ void AuBdDesign::Rx(QDataStream& in)
 		// Read parts from compressed byte array.
 		QByteArray bac;
 		in >> bac;
-		QByteArray ba;
-		if(!bac.isEmpty())
-			ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(Id()));
-		QDataStream packin(ba);
-		packin.setVersion(QDataStream::Qt_5_0);
-		packin >> *m_Parts;
+		if(AuBpV2::IsV2(bac))
+			AuBpV2::Load(bac, *m_Parts, QString("%1").arg(Id()));
+		else
+		{
+			QByteArray ba;
+			if(!bac.isEmpty())
+				ba = AuUncompress(bac, __FILE__, __LINE__,QString("%1").arg(Id()));
+			QDataStream packin(ba);
+			packin.setVersion(QDataStream::Qt_5_0);
+			packin >> *m_Parts;
+		}
 	}
 	else
 		in >> *m_Parts;
@@ -2300,6 +2321,7 @@ bool AuBdDesign::FinalizeAssembly(QStringList& msgs)
 	// Finalized designs are getting prepared to be new entries in the library. That means an id of 0.
 	SetId(0);
 	SetState(FinalAssembly);
+	RepairTexturePalette();
 
 	// Design report checks to see if the design is ok.
 	AuBdReport report;
@@ -2312,6 +2334,7 @@ bool AuBdDesign::FinalizeDesign(QStringList& msgs, QProgressDialog& progress)
 	// Finalized designs are getting prepared to be new entries in the library. That means an id of 0.
 	SetId(0);
 	SetState(Final);
+	RepairTexturePalette();
 
 	int partProg = m_Parts->size();
 	int lastProg = partProg * 3 + 3;

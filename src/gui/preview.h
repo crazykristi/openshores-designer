@@ -19,6 +19,8 @@
 #include <QVector>
 #include <QPoint>
 #include <QString>
+#include <QImage>
+#include <functional>
 
 #include "auscface.h"
 #include "effects.h"
@@ -63,6 +65,17 @@ public:
 	// How opaque the hull and the site are drawn, from 0 to 1. The default
 	// lets the rooms be seen through it.
 	void	SetHullOpacity(float opacity);
+
+	// How the design is drawn. Working: the see-through hull with even light,
+	// for designing. The other two are as OpenShores draws it in the world,
+	// in space by a sun: Game with its usual graphics, GameExperimental with
+	// its "Experimental" graphics style (previewlook.h).
+	enum Look { LookWorking, LookGame, LookGameExperimental };
+	void	SetLook(Look look);
+	Look	CurrentLook() const { return m_look; }
+	// Gives the game's library texture by its number, for the game looks
+	// (the designer sets it; without it such textures are plain).
+	static std::function<QImage(int)>	LibraryPicture;
 
 	// Shows plain triangles instead of a design. This is what the mesh tool
 	// uses to show a model that has been thinned out.
@@ -146,6 +159,12 @@ private:
 		float	eu, ev;		// Effect texture coordinate.
 		float	eint;		// Effect intensity.
 		float	eff;		// The surface effect, or -1.
+		float	gr, gg, gb;	// Glow.
+		float	self;		// Self illumination.
+		float	reflect;	// Specular intensity.
+		float	shine;		// Specular exponent.
+		float	paint;		// How much of the colour covers the texture (game looks).
+		float	inside;		// 1: a room's, lit by the ship's own light.
 	};
 
 	// One run of vertices that share a texture. The parts are drawn in
@@ -174,6 +193,9 @@ private:
 
 	const AuDesign*	m_design = 0;
 	bool				m_showRooms = true;
+	Look				m_look = LookWorking;
+	class ExperimentalPost*	m_post = 0;		// Made when first needed.
+	void	DrawScene(const QMatrix4x4& mvp, float glowLock);
 	float				m_hullOpacity = 0.20f;
 
 	// The plain triangles, when there is no design.

@@ -90,17 +90,15 @@ public:	// Operators
 	// This function is needed to use this object as a key in a QMap.
 	inline bool operator<(const DeInvItemId& c) const
 	{
-		if(m_CID < c.m_CID)
-			return true;
-		if(m_EmpireOfOrigin < c.m_EmpireOfOrigin)
-			return true;
-		if(m_IdNumber < c.m_IdNumber)
-			return true;
-		if(m_Quality < c.m_Quality)
-			return true;
-		if(m_IdText < c.m_IdText)
-			return true;
-		return false;
+		if(m_CID != c.m_CID)
+			return m_CID < c.m_CID;
+		if(m_EmpireOfOrigin != c.m_EmpireOfOrigin)
+			return m_EmpireOfOrigin < c.m_EmpireOfOrigin;
+		if(m_IdNumber != c.m_IdNumber)
+			return m_IdNumber < c.m_IdNumber;
+		if(m_Quality != c.m_Quality)
+			return m_Quality < c.m_Quality;
+		return m_IdText < c.m_IdText;
 	}
 
 	inline bool operator==(const DeInvItemId& c) const

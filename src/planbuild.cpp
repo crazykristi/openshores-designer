@@ -39,6 +39,8 @@
 #include <numeric>
 #include <queue>
 
+#include "aubdreport.h"
+#include "auscreport.h"
 #include "audit.h"
 #include "building.h"
 #include "generate.h"
@@ -10029,8 +10031,8 @@ static void ApplyPlanTexturePaint(AuDesign& design, const TriPlan& plan, double 
 					"side is set to %4).").arg(p.name).arg(image.width()).arg(image.height()).arg(most);
 		}
 		if(image.width() > kGameDesignerImageSide || image.height() > kGameDesignerImageSide)
-			report.notes << QString("The texture of the colour '%1' is %2 by %3 pixels. The game keeps it, but its own "
-					"designer makes it 256 pixels at most if you change the palette there.").arg(p.name)
+			report.notes << QString("The texture of the colour '%1' is %2 by %3 pixels. The game up to 2.0.9.1 makes it "
+					"256 pixels at most when it loads the design; the newest OpenShores source takes up to 2048.").arg(p.name)
 					.arg(image.width()).arg(image.height());
 		QString imageName = QFileInfo(p.texFile).fileName();
 		if(proc)
@@ -10357,7 +10359,7 @@ static void CompressPlanTextures(AuDesign& design, const TriPlan& plan, PlanBuil
 	if(after < before)
 		report.notes << QString("Textures stored compressed: %1 KB instead of %2 KB.")
 				.arg(qRound(after / 1024.0)).arg(qRound(before / 1024.0));
-	const double limit = plan.IsBuilding() ? 14000000.0 : 120000000.0;
+	const double limit = double(plan.IsBuilding() ? AuBdReport::SizeLimit() : AuScReport::SizeLimit());
 	if(double(design.MemoryUsage()) < limit * 0.9)
 		return;
 	before = after = 0;
@@ -10376,7 +10378,7 @@ static void CompressPlanTextures(AuDesign& design, const TriPlan& plan, PlanBuil
 // plain (a big stepped hull's roof walkways went over it unseen, 30 Nov 2026).
 static void WarnNearSizeLimit(const AuDesign& design, const TriPlan& plan, PlanBuildReport& report)
 {
-	const double limit = plan.IsBuilding() ? 14000000.0 : 120000000.0;
+	const double limit = double(plan.IsBuilding() ? AuBdReport::SizeLimit() : AuScReport::SizeLimit());
 	const double used = double(design.MemoryUsage());
 	if(used < limit * 0.9)
 		return;

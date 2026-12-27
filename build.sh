@@ -500,7 +500,7 @@ wait
 
 # The mesh tool uses the same 3D view as the graphical tool.
 # shellcheck disable=SC2086
-$CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-mesh$EXE" "$OBJ/meshapp"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/moc_preview.o" \
+$CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-mesh$EXE" "$OBJ/meshapp"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/previewlook.o" "$OBJ/gui/moc_preview.o" \
 	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QTMAIN $QLIBS $PTHREAD
 
@@ -533,7 +533,7 @@ wait
 
 # The designer uses the same 3D view as the graphical tool.
 # shellcheck disable=SC2086
-$CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-designer$EXE" "$OBJ/designer"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/moc_preview.o" \
+$CXX $CXXFLAGS_TOOL $GUI_LDFLAGS -o "$BIN/shipgen-designer$EXE" "$OBJ/designer"/*.o "$OBJ/gui/preview.o" "$OBJ/gui/previewlook.o" "$OBJ/gui/moc_preview.o" \
 	-L"$LIBDIR" -lShipgenCore -lAuData -lAuOldShipGen -lAuGlobal -lAuGL -lAuMath -lAuUtil \
 	$QTMAIN $QLIBS $PTHREAD
 

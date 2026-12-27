@@ -1009,6 +1009,8 @@ public:	// Methods
 	void RenderVertexSprites(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 			const AuScSelection& sel, const AuMatrix4x4& dragT);
 
+	int RepairTexturePalette();
+
 	virtual QString ReportAnalysis() const = 0;
 
 	quint16 RocketParkingSpots() const;

@@ -59,6 +59,7 @@ public slots:
 
 	// Just the 3D view, which is drawn into its own buffer.
 	QImage	PreviewImage();
+	void	SetLook(int look);		// DesignPreview::Look, for pictures.
 	void	SetPreviewView(float yaw, float pitch, float zoom);
 
 	// Generates blueprints straight from a brief, without the wizard.

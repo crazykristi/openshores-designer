@@ -27,6 +27,6 @@ const char* g_LoginVersion = "0.";
 // NOTE: If you changed something in an atom's communication stream, this is probably the version number you need to change.
 // At login, an error message appears on the client screen informing them when their software version is no longer compatible with
 // the server, so they must go download the latest software update.
-const char* g_SceneVersion = "8.1";
+const char* g_SceneVersion = "9";
 
 const char* g_DisplaySuffix = "";

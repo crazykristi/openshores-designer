@@ -8,6 +8,7 @@
 #include "aubdreport.h"
 //
 #include "aubddesign.h"
+#include "aubpv2.h"
 #include "aucombat.h"
 #include "auglobal.h"
 #include "auitem.h"
@@ -324,7 +325,7 @@ unsigned int AuBdReport::CompressedSizeLimitPerc()
 //static
 unsigned int AuBdReport::SizeLimit()
 {
-	return 14000000;
+	return 60000000;
 }
 
 //static
@@ -383,27 +384,27 @@ bool AuBdReport::OkForAssembly(QStringList& msgs, const AuBdDesign& design) cons
 						.arg(SizeLimit())
 						.arg(perc)));
 
-		QByteArray bac(qCompress(design.Pack()));
-		perc = bac.size() / CompressedSizeLimitPerc();
-		if(perc > 100)
+		const AuBpV2::SizeCheck bpSize(AuBpV2::CheckSize(design, AuBpV2::ActiveRule()));
+		perc = bpSize.m_Percent;
+		if(bpSize.ReportError())
 		{
 			msgs.append(error.arg(QObject::tr("When compressed, %L1 bytes blueprint data exceeds the compressed size limit "
 							"of %L2 bytes. Reduce the number of faces and custom textures.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())));
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)));
 			isOk = false;
 		}
 		else if(perc >= 90)
 			msgs.append(warning.arg(QObject::tr("When compressed, %L1 bytes blueprint data is at %3% of the compressed size limit "
 							"of %L2 bytes. Conserve the number of faces and custom textures.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)
 						.arg(perc)));
 		else
 			msgs.append(note.arg(QObject::tr("When compressed, %L1 bytes blueprint data is at %3% of the compressed size limit "
 							"of %L2 bytes.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)
 						.arg(perc)));
 	}
 
@@ -456,28 +457,28 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 						.arg(SizeLimit())
 						.arg(perc)));
 
-		QByteArray bac(qCompress(design->Pack()));
-		perc = bac.size() / CompressedSizeLimitPerc();
-		if(perc > 100)
+		const AuBpV2::SizeCheck bpSize(AuBpV2::CheckSize(*design, AuBpV2::ActiveRule()));
+		perc = bpSize.m_Percent;
+		if(bpSize.ReportError())
 		{
 			msgs.append(error.arg(QObject::tr("When compressed, %L1 bytes blueprint data exceeds the compressed size limit "
 							"of %L2 bytes. Reduce the number of faces and custom textures.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())));
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)));
 			isOk = false;
 		}
 		else if(perc >= 90)
 			msgs.append(warning.arg(QObject::tr("When compressed, %L1 bytes blueprint data is at %3% of the compressed size limit "
 							"of %L2 bytes. "
 							"Conserve the number of faces and custom textures.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)
 						.arg(perc)));
 		else
 			msgs.append(note.arg(QObject::tr("When compressed, %L1 bytes blueprint data is at %3% of the compressed size limit "
 							"of %L2 bytes.")
-						.arg(bac.size())
-						.arg(CompressedSizeLimit())
+						.arg(bpSize.m_Shown)
+						.arg(bpSize.m_ShownLimit)
 						.arg(perc)));
 	}
 
@@ -1026,6 +1027,19 @@ bool AuBdReport::OkToConstruct(QStringList& msgs, const AuBdDesign* design) cons
 							{
 								anyInside = true;
 								break;
+							}
+						}
+						const QStringList stops = (*pi)->StopNames();
+						for(int si = 0; !anyInside && si < stops.size(); si++)
+						{
+							const AuMatrix4x4& stopM = (*pi)->StopMatrixAt(stops[si]);
+							for(QSet<quint32>::const_iterator vi = vertexIds.cbegin(); vi != vertexIds.cend(); vi++)
+							{
+								if(design->Parts().IsInsideObstructionModel(stopM.Project((*pi)->VertexLoc(*vi))))
+								{
+									anyInside = true;
+									break;
+								}
 							}
 						}
 

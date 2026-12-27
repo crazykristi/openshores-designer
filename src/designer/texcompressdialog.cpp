@@ -70,9 +70,9 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 	if(allowDefault)
 		size->addItem(QString("As the plan (%1 px)").arg(TextureSideLimit(planSide)), 0);
 	for(int s : TextureSideChoices())
-		size->addItem(s == kGameDesignerImageSide ? QString("%1 px (the game's designer)").arg(s) : QString("%1 px").arg(s), s);
-	size->setToolTip("The image's largest side. Past 256 px the game keeps it when the blueprint is loaded as it is, "
-			"but the game's own designer makes it 256 px if you change the palette there. A bigger image takes more "
+		size->addItem(s == kGameDesignerImageSide ? QString("%1 px (every game version)").arg(s) : QString("%1 px").arg(s), s);
+	size->setToolTip("The image's largest side. The game up to 2.0.9.1 makes anything past 256 px smaller when it "
+			"loads the design; the newest OpenShores source takes up to 2048 px. A bigger image takes more "
 			"of the size limit: four times for each doubling.");
 	QComboBox* zoom = new QComboBox;
 	for(int z : { 1, 2, 3, 4, 6, 8 })
@@ -180,7 +180,7 @@ bool PickTextureCompression(QWidget* parent, const QImage& image, const QString&
 		else if(qMax(original.width(), original.height()) < sideNow)
 			after += "\nKept at its own size (images are never made bigger).";
 		if(qMax(small.width(), small.height()) > kGameDesignerImageSide)
-			after += "\nPast 256 px: the game keeps it, but its own designer shrinks it if you change the palette there.";
+			after += "\nPast 256 px: the game up to 2.0.9.1 shrinks it when it loads the design; the newest source takes 2048 px.";
 		if(autoKey)
 			after += "\nAutomatic: shown in full colour; 256 colours if the blueprint comes near the size limit.";
 		afterInfo->setText(after);

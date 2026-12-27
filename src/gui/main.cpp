@@ -57,6 +57,7 @@ int main(int argc, char* argv[])
 	QString screenShot;
 	QString previewShot;
 	QStringList viewAngle;	// yaw,pitch[,zoom] for the 3D view
+	QString look;
 	bool showWizard = false;
 	int		wizardPage = 0;
 	int		wizardKind = 0;
@@ -77,6 +78,8 @@ int main(int argc, char* argv[])
 			previewShot = args.at(++i);
 		else if(args.at(i) == "--view-angle" && i + 1 < args.size())
 			viewAngle = args.at(++i).split(',');
+		else if(args.at(i) == "--look" && i + 1 < args.size())
+			look = args.at(++i);		// working, normal or experimental.
 		else if(args.at(i) == "--wizard")
 			showWizard = true;
 		else if(args.at(i) == "--wizard-template" && i + 1 < args.size())
@@ -111,6 +114,8 @@ int main(int argc, char* argv[])
 	}
 
 	MainWindow window;
+	if(look == "normal" || look == "experimental")
+		window.SetLook(look == "normal" ? DesignPreview::LookGame : DesignPreview::LookGameExperimental);
 	window.show();
 	if(!openFile.isEmpty())
 		window.OpenFile(openFile);

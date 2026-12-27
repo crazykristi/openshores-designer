@@ -2550,6 +2550,7 @@ void DgData::SetEmpireThemeColors(quint32 empireId, const QColor themeColors[AuS
 
 int DgData::ScDesignSave(AuScDesign& design, quint32 designId)
 {
+	g_Au.NextScDesignGeneration();
 	if(designId)
 	{
 		// 'designId' can be specified by an agent to assign a specific id. Existing design is replaced, if any.
@@ -2656,6 +2657,7 @@ bool DgData::ScDesignReport(quint32 designId, AuScReport& report) const
 // Checks to see if a design is loaded and insures that it is marked as Deleted.
 void DgData::ScDesignDeactivated(quint32 designId)
 {
+	g_Au.NextScDesignGeneration();
 	AuScDesignHash::iterator it = m_ScDesigns->find(designId);
 	if(it != m_ScDesigns->end() && !(*it).second.IsDeleted())
 		(*it).second.SetState(AuScDesign::Deleted);	// Design is loaded and does not show as being deleted; mark it as deleted.
@@ -2663,12 +2665,14 @@ void DgData::ScDesignDeactivated(quint32 designId)
 
 void DgData::ScDesignAddDesigns(const AuScDesignHash& designs)
 {
+	g_Au.NextScDesignGeneration();
 	for(AuScDesignHash::const_iterator di = designs.begin(); di != designs.end(); di++)
 		ScDesignAdd((*di).second);
 }
 
 void DgData::ScDesignAdd(const AuScDesign& design)
 {
+	g_Au.NextScDesignGeneration();
 	AuScDesignHash::iterator it = m_ScDesigns->find(design.Id());
 	if(it == m_ScDesigns->end())
 		m_ScDesigns->insert(pair<quint32, AuScDesign>(design.Id(), design));
@@ -2678,6 +2682,7 @@ void DgData::ScDesignAdd(const AuScDesign& design)
 
 void DgData::ScDesignRemove(quint32 designId)
 {
+	g_Au.NextScDesignGeneration();
 	AuScDesignHash::iterator di = m_ScDesigns->find(designId);
 	if(di != m_ScDesigns->end())
 		m_ScDesigns->erase(di);
@@ -2689,6 +2694,7 @@ void DgData::ScDesignRemove(quint32 designId)
 // Return result 0=no such design, 1=design deleted, 2=design marked as deleted
 int DgData::ScDesignDelete(quint32 designId)
 {
+	g_Au.NextScDesignGeneration();
 	AuScDesignHash::iterator it = m_ScDesigns->find(designId);
 	if(it == m_ScDesigns->end())
 		return 0;												// The design does not exist.

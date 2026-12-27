@@ -36,6 +36,7 @@
 #include <QMatrix4x4>
 
 #include "auglsl.h"
+#include "previewlook.h"
 #include "version.h"
 #include "auscdesign.h"
 #include "aubddesign.h"
@@ -55,7 +56,12 @@ const char* kVertexShader =
 	"layout(location=4) in vec2 inUv;\n"
 	"layout(location=5) in float inTexture;\n"
 	"layout(location=6) in vec4 inEffect;\n"
+	"layout(location=7) in vec4 inGlow;\n"
+	"layout(location=8) in vec4 inLook;\n"
 	"uniform mat4 uMvp;\n"
+	"out vec4 vGlow;\n"
+	"out vec4 vLook;\n"
+	"out vec3 vPosition;\n"
 	"out vec3 vNormal;\n"
 	"out vec3 vColour;\n"
 	"out float vAlpha;\n"
@@ -65,6 +71,9 @@ const char* kVertexShader =
 	"flat out int vEffectKind;\n"
 	"void main()\n"
 	"{\n"
+	"    vGlow = inGlow;\n"
+	"    vLook = inLook;\n"
+	"    vPosition = inPosition;\n"
 	"    vEffect = inEffect.xyz;\n"
 	"    vEffectKind = int(floor(inEffect.w + 0.5));\n"
 	"    vNormal = inNormal;\n"
@@ -84,16 +93,69 @@ const char* kFragmentShader =
 	"in float vTexture;\n"
 	"in vec3 vEffect;\n"
 	"flat in int vEffectKind;\n"
+	"in vec4 vGlow;\n"
+	"in vec4 vLook;\n"
+	"in vec3 vPosition;\n"
 	"uniform vec3 uLight;\n"
+	"uniform vec3 uEye;\n"
+	"uniform int uLook;\n"
+	"uniform float uGlowLock;\n"
 	"uniform sampler2D uTexture;\n"
 	// The effect frames, one layer per picture; for each surface effect the
 	// layer it shows now (0: off, -1: never runs on this design, tinted).
 	"uniform sampler2DArray uEffects;\n"
 	"uniform int uEffectLayer[32];\n"
 	"out vec4 fragColour;\n"
+	// The game's light sum (H_SunLight.glsl) for a white sun, with the
+	// starlight outside and the ship's bright lights inside. Experimental
+	// (H_ExpLight.glsl, in space) takes the sum as linear light, with a
+	// darker sky, and keeps what glows from growing with the exposure.
+	"vec3 gameLight(vec3 n)\n"
+	"{\n"
+	"    bool inside = vLook.w > 0.5;\n"
+	"    vec3 ambient = (inside ? 0.7 * vec3(0.976, 0.984, 1.0) : vec3(0.2)) * (n.z + 1.0) * 0.5;\n"
+	"    vec3 colour = ambient;\n"
+	"    if(!inside)\n"
+	"    {\n"
+	"        vec3 l = normalize(uLight);\n"
+	"        float nl = dot(n, l);\n"
+	"        vec3 h = normalize(l + normalize(uEye - vPosition));\n"
+	"        float spec = nl > 0.0 && vLook.y >= 1.0 ? pow(max(0.0, dot(n, h)), vLook.y) * vLook.x : 0.0;\n"
+	"        colour += vec3(max(0.0, nl) + spec);\n"
+	"    }\n"
+	"    if(uLook == 2)\n"
+	"    {\n"
+	"        vec3 sky = max(pow(ambient, vec3(2.2)), inside ? vec3(0.0) : vec3(0.000378, 0.000416, 0.000605));\n"
+	"        colour = pow(max(colour - ambient, vec3(0.0)) + sky, vec3(1.0 / 2.2));\n"
+	"    }\n"
+	"    return clamp(colour, vec3(0.0), vec3(1.0));\n"
+	"}\n"
+	// As Sc.f.glsl: paint over the texture, light, self light, glow, effect.
+	"vec4 gameColour(vec3 n)\n"
+	"{\n"
+	"    vec4 tex = vTexture >= 0.0 ? texture(uTexture, vUv) : vec4(1.0);\n"
+	"    if(tex.a <= 0.01)\n"
+	"        discard;\n"
+	"    vec3 light = mix(gameLight(n), vec3(uGlowLock), vGlow.w);\n"
+	"    light = min(light + vGlow.rgb * uGlowLock, vec3(1.0));\n"
+	"    vec4 result = vec4(mix(tex.rgb, vColour, vLook.z) * light, tex.a * vAlpha);\n"
+	"    int layer = vEffectKind > 0 && vEffectKind < 32 ? uEffectLayer[vEffectKind] : 0;\n"
+	"    if(layer > 0)\n"
+	"    {\n"
+	"        vec4 glow = texture(uEffects, vec3(vEffect.xy, float(layer))) * vEffect.z;\n"
+	"        result.rgb = mix(result.rgb, glow.rgb * uGlowLock, glow.a);\n"
+	"        result.a = max(glow.a, result.a);\n"
+	"    }\n"
+	"    return result;\n"
+	"}\n"
 	"void main()\n"
 	"{\n"
 	"    vec3 n = normalize(vNormal);\n"
+	"    if(uLook > 0)\n"
+	"    {\n"
+	"        fragColour = gameColour(n);\n"
+	"        return;\n"
+	"    }\n"
 	"    float d = abs(dot(n, normalize(uLight)));\n"
 	"    float a = 0.30 + 0.70 * d;\n"
 	"    vec4 tex = vTexture >= 0.0 ? texture(uTexture, vUv) : vec4(1.0);\n"
@@ -308,6 +370,8 @@ private:
 };
 }
 
+std::function<QImage(int)> DesignPreview::LibraryPicture;
+
 DesignPreview::DesignPreview(QWidget* parent) :
 	QOpenGLWidget(parent)
 {
@@ -338,6 +402,8 @@ DesignPreview::~DesignPreview()
 	ReleaseTextures();
 	delete m_effectFrames;
 	m_effectFrames = 0;
+	delete m_post;
+	m_post = 0;
 	doneCurrent();
 	if(m_program)
 		delete m_program;
@@ -577,6 +643,15 @@ void DesignPreview::SetShowRooms(bool show)
 	update();
 }
 
+void DesignPreview::SetLook(Look look)
+{
+	if(look == m_look)
+		return;
+	m_look = look;
+	RebuildGeometry();
+	update();
+}
+
 void DesignPreview::SetHullOpacity(float opacity)
 {
 	m_hullOpacity = opacity;
@@ -712,8 +787,10 @@ void DesignPreview::RebuildGeometry()
 	QMap<int, QVector<Vertex> > seeThroughHull;		// Blended, nearest layer only.
 
 	auto addVertex = [](QVector<Vertex>& list, const AuScPoint& p, const QColor& colour,
-			float alpha, int slot, int effect = -1)
+			float alpha, int slot, int effect = -1, const AuScTriRender* tri = 0, bool inside = false)
 	{
+		// The game looks: the paint over the texture as far as it covers. A
+		// picture this program does not have is taken as plain.
 		Vertex vert;
 		vert.x = float(p.x);
 		vert.y = float(p.y);
@@ -732,6 +809,14 @@ void DesignPreview::RebuildGeometry()
 		vert.ev = p.EffectTy();
 		vert.eint = p.EffectIntensity();
 		vert.eff = effect > EFF_None && effect < EFF_Count ? float(effect) : -1.f;
+		vert.gr = float(p.Glow().redF());
+		vert.gg = float(p.Glow().greenF());
+		vert.gb = float(p.Glow().blueF());
+		vert.self = tri ? tri->SelfIllumination() : 0.f;
+		vert.reflect = tri ? tri->Reflectivity() : 0.f;
+		vert.shine = tri ? tri->Shine() : 0.f;
+		vert.paint = tri && slot >= 0 ? float(tri->Paint().alphaF()) : 1.f;
+		vert.inside = inside ? 1.f : 0.f;
 		list << vert;
 	};
 
@@ -761,7 +846,11 @@ void DesignPreview::RebuildGeometry()
 		// which is what makes an unpainted hull keep its own colour.
 		m_paletteImages.resize(SCTEXI_Count);
 		for(int i = 0; i < SCTEXI_Count; ++i)
+		{
 			m_paletteImages[i] = m_design->TexturePaletteImage(i);
+			if(m_paletteImages[i].isNull() && m_look != LookWorking && LibraryPicture)
+				m_paletteImages[i] = LibraryPicture(m_design->TexturePaletteId(i));
+		}
 
 		QColor themeColors[AuScFace::THEME_Count];
 		for(int i = 0; i < AuScFace::THEME_Count; ++i)
@@ -777,6 +866,8 @@ void DesignPreview::RebuildGeometry()
 			int slot = int(t.TextureIndex());
 			if(slot < 0 || slot >= m_paletteImages.size() || m_paletteImages.at(slot).isNull())
 				return -1;
+			if(m_look != LookWorking)
+				return slot;
 			const bool uv0 = t.V0().m_Tx != 0.f || t.V0().m_Ty != 0.f;
 			const bool uv1 = t.V1().m_Tx != 0.f || t.V1().m_Ty != 0.f;
 			const bool uv2 = t.V2().m_Tx != 0.f || t.V2().m_Ty != 0.f;
@@ -795,9 +886,12 @@ void DesignPreview::RebuildGeometry()
 				continue;
 			if(part->IsContrailEmitter() && !part->IsOmitted())
 			{
-				contrails << part;
+				if(m_look == LookWorking)
+					contrails << part;
 				continue;
 			}
+			if(m_look != LookWorking && (part->IsBuildZone() || part->IsOmitted()))
+				continue;
 			if(part->IsRoomMesh() && !m_showRooms)
 				continue;
 			if(!part->IsVisibleInFinalModel() && !part->IsHullMesh() && !part->IsRoomMesh() &&
@@ -809,7 +903,11 @@ void DesignPreview::RebuildGeometry()
 
 			// The hull and the site are drawn see through so that the inside
 			// of the ship or building can be seen.
-			const bool seeThrough = part->IsHullMesh() || part->IsSite();
+			const bool game = m_look != LookWorking;
+			const bool seeThrough = !game && (part->IsHullMesh() || part->IsSite());
+			// Lit by the ship's lights: rooms, and what stands in one.
+			const bool inside = part->IsRoomMesh() || (!part->IsHullMesh() && !part->IsSite() && !part->IsWindow()
+					&& !part->IsDecal() && !part->GroupName().isEmpty() && !part->IsHullDoor());
 			// A decal shows its own image, as solid as the game draws it.
 			const bool decal = part->IsDecal();
 			const QColor colour = decal ? QColor(255, 255, 255) : ColourForPart(part);
@@ -818,10 +916,10 @@ void DesignPreview::RebuildGeometry()
 				const int slot = textureSlot(t);
 				const AuScPoint* v[3] = { &t.V0(), &t.V1(), &t.V2() };
 				// A painted face is drawn in its paint.
-				const QColor faceColour = t.Paint().alpha() > 0 ? t.Paint() : colour;
+				const QColor faceColour = (game && slot >= 0) || t.Paint().alpha() > 0 ? t.Paint() : colour;
 				for(int i = 0; i < 3; ++i)
 					addVertex(seeThrough ? seeThroughHull[slot] : opaque[slot], *v[i], faceColour,
-							seeThrough ? m_hullOpacity : 1.f, slot, int(t.Effect()));
+							seeThrough ? m_hullOpacity : 1.f, slot, int(t.Effect()), &t, inside);
 			}
 			// Transparent parts of the model, such as windows, have their own
 			// sorts of blending but are drawn the same way here.
@@ -830,7 +928,8 @@ void DesignPreview::RebuildGeometry()
 				const int slot = textureSlot(t);
 				const AuScPoint* v[3] = { &t.V0(), &t.V1(), &t.V2() };
 				for(int i = 0; i < 3; ++i)
-					addVertex(blend[slot], *v[i], colour, decal ? t.Opacity() : 0.5f, slot, int(t.Effect()));
+					addVertex(blend[slot], *v[i], game && (slot >= 0 || t.Paint().alpha() > 0) ? t.Paint() : colour, game || decal ? t.Opacity() : 0.5f, slot,
+							int(t.Effect()), &t, inside);
 			}
 		}
 
@@ -1125,43 +1224,18 @@ void DesignPreview::focusOutEvent(QFocusEvent* event)
 	QOpenGLWidget::focusOutEvent(event);
 }
 
-void DesignPreview::paintGL()
+void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 {
 	QOpenGLFunctions* functions = context()->functions();
-	if(!functions)
-		return;
-	// QPainter (the brush's outline, the free flight help) leaves the depth
-	// test off and blending on: set what the drawing needs every frame.
-	functions->glEnable(GL_DEPTH_TEST);
-	functions->glDepthFunc(GL_LESS);
-	functions->glDepthMask(true);
-	functions->glDisable(GL_BLEND);
-	functions->glDisable(GL_CULL_FACE);
-	functions->glColorMask(true, true, true, true);
-	functions->glClearColor(0.12f, 0.13f, 0.16f, 1.f);
-	functions->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-	if(!m_glProblem.isEmpty())
-	{
-		QPainter painter(this);
-		painter.setPen(QColor(220, 220, 220));
-		painter.drawText(rect().adjusted(20, 20, -20, -20), Qt::AlignCenter | Qt::TextWordWrap,
-				m_glProblem + "\n\n" + tr("Everything else works as usual."));
-		return;
-	}
-	if(!m_program || m_vertices.isEmpty())
-		return;
-	if(m_needsUpload)
-		UploadGeometry();
-
-	QMatrix4x4 projection, view;
-	BuildCameraMatrix(projection, view);
-	const QMatrix4x4 mvp = projection * view;
-
 	m_program->bind();
 	m_program->setUniformValue("uMvp", mvp);
 	m_program->setUniformValue("uLight", QVector3D(0.4f, 0.3f, 0.9f));
 	m_program->setUniformValue("uTexture", 0);
+	m_program->setUniformValue("uLook", int(m_look));
+	m_program->setUniformValue("uGlowLock", glowLock);
+	QVector3D eye, up;
+	EyeAndUp(eye, up);
+	m_program->setUniformValue("uEye", eye);
 
 	m_vao.bind();
 	m_vbo.bind();
@@ -1173,6 +1247,10 @@ void DesignPreview::paintGL()
 	m_program->setAttributeBuffer(4, GL_FLOAT, int(sizeof(float) * 10), 2, stride);
 	m_program->setAttributeBuffer(5, GL_FLOAT, int(sizeof(float) * 12), 1, stride);
 	m_program->setAttributeBuffer(6, GL_FLOAT, int(sizeof(float) * 13), 4, stride);
+	m_program->setAttributeBuffer(7, GL_FLOAT, int(sizeof(float) * 17), 4, stride);
+	m_program->setAttributeBuffer(8, GL_FLOAT, int(sizeof(float) * 21), 4, stride);
+	m_program->enableAttributeArray(7);
+	m_program->enableAttributeArray(8);
 	m_program->enableAttributeArray(0);
 	m_program->enableAttributeArray(1);
 	m_program->enableAttributeArray(2);
@@ -1255,6 +1333,54 @@ void DesignPreview::paintGL()
 	m_vbo.release();
 	m_vao.release();
 	m_program->release();
+}
+
+void DesignPreview::paintGL()
+{
+	QOpenGLFunctions* functions = context()->functions();
+	if(!functions)
+		return;
+	// QPainter (the brush's outline, the free flight help) leaves the depth
+	// test off and blending on: set what the drawing needs every frame.
+	functions->glEnable(GL_DEPTH_TEST);
+	functions->glDepthFunc(GL_LESS);
+	functions->glDepthMask(true);
+	functions->glDisable(GL_BLEND);
+	functions->glDisable(GL_CULL_FACE);
+	functions->glColorMask(true, true, true, true);
+	if(m_look == LookWorking)
+		functions->glClearColor(0.12f, 0.13f, 0.16f, 1.f);
+	else
+		functions->glClearColor(0.01f, 0.011f, 0.014f, 1.f);	// Space.
+	functions->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+	if(!m_glProblem.isEmpty())
+	{
+		QPainter painter(this);
+		painter.setPen(QColor(220, 220, 220));
+		painter.drawText(rect().adjusted(20, 20, -20, -20), Qt::AlignCenter | Qt::TextWordWrap,
+				m_glProblem + "\n\n" + tr("Everything else works as usual."));
+		return;
+	}
+	if(!m_program || m_vertices.isEmpty())
+		return;
+	if(m_needsUpload)
+		UploadGeometry();
+
+	QMatrix4x4 projection, view;
+	BuildCameraMatrix(projection, view);
+	const QMatrix4x4 mvp = projection * view;
+
+	if(m_look == LookGameExperimental)
+	{
+		if(!m_post)
+			m_post = new ExperimentalPost;
+		if(!m_post->Paint(defaultFramebufferObject(), size() * devicePixelRatioF(),
+				[this, &mvp](float glowLock) { DrawScene(mvp, glowLock); }))
+			DrawScene(mvp, 1.f);
+	}
+	else
+		DrawScene(mvp, 1.f);
 
 	if(m_brush && m_brushHover && !m_fly)
 	{

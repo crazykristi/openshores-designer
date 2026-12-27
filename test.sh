@@ -3630,7 +3630,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	"$SHIPGEN" faces "$WORK/plan/small.SoH" > "$WORK/plan/small-faces.txt" 2>&1
 	if qgrep -E '^  slot 14: .*image 512x512 big.png \(8-bit' "$WORK/plan/big-faces.txt" &&
 			qgrep -E '^  slot 14: .*image 256x256 big.png$' "$WORK/plan/small-faces.txt" &&
-			grep -q "its own designer makes it 256 pixels at most" "$WORK/plan/big-build.txt" &&
+			grep -q "makes it 256 pixels at most when it loads" "$WORK/plan/big-build.txt" &&
 			grep -q 'Errors (0)' "$WORK/plan/big-build.txt"; then
 		pass=$((pass+1))
 		echo "  ok    an image past 256 px is kept at the side asked for, and made 256 px without it"

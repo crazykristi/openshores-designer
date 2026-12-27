@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "paint.h"
+#include "texcompress.h"
 #include "proctex.h"
 
 #include <QFileInfo>
@@ -138,7 +139,7 @@ bool LoadPaintImage(const QString& spec, QImage& image, QString& error, int most
 		return false;
 	}
 	if(most <= 0)
-		most = AuDesignTex::MaxImageDimension();
+		most = kGameDesignerImageSide;	// What every client keeps (texcompress.h).
 	if(loaded.width() > most || loaded.height() > most)
 		loaded = loaded.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 	image = loaded.convertToFormat(QImage::Format_ARGB32);

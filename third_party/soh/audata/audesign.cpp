@@ -21,6 +21,7 @@
 #include "autexturelib.h"
 #include "dpbody.h"
 #include "hashpack.h"
+#include <algorithm>
 
 #define SOH_FILE_VER_UNCOMPRESSED		0x01
 #define SOH_FILE_VER					0x02
@@ -54,7 +55,7 @@ bool AuDesignTex::IsValid() const
 //static
 int AuDesignTex::MaxImageDimension()
 {
-	return 256;
+	return 2048;
 }
 
 int AuDesignTex::RepairPalette(AuDesignTex palette[SCTEXI_Count])
@@ -240,18 +241,22 @@ void AuDesign::operator>>(QDataStream& out) const
 	// Saved grid and view positions are not stored in final drawings.
 	if(m_State != Final && m_State != Deleted)
 	{
-		out << (quint8)m_GridPos.size();
-		for(QHash<quint8, AuMatrix4x4>::const_iterator gi = m_GridPos.cbegin(); gi != m_GridPos.cend(); gi++)
+		QList<quint8> gridIds(m_GridPos.keys());
+		std::sort(gridIds.begin(), gridIds.end());
+		out << (quint8)gridIds.size();
+		for(QList<quint8>::const_iterator gi = gridIds.cbegin(); gi != gridIds.cend(); gi++)
 		{
-			out << gi.key();
 			out << *gi;
+			out << m_GridPos.value(*gi);
 		}
 
-		out << (quint8)m_ViewPos.size();
-		for(QHash<quint8, AuDesignPosition>::const_iterator vi = m_ViewPos.cbegin(); vi != m_ViewPos.cend(); vi++)
+		QList<quint8> viewIds(m_ViewPos.keys());
+		std::sort(viewIds.begin(), viewIds.end());
+		out << (quint8)viewIds.size();
+		for(QList<quint8>::const_iterator vi = viewIds.cbegin(); vi != viewIds.cend(); vi++)
 		{
-			out << vi.key();
 			out << *vi;
+			out << m_ViewPos.value(*vi);
 		}
 	}
 }
@@ -409,6 +414,14 @@ void AuDesign::SetTexturePalette(const AuDesignTex texturePalette[SCTEXI_Count])
 {
 	for(int tpi=0; tpi<SCTEXI_Count; tpi++)
 		m_TexturePalette[tpi] = texturePalette[tpi];
+}
+
+int AuDesign::RepairTexturePalette()
+{
+	int repaired = AuDesignTex::RepairPalette(m_TexturePalette);
+	if(repaired)
+		qDebug() << "AuDesign::RepairTexturePalette" << m_Id << m_Name << "repaired" << repaired;
+	return repaired;
 }
 
 bool AuDesign::Validate()

@@ -56,6 +56,9 @@ AuScFaceList							s_FencePosts[AuScFence::STYLE_Count+1];			// Faces of each st
 AuScFaceList							s_FencePostBarriers[AuScFence::STYLE_Count];	// Faces of post barriers
 AuScFaceList							s_FenceSections[AuScFence::STYLE_Count+1];		// Faces of each style fence section
 AuScFaceList							s_FenceSectionBarriers[AuScFence::STYLE_Count];	// Faces of section barriers 
+bool									s_FencePostBarriersLoaded[AuScFence::STYLE_Count] = {};
+bool									s_FenceSectionsLoaded[AuScFence::STYLE_Count+1] = {};
+bool									s_FenceSectionBarriersLoaded[AuScFence::STYLE_Count] = {};
 AuScPathSeg								s_PathSeg;				// Static constructed path segment for the Null return value.
 
 //static
@@ -757,22 +760,25 @@ void AuScParts::operator>>(QDataStream& out) const
 
 	out << c;
 
-	for(const_iterator si = cbegin(); si != cend(); si++)
+	QList<quint16> ids(keys());
+	std::sort(ids.begin(), ids.end());
+	for(QList<quint16>::const_iterator ii = ids.cbegin(); ii != ids.cend(); ii++)
 	{
-		if(m_Generated.contains(si.key()))
+		if(m_Generated.contains(*ii))
 			continue;
-		out << si.key();
-		out << (quint8)(*si)->Type();
-		const AuScStatePart* refilled = m_Refilled.contains(si.key()) ? dynamic_cast<const AuScStatePart*>(*si) : 0;
+		AuScPart* part = value(*ii);
+		out << *ii;
+		out << (quint8)part->Type();
+		const AuScStatePart* refilled = m_Refilled.contains(*ii) ? dynamic_cast<const AuScStatePart*>(part) : 0;
 		if(refilled && refilled->HasStateFaces())
 		{
-			AuScPart* bare = (*si)->Clone();
+			AuScPart* bare = part->Clone();
 			((AuScStatePart*)bare)->StripStateMeshes();
 			out << *bare;
 			delete bare;
 			continue;
 		}
-		out << *(*si);
+		out << *part;
 	}
 }
 
@@ -831,6 +837,7 @@ void AuScParts::operator<<(QDataStream& in)
 
 void AuScParts::Clear()
 {
+	m_PlanCacheSize.store(-1);
 	for(iterator pi = begin(); pi != end(); pi++)
 		delete *pi;
 	clear();
@@ -5088,6 +5095,209 @@ bool AuScParts::IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPo
 	return false;	// Movement not blocked.
 }
 
+static bool IndexHasNaN(const AuPoint& p)
+{
+	return qIsNaN(p.x) || qIsNaN(p.y) || qIsNaN(p.z);
+}
+
+static bool IndexAnyVoid(const AuScPartsIndex& index, int& voidHint, const AuPoint& loc, const AuPoint& zoneLoc,
+		const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops)
+{
+	const int n = index.m_Voids.size();
+	if(voidHint < 0 || voidHint >= n)
+		voidHint = 0;
+	for(int k = 0; k < n; k++)
+	{
+		int i = voidHint + k;
+		if(i >= n)
+			i -= n;
+		const AuScPartsIndex::Entry& e = index.m_Voids.at(i);
+		if(e.m_Part->IsOmitted())
+			continue;
+		if(e.m_Part->IsInsideVoid(e.m_Id, loc, doorStates, landingGearStates, liftStops) ||
+				e.m_Part->InBuildZone(zoneLoc, d_BuildZoneHeight))
+		{
+			voidHint = i;
+			return true;
+		}
+	}
+	return false;
+}
+
+void AuScParts::BuildIndex(AuScPartsIndex& index) const
+{
+	index = AuScPartsIndex();
+	AuLandingGearStateHash noGear;
+	for(const_iterator pi = cbegin(); pi != cend(); pi++)
+	{
+		AuScPart* part = *pi;
+		AuScPartsIndex::Entry e;
+		e.m_Id = pi.key();
+		e.m_Part = part;
+		bool gear = dynamic_cast<const AuScLandingGear*>(part) != 0;
+		bool hull = dynamic_cast<const AuScHull*>(part) != 0;
+		if(gear || dynamic_cast<const AuScOldPlan*>(part))
+			index.m_HullLive.append(e);
+		else if(hull && !part->IsOmitted())
+		{
+			AuPoint pmin, pmax;
+			if(part->HullExtents(e.m_Id, pmin, pmax, noGear))
+			{
+				if(IndexHasNaN(pmin) || IndexHasNaN(pmax))
+					index.m_HullExact = false;
+				if(!index.m_HullAny)
+				{
+					index.m_HullMin = pmin;
+					index.m_HullMax = pmax;
+					index.m_HullAny = true;
+				}
+				else
+				{
+					index.m_HullMin = index.m_HullMin.Min(pmin);
+					index.m_HullMax = index.m_HullMax.Max(pmax);
+				}
+			}
+		}
+		if(dynamic_cast<const AuScBarrier*>(part))
+			index.m_Barriers.append(e);
+		if(dynamic_cast<const AuScVoid*>(part) || dynamic_cast<const AuScLift*>(part) || dynamic_cast<const AuScBuildZone*>(part))
+			index.m_Voids.append(e);
+		if(hull || gear || dynamic_cast<const AuScDoor*>(part) || dynamic_cast<const AuScWindow*>(part))
+			index.m_Solids.append(e);
+		if(dynamic_cast<const AuScPathLadder*>(part))
+			index.m_Ladders.append(e);
+	}
+}
+
+void AuScParts::HullExtents(AuPoint& min, AuPoint& max, const AuLandingGearStateHash& landingGearStates,
+		const AuScPartsIndex& index) const
+{
+	if(!index.m_HullExact)
+	{
+		HullExtents(min, max, landingGearStates);
+		return;
+	}
+	bool firstOne = !index.m_HullAny;
+	AuPoint rmin(index.m_HullMin);
+	AuPoint rmax(index.m_HullMax);
+	AuPoint pmin, pmax;
+	for(QVector<AuScPartsIndex::Entry>::const_iterator ei = index.m_HullLive.cbegin(); ei != index.m_HullLive.cend(); ei++)
+	{
+		if((*ei).m_Part->IsOmitted())
+			continue;
+		if(!(*ei).m_Part->HullExtents((*ei).m_Id, pmin, pmax, landingGearStates))
+			continue;
+		if(IndexHasNaN(pmin) || IndexHasNaN(pmax))
+		{
+			HullExtents(min, max, landingGearStates);
+			return;
+		}
+		if(firstOne)
+		{
+			rmin = pmin;
+			rmax = pmax;
+			firstOne = false;
+		}
+		else
+		{
+			rmin = rmin.Min(pmin);
+			rmax = rmax.Max(pmax);
+		}
+	}
+	if(firstOne)
+		return;
+	min = rmin;
+	max = rmax;
+}
+
+bool AuScParts::IsPathBlocked(const AuPoint& fromLoc, const AuPoint& toLoc, AuPoint& hitLoc, AuPoint& hitNormal,
+		const AuDoorStateHash& doorStates, const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops,
+		const AuScPartsIndex& index, int& voidHint) const
+{
+	AuPoint min,max;
+	HullExtents(min, max, landingGearStates, index);
+	min -= AuPoint(d_ObstructMargin, d_ObstructMargin, d_ObstructMargin);
+	max += AuPoint(d_ObstructMargin, d_ObstructMargin, d_ObstructMargin);
+	AuBox extbox(min, max);
+	typedef QVector<AuScPartsIndex::Entry>::const_iterator EntryIt;
+	if(fromLoc.FuzzyEquals(toLoc))
+	{
+		if(!extbox.IsPointInside(toLoc))
+			return false;
+
+		for(EntryIt ei = index.m_Barriers.cbegin(); ei != index.m_Barriers.cend(); ei++)
+		{
+			if((*ei).m_Part->IsOmitted())
+				continue;
+			if(!(*ei).m_Part->IsBarrier())
+				continue;
+			if((*ei).m_Part->IsPathBlocked((*ei).m_Id, fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates,
+						liftStops))
+				return true;
+		}
+
+		if(!IndexAnyVoid(index, voidHint, toLoc, toLoc, doorStates, landingGearStates, liftStops))
+		{
+			for(EntryIt ei = index.m_Solids.cbegin(); ei != index.m_Solids.cend(); ei++)
+			{
+				if((*ei).m_Part->IsOmitted())
+					continue;
+				if((*ei).m_Part->IsBarrier())
+					continue;
+				if((*ei).m_Part->IsPathBlocked((*ei).m_Id, fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates,
+							liftStops))
+					return true;
+			}
+		}
+	}
+	else
+	{
+		AuPoint int0, int1;
+		if(!extbox.SegmentIntersection(fromLoc, toLoc, int0, int1))
+		{
+			if(!extbox.IsPointInside(fromLoc) || !extbox.IsPointInside(toLoc))
+				return false;
+		}
+
+		double dist = fromLoc.Distance(toLoc);
+		int steps = ceil(dist);
+		AuPoint stepLoc(fromLoc);
+		AuPoint stepVec = toLoc - fromLoc;
+		if(steps > 1)
+			stepVec /= steps;
+		for(int step=0; step<steps; step++)
+		{
+			stepLoc += stepVec;
+
+			for(EntryIt ei = index.m_Barriers.cbegin(); ei != index.m_Barriers.cend(); ei++)
+			{
+				if((*ei).m_Part->IsOmitted())
+					continue;
+				if(!(*ei).m_Part->IsBarrier())
+					continue;
+				if((*ei).m_Part->IsPathBlocked((*ei).m_Id, fromLoc, stepLoc, hitLoc, hitNormal, doorStates, landingGearStates,
+							liftStops))
+					return true;
+			}
+
+			if(!IndexAnyVoid(index, voidHint, stepLoc, toLoc, doorStates, landingGearStates, liftStops))
+			{
+				for(EntryIt ei = index.m_Solids.cbegin(); ei != index.m_Solids.cend(); ei++)
+				{
+					if((*ei).m_Part->IsOmitted())
+						continue;
+					if((*ei).m_Part->IsBarrier())
+						continue;
+					if((*ei).m_Part->IsPathBlocked((*ei).m_Id, fromLoc, stepLoc, hitLoc, hitNormal, doorStates,
+								landingGearStates, liftStops))
+						return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 bool AuScParts::IsInsideHullExtents(const AuPoint& loc) const
 {
 	AuPoint min,max;
@@ -7400,6 +7610,54 @@ bool AuScParts::FindLadderToGrab(const AuPoint& fromLoc, AuMatrix4x4& mLadder, c
 				foundLadder = true;
 				dist = d;				// Update distance to unblocked ladder.
 				mLadder = m;			// Update matrix of unblocked ladder.
+			}
+		}
+	}
+	return foundLadder;
+}
+
+bool AuScParts::FindLadderToGrab(const AuPoint& fromLoc, AuMatrix4x4& mLadder, const AuDoorStateHash& doorStates,
+		const AuLandingGearStateHash& landingGearStates, const AuLiftHash& liftStops, const AuScPartsIndex& index,
+		int& voidHint) const
+{
+	bool foundLadder = false;
+	double dist = FeetPerMeter();
+	AuMatrix4x4 m;
+	bool simple = OldPlan() != 0;
+	for(QVector<AuScPartsIndex::Entry>::const_iterator ei = index.m_Ladders.cbegin(); ei != index.m_Ladders.cend(); ei++)
+	{
+		AuScPart* part = (*ei).m_Part;
+		quint16 assid = part->AssociatedPartId();
+		if(assid)
+		{
+			QHash<quint16, quint8>::const_iterator gi = landingGearStates.m_States.find(assid);
+			if(gi != landingGearStates.m_States.cend())
+			{
+				if(!part->CompareAssociatedLandingGearState(*gi))
+					continue;
+			}
+			else
+			{
+				AuDoorStateHash::const_iterator di = doorStates.find(assid);
+				if(di != doorStates.cend())
+				{
+					if(!part->CompareAssociatedDoorState((*di).State()))
+						continue;
+				}
+			}
+		}
+
+		double d = dist;
+		if(part->FindLadder(fromLoc, m, d))
+		{
+			AuPoint toLoc = m.Translation();
+			AuPoint hitLoc, hitNormal;
+			if(simple || !IsPathBlocked(fromLoc, toLoc, hitLoc, hitNormal, doorStates, landingGearStates, liftStops, index,
+						voidHint))
+			{
+				foundLadder = true;
+				dist = d;
+				mLadder = m;
 			}
 		}
 	}
@@ -27583,7 +27841,7 @@ void AuScFence::FencePostBarrierFaces(STYLE fenceStyle, AuScFaceList& faces)
 	}
 
 	s_FenceLock.lockForRead();
-	if(s_FencePostBarriers[fenceStyle].empty())
+	if(!s_FencePostBarriersLoaded[fenceStyle])
 	{
 		s_FenceLock.unlock();
 		// Load the appropriate post model from a file, based on fence style.
@@ -27639,7 +27897,11 @@ void AuScFence::FencePostBarrierFaces(STYLE fenceStyle, AuScFaceList& faces)
 			return;
 		}
 		s_FenceLock.lockForWrite();
-		fDesign->BarrierFaces(s_FencePostBarriers[fenceStyle], d_GroupPost);
+		if(!s_FencePostBarriersLoaded[fenceStyle])
+		{
+			fDesign->BarrierFaces(s_FencePostBarriers[fenceStyle], d_GroupPost);
+			s_FencePostBarriersLoaded[fenceStyle] = true;
+		}
 		delete fDesign;
 	}
 	faces = s_FencePostBarriers[fenceStyle];
@@ -27656,7 +27918,7 @@ void AuScFence::FenceSectionBarrierFaces(STYLE fenceStyle, AuScFaceList& faces)
 	}
 
 	s_FenceLock.lockForRead();
-	if(s_FenceSectionBarriers[fenceStyle].empty())
+	if(!s_FenceSectionBarriersLoaded[fenceStyle])
 	{
 		s_FenceLock.unlock();
 		// Load the appropriate post model from a file, based on fence style.
@@ -27712,7 +27974,11 @@ void AuScFence::FenceSectionBarrierFaces(STYLE fenceStyle, AuScFaceList& faces)
 			return;
 		}
 		s_FenceLock.lockForWrite();
-		fDesign->BarrierFaces(s_FenceSectionBarriers[fenceStyle], d_GroupSection);
+		if(!s_FenceSectionBarriersLoaded[fenceStyle])
+		{
+			fDesign->BarrierFaces(s_FenceSectionBarriers[fenceStyle], d_GroupSection);
+			s_FenceSectionBarriersLoaded[fenceStyle] = true;
+		}
 		delete fDesign;
 	}
 	faces = s_FenceSectionBarriers[fenceStyle];
@@ -27729,7 +27995,7 @@ void AuScFence::FenceSectionFaces(STYLE fenceStyle, AuScFaceList& faces)
 	}
 
 	s_FenceLock.lockForRead();
-	if(s_FenceSections[fenceStyle].empty())
+	if(!s_FenceSectionsLoaded[fenceStyle])
 	{
 		s_FenceLock.unlock();
 		// Load the appropriate post model from a file, based on fence style.
@@ -27787,7 +28053,11 @@ void AuScFence::FenceSectionFaces(STYLE fenceStyle, AuScFaceList& faces)
 			return;
 		}
 		s_FenceLock.lockForWrite();
-		fDesign->VisibleFaces(s_FenceSections[fenceStyle], d_GroupSection);
+		if(!s_FenceSectionsLoaded[fenceStyle])
+		{
+			fDesign->VisibleFaces(s_FenceSections[fenceStyle], d_GroupSection);
+			s_FenceSectionsLoaded[fenceStyle] = true;
+		}
 		delete fDesign;
 	}
 	faces = s_FenceSections[fenceStyle];
@@ -28130,12 +28400,41 @@ void AuScParts::ExpandPlan()
 
 const AuScOldPlan* AuScParts::OldPlan() const
 {
+	int n = size();
+	if(m_PlanCacheSize.load(std::memory_order_acquire) == n)
+	{
+		const AuScPart* p = m_PlanCachePart.load(std::memory_order_relaxed);
+		if(!p)
+			return 0;
+		const_iterator ci = constFind((quint16)m_PlanCacheKey.load(std::memory_order_relaxed));
+		if(ci != cend() && *ci == p && p->Type() == AuScPart::Part_OldPlan)
+			return !p->IsOmitted() && !((const AuScOldPlan*)p)->IsLooksOnly() ? (const AuScOldPlan*)p : 0;
+	}
+	const AuScOldPlan* found = 0;
+	const AuScPart* first = 0;
+	quint16 firstKey = 0;
+	int plans = 0;
 	for(const_iterator pi = cbegin(); pi != cend(); pi++)
 	{
-		if((*pi)->Type() == AuScPart::Part_OldPlan && !(*pi)->IsOmitted() && !((const AuScOldPlan*)*pi)->IsLooksOnly())
-			return (const AuScOldPlan*)*pi;
+		if((*pi)->Type() != AuScPart::Part_OldPlan)
+			continue;
+		plans++;
+		if(!first)
+		{
+			first = *pi;
+			firstKey = pi.key();
+		}
+		if(!found && !(*pi)->IsOmitted() && !((const AuScOldPlan*)*pi)->IsLooksOnly())
+			found = (const AuScOldPlan*)*pi;
 	}
-	return 0;
+	m_PlanCacheSize.store(-1, std::memory_order_relaxed);
+	if(plans <= 1)
+	{
+		m_PlanCacheKey.store(firstKey, std::memory_order_relaxed);
+		m_PlanCachePart.store(first, std::memory_order_relaxed);
+		m_PlanCacheSize.store(n, std::memory_order_release);
+	}
+	return found;
 }
 
 const AuScOldPlan* AuScParts::LooksPlan() const

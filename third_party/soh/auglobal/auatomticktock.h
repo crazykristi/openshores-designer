@@ -157,6 +157,11 @@ public:	// Methods
 		return !IsReleased() && (!m_LastProc.isValid() || m_LastProc.elapsed() >= DesiredCycleMs());
 	}
 
+	inline bool IsReadyToProcessAt(const QElapsedTimer& now) const
+	{
+		return !IsReleased() && (!m_LastProc.isValid() || m_LastProc.msecsTo(now) >= DesiredCycleMs());
+	}
+
 	inline bool IsReleased() const
 	{
 		return m_Released;
@@ -267,6 +272,22 @@ public:	// Methods
 			return false;
 		}
 		return true;	// Lock acquired.
+	}
+
+	inline bool TryLockForProcessAt(const QElapsedTimer* now)
+	{
+		if(!now)
+			return TryLockForProcess();
+		if(!IsReadyToProcessAt(*now))
+			return false;
+		if(!m_AtomLock.tryLock())
+			return false;
+		if(IsReleased())
+		{
+			m_AtomLock.unlock();
+			return false;
+		}
+		return true;
 	}
 
 	inline bool Unlock()
@@ -663,6 +684,7 @@ private:
 	mutable qint64						m_DueSweepMs;
 
 	static qint64 DueNowMs();
+	static bool FastUpdate();
 	void DuePush(AuAtomTocker& tocker, qint64 due) const;
 	bool LockNextAtomDue(AuId& atomId, AuId& systemId) const;
 
@@ -747,6 +769,9 @@ public:
 		const_iterator api = find(atomId);
 		if(api == cend())
 			return false;
+		if(FastUpdate() && !(*api).IsReleased() && (*api).SystemId() == systemId &&
+				(*api).DesiredCycleMs() == desiredCycleMs)
+			return true;
 		((AuAtomTocker&)(*api)).SetSystemId(systemId);
 		((AuAtomTocker&)(*api)).SetDesiredCycleMs(desiredCycleMs);
 		AuAtomTocker& tocker = (AuAtomTocker&)(*api);

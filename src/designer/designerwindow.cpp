@@ -1,3 +1,4 @@
+#include <QActionGroup>
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // shipgen designer - draw a ship with triangles and turn it into a blueprint.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
@@ -639,6 +640,49 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 					"drag to look round, the wheel sets the speed, Esc leaves.");
 	connect(fly, &QAction::toggled, m_preview, &DesignPreview::SetFreeFly);
 	connect(m_preview, &DesignPreview::FreeFlyChanged, fly, &QAction::setChecked);
+	{
+		// How the 3D view draws: the working view, or as the game does.
+		DesignPreview::LibraryPicture = [](int id) {
+			const QIcon icon = GameTextureIcon(id);
+			const QList<QSize> sizes = icon.availableSizes();
+			return sizes.isEmpty() ? QImage() : icon.pixmap(sizes.last()).toImage();
+		};
+		QMenu* look = view->addMenu("3D view &look");
+		look->setToolTipsVisible(true);
+		QActionGroup* group = new QActionGroup(this);
+		const int now = QSettings().value("designer/look", 0).toInt();
+		auto add = [&](const QString& text, DesignPreview::Look which, const QString& tip) {
+			QAction* a = look->addAction(text);
+			a->setCheckable(true);
+			a->setToolTip(tip);
+			a->setChecked(now == int(which));
+			group->addAction(a);
+			connect(a, &QAction::toggled, this, [this, which](bool on) {
+				if(!on)
+					return;
+				m_preview->SetLook(which);
+				QSettings().setValue("designer/look", int(which));
+			});
+			return a;
+		};
+		QAction* working = add("&Working view", DesignPreview::LookWorking,
+				"The hull see-through and evenly lit, for designing.");
+		QAction* normal = add("As the game, &normal", DesignPreview::LookGame,
+				"As OpenShores draws it in space with its usual graphics: a solid hull in sunlight, with glow, "
+				"self-lit colours and shine.");
+		QAction* experimental = add("As the game, &experimental", DesignPreview::LookGameExperimental,
+				"As with OpenShores' Experimental graphics: HDR light, automatic exposure, bloom and its softer "
+				"colours. The game's own designer does not show this; its Preview and the world do.");
+		if(!working->isChecked() && !normal->isChecked() && !experimental->isChecked())
+			working->setChecked(true);
+		m_preview->SetLook(experimental->isChecked() ? DesignPreview::LookGameExperimental
+				: normal->isChecked() ? DesignPreview::LookGame : DesignPreview::LookWorking);
+		look->addSeparator();
+		QAction* swap = look->addAction("&Switch normal / experimental", this, [normal, experimental]() {
+			(normal->isChecked() ? experimental : normal)->setChecked(true);
+		}, QKeySequence(Qt::Key_F7));
+		swap->setToolTip("Goes back and forth between the two, to compare them.");
+	}
 	{
 		// The game's animated surfaces in the 3D view: each runs only as the
 		// game would run it, in the situation chosen here.

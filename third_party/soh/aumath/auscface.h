@@ -398,6 +398,7 @@ inline QDataStream& operator>>(QDataStream& in, AuScSelection& o)
 
 class AUMATH_DLL AuScPoint : public AuPointTexN
 {
+friend class AuScCornerPack;
 	float								m_EffInt;				// Intensity of effect texture.
 	float								m_EffTx;				// Effect texture coord.
 	float								m_EffTy;				// Effect texture coord.
@@ -657,6 +658,13 @@ public:	// Constructors
 		RecalcNormal();
 	}
 
+	inline AuScTri(const AuScPoint& v0, const AuScPoint& v1, const AuScPoint& v2, const AuPoint& n) : m_N(n)
+	{
+		m_V[0] = v0;
+		m_V[1] = v1;
+		m_V[2] = v2;
+	}
+
 	inline AuScTri()
 	{
 	}
@@ -717,8 +725,42 @@ public:	// Methods
 
 	inline AuPoint Center() const
 	{
+		return CenterP(m_V[0], m_V[1], m_V[2]);
+	}
+
+	static inline AuPoint CenterP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2)
+	{
 		// From http://mathforum.org/library/drmath/view/54899.html
-		return (m_V[0] + m_V[1] + m_V[2]) / 3.;
+		return (v0 + v1 + v2) / 3.;
+	}
+
+	static bool CollapsedP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2);
+	static bool IntersectZP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& n, const AuPoint& loc,
+			AuPoint& intersect);
+	static bool IntersectRayP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& n, const AuPoint& loc,
+			const AuPoint& vec, AuPoint& intersect);
+	static bool SightP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& n, const AuPoint& eyeLoc,
+			AuPoint& sightLoc);
+	static bool InSiteP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& loc);
+	static float SiteInfluenceP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& n, float g1, float g2,
+			float g3, const AuPoint& loc, AuPoint& siteLoc);
+	static double DistanceP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& v);
+	static double AreaP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2);
+
+	static inline bool ContainsFuzzyP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, const AuPoint& n, const AuPoint& v)
+	{
+		return v.InTriangleFuzzy_3D(v0, v1, v2, n, d_InTrianglePlaneTol);
+	}
+
+	static inline void ExtentsP(const AuPoint& v0, const AuPoint& v1, const AuPoint& v2, AuPoint& min, AuPoint& max)
+	{
+		min = v0;
+		min = v1.Min(min);
+		min = v2.Min(min);
+
+		max = v0;
+		max = v1.Max(max);
+		max = v2.Max(max);
 	}
 
 	bool Collapsed() const;
@@ -733,7 +775,7 @@ public:	// Methods
 
 	inline bool ContainsFuzzy(const AuPoint& v) const
 	{
-		return v.InTriangleFuzzy_3D(m_V[0], m_V[1], m_V[2], Normal(), d_InTrianglePlaneTol);
+		return ContainsFuzzyP(m_V[0], m_V[1], m_V[2], Normal(), v);
 	}
 
 	double Distance(const AuPoint& v) const;
@@ -764,13 +806,7 @@ public:	// Methods
 
 	inline void Extents(AuPoint& min, AuPoint& max) const
 	{
-		min = m_V[0];
-		min = m_V[1].Min(min);
-		min = m_V[2].Min(min);
-
-		max = m_V[0];
-		max = m_V[1].Max(max);
-		max = m_V[2].Max(max);
+		ExtentsP(m_V[0], m_V[1], m_V[2], min, max);
 	}
 
 	// Used by a site mesh to find the 2D intersection of 'loc' with this mesh. Returns true if intersection found.
@@ -1857,9 +1893,428 @@ AUMATH_DLL QDebug operator<<(QDebug dbg, const AuScFace& f);
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+struct AuScCornerExtra
+{
+	float								m_EffInt;
+	float								m_EffTx;
+	float								m_EffTy;
+	QColor								m_Glow;
+};
+
+class AUMATH_DLL AuScCornerPack
+{
+public:
+	static bool SameColor(const QColor& a, const QColor& b);
+	static bool HasExtra(const AuScPoint& p);
+	static void GetExtra(const AuScPoint& p, AuScCornerExtra& x);
+	static void SetExtra(AuScPoint& p, const AuScCornerExtra& x);
+	static bool Same(const AuScPoint& a, const AuScPoint& b);
+	static float GlowRedF(quintptr x, int i);
+
+	static void PackNormals(quintptr& store, const AuScPoint* const* corners, int count, const AuPoint* triNormals,
+			const int* cornerTri, bool allFlat);
+	static const AuPoint& NormalAt(quintptr store, int i, const AuPoint& triNormal);
+	static void FreeNormals(quintptr& store);
+	static void CopyNormals(quintptr& store, quintptr from, int count);
+	static quint64 NormalsMemory(quintptr store, int count);
+
+	static void PackExtras(quintptr& store, const AuScPoint* const* corners, int count);
+	static void ApplyExtra(quintptr store, int i, AuScPoint& p);
+	static void FreeExtras(quintptr& store);
+	static void CopyExtras(quintptr& store, quintptr from, int count);
+	static quint64 ExtrasMemory(quintptr store, int count);
+};
+
+template<class D> class AuScTriOps
+{
+	inline const D& d() const
+	{
+		return *(const D*)this;
+	}
+
+	inline D& d()
+	{
+		return *(D*)this;
+	}
+
+	template<class F> inline void Edit(F f)
+	{
+		AuScTri t = d().Get();
+		f(t);
+		d().Put(t);
+	}
+
+public:
+	inline AuScPoint V0() const
+	{
+		return d().Vertex(0);
+	}
+
+	inline AuScPoint V1() const
+	{
+		return d().Vertex(1);
+	}
+
+	inline AuScPoint V2() const
+	{
+		return d().Vertex(2);
+	}
+
+	inline double Area() const
+	{
+		return AuScTri::AreaP(d().P(0), d().P(1), d().P(2));
+	}
+
+	inline AuPoint Center() const
+	{
+		return AuScTri::CenterP(d().P(0), d().P(1), d().P(2));
+	}
+
+	inline bool Collapsed() const
+	{
+		return AuScTri::CollapsedP(d().P(0), d().P(1), d().P(2));
+	}
+
+	inline bool ContainsFuzzy(const AuPoint& v) const
+	{
+		return AuScTri::ContainsFuzzyP(d().P(0), d().P(1), d().P(2), d().Normal(), v);
+	}
+
+	inline double Distance(const AuPoint& v) const
+	{
+		return AuScTri::DistanceP(d().P(0), d().P(1), d().P(2), v);
+	}
+
+	inline void EdgeIntersections(const AuLine& line, AuPointArray& intersections) const
+	{
+		d().Get().EdgeIntersections(line, intersections);
+	}
+
+	inline void Extents(AuPoint& min, AuPoint& max) const
+	{
+		AuScTri::ExtentsP(d().P(0), d().P(1), d().P(2), min, max);
+	}
+
+	inline bool InSite(const AuPoint& loc) const
+	{
+		return AuScTri::InSiteP(d().P(0), d().P(1), d().P(2), loc);
+	}
+
+	inline bool IntersectRay(const AuPoint& loc, const AuPoint& vec, AuPoint& intersect) const
+	{
+		return AuScTri::IntersectRayP(d().P(0), d().P(1), d().P(2), d().Normal(), loc, vec, intersect);
+	}
+
+	inline bool IntersectZ(const AuPoint& loc, AuPoint& intersect) const
+	{
+		return AuScTri::IntersectZP(d().P(0), d().P(1), d().P(2), d().Normal(), loc, intersect);
+	}
+
+	inline bool Sight(const AuPoint& eyeLoc, AuPoint& sightLoc) const
+	{
+		return AuScTri::SightP(d().P(0), d().P(1), d().P(2), d().Normal(), eyeLoc, sightLoc);
+	}
+
+	inline float SiteInfluence(const AuPoint& loc, AuPoint& siteLoc) const
+	{
+		return AuScTri::SiteInfluenceP(d().P(0), d().P(1), d().P(2), d().Normal(), d().GlowRedF(0), d().GlowRedF(1),
+				d().GlowRedF(2), loc, siteLoc);
+	}
+
+	inline bool Slice(const AuLine& cutLine, AuScTriList& pieces) const
+	{
+		return d().Get().Slice(cutLine, pieces);
+	}
+
+	inline void EffectCylindrical(quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.EffectCylindrical(texRepsAtEquator, texSize, gridPlane); });
+	}
+
+	inline void EffectMove(const QPointF& vec)
+	{
+		Edit([&](AuScTri& t) { t.EffectMove(vec); });
+	}
+
+	inline void EffectMove(int vertexIndex, const QPointF& vec)
+	{
+		Edit([&](AuScTri& t) { t.EffectMove(vertexIndex, vec); });
+	}
+
+	inline void EffectProject(double texSize, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.EffectProject(texSize, gridPlane); });
+	}
+
+	inline void EffectRotate(int vertexIndex, const QPointF& pivot, double angle)
+	{
+		Edit([&](AuScTri& t) { t.EffectRotate(vertexIndex, pivot, angle); });
+	}
+
+	inline void EffectSpherical(quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.EffectSpherical(texRepsAtEquator, gridPlane); });
+	}
+
+	inline void EffectStretch(int vertexIndex, const QPointF& base, double scaleX, double scaleY)
+	{
+		Edit([&](AuScTri& t) { t.EffectStretch(vertexIndex, base, scaleX, scaleY); });
+	}
+
+	inline void MorphX(const AuMatrix4x4& fromM, const AuMatrix4x4& toM, double morphDistance)
+	{
+		Edit([&](AuScTri& t) { t.MorphX(fromM, toM, morphDistance); });
+	}
+
+	inline void ReverseFacing()
+	{
+		Edit([&](AuScTri& t) { t.ReverseFacing(); });
+	}
+
+	inline void ReverseNormals()
+	{
+		Edit([&](AuScTri& t) { t.ReverseNormals(); });
+	}
+
+	inline void ScalePositiveY(double factor)
+	{
+		Edit([&](AuScTri& t) { t.ScalePositiveY(factor); });
+	}
+
+	inline void SetVertexEffectCoord(int index, float u, float v)
+	{
+		Edit([&](AuScTri& t) { t.SetVertexEffectCoord(index, u, v); });
+	}
+
+	inline void SetVertexEffectIntensity(int index, float intensity)
+	{
+		Edit([&](AuScTri& t) { t.SetVertexEffectIntensity(index, intensity); });
+	}
+
+	inline void SetVertexGlow(int index, const QColor& color)
+	{
+		Edit([&](AuScTri& t) { t.SetVertexGlow(index, color); });
+	}
+
+	inline void SetVertexNormal(int index, const AuPoint& n)
+	{
+		Edit([&](AuScTri& t) { t.SetVertexNormal(index, n); });
+	}
+
+	inline void SetVertexTextureCoord(int index, float u, float v)
+	{
+		Edit([&](AuScTri& t) { t.SetVertexTextureCoord(index, u, v); });
+	}
+
+	inline void TextureCylindrical(quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.TextureCylindrical(texRepsAtEquator, texSize, gridPlane); });
+	}
+
+	inline void TextureMove(const QPointF& vec)
+	{
+		Edit([&](AuScTri& t) { t.TextureMove(vec); });
+	}
+
+	inline void TextureMove(int vertexIndex, const QPointF& vec)
+	{
+		Edit([&](AuScTri& t) { t.TextureMove(vertexIndex, vec); });
+	}
+
+	inline void TextureProject(double texSize, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.TextureProject(texSize, gridPlane); });
+	}
+
+	inline void TextureRotate(int vertexIndex, const QPointF& pivot, double angle)
+	{
+		Edit([&](AuScTri& t) { t.TextureRotate(vertexIndex, pivot, angle); });
+	}
+
+	inline void TextureSpherical(quint16 texRepsAtEquator, const AuMatrix4x4& gridPlane)
+	{
+		Edit([&](AuScTri& t) { t.TextureSpherical(texRepsAtEquator, gridPlane); });
+	}
+
+	inline void TextureStretch(int vertexIndex, const QPointF& base, double scaleX, double scaleY)
+	{
+		Edit([&](AuScTri& t) { t.TextureStretch(vertexIndex, base, scaleX, scaleY); });
+	}
+
+	inline void Transform(const AuMatrix4x4& m)
+	{
+		Edit([&](AuScTri& t) { t.Transform(m); });
+	}
+
+	inline void TransformVertex(const AuMatrix4x4& m, int index)
+	{
+		Edit([&](AuScTri& t) { t.TransformVertex(m, index); });
+	}
+};
+
+class AUMATH_DLL AuScTriPack : public AuScTriOps<AuScTriPack>
+{
+	AuPoint								m_P[3];
+	float								m_T[3][2];
+	AuPoint								m_N;
+	quintptr							m_VN;
+	quintptr							m_X;
+
+public:
+	AuScTriPack();
+	AuScTriPack(const AuScTri& t);
+	AuScTriPack(const AuScPoint& v0, const AuScPoint& v1, const AuScPoint& v2);
+	AuScTriPack(const AuScTriPack& c);
+	~AuScTriPack();
+	const AuScTriPack& operator=(const AuScTriPack& c);
+
+	void Set(const AuScTri& t);
+	AuScTri Get() const;
+
+	inline void Put(const AuScTri& t)
+	{
+		Set(t);
+	}
+
+	inline operator AuScTri() const
+	{
+		return Get();
+	}
+
+	inline bool operator==(const AuScTriPack& o) const
+	{
+		return Get() == o.Get();
+	}
+
+	inline bool operator!=(const AuScTriPack& o) const
+	{
+		return !operator==(o);
+	}
+
+	inline const AuPoint& P(int i) const
+	{
+		return m_P[i];
+	}
+
+	inline const AuPoint& Normal() const
+	{
+		return m_N;
+	}
+
+	inline float GlowRedF(int i) const
+	{
+		return AuScCornerPack::GlowRedF(m_X, i);
+	}
+
+	AuScPoint Vertex(int i) const;
+	quint64 MemoryUsage() const;
+};
+
+inline QDataStream& operator<<(QDataStream& out, const AuScTriPack& p)
+{
+	out << p.Get();
+	return out;
+}
+
+inline QDataStream& operator>>(QDataStream& in, AuScTriPack& p)
+{
+	AuScTri t;
+	in >> t;
+	p.Set(t);
+	return in;
+}
+
+class AUMATH_DLL AuScQuadPack
+{
+	AuPoint								m_P[4];
+	float								m_T[4][2];
+	AuPoint								m_N[2];
+	quintptr							m_VN;
+	quintptr							m_X;
+	AuScTri*							m_Full;
+
+public:
+	AuScQuadPack();
+	AuScQuadPack(const AuScTri& t1, const AuScTri& t2);
+	AuScQuadPack(const AuScQuadPack& c);
+	~AuScQuadPack();
+	const AuScQuadPack& operator=(const AuScQuadPack& c);
+
+	void Set(const AuScTri& t1, const AuScTri& t2);
+	void Get(AuScTri& t1, AuScTri& t2) const;
+	AuScTri Get(int t) const;
+	AuScPoint Vertex(int t, int k) const;
+	float GlowRedF(int t, int k) const;
+	quint64 MemoryUsage() const;
+
+	inline const AuPoint& P(int t, int k) const
+	{
+		return m_Full ? (const AuPoint&)m_Full[t].Vertex(k) : m_P[Corner(t, k)];
+	}
+
+	inline const AuPoint& Normal(int t) const
+	{
+		return m_Full ? m_Full[t].Normal() : m_N[t];
+	}
+
+	static inline int Corner(int t, int k)
+	{
+		return t ? (k == 0 ? 2 : (k == 1 ? 3 : 0)) : k;
+	}
+};
+
+class AUMATH_DLL AuScQuadTri : public AuScTriOps<AuScQuadTri>
+{
+	AuScQuadPack*						m_Q;
+	int									m_T;
+
+public:
+	inline AuScQuadTri(AuScQuadPack* q, int t) : m_Q(q), m_T(t)
+	{
+	}
+
+	inline AuScTri Get() const
+	{
+		return m_Q->Get(m_T);
+	}
+
+	inline void Put(const AuScTri& t)
+	{
+		AuScTri a, b;
+		m_Q->Get(a, b);
+		if(m_T)
+			b = t;
+		else
+			a = t;
+		m_Q->Set(a, b);
+	}
+
+	inline const AuPoint& P(int k) const
+	{
+		return m_Q->P(m_T, k);
+	}
+
+	inline const AuPoint& Normal() const
+	{
+		return m_Q->Normal(m_T);
+	}
+
+	inline float GlowRedF(int k) const
+	{
+		return m_Q->GlowRedF(m_T, k);
+	}
+
+	inline AuScPoint Vertex(int k) const
+	{
+		return m_Q->Vertex(m_T, k);
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
 class AUMATH_DLL AuScFaceTri : public AuScFace
 {
-	AuScTri								m_Tri;
+	AuScTriPack							m_Tri;
 
 public:	// Constructors
 	AuScFaceTri(const AuScPoint& v0, const AuScPoint& v1, const AuScPoint& v2);
@@ -1906,9 +2361,9 @@ public:	// Operators
 		}
 	}
 
-	inline const AuScTri& TriAt(int) const
+	inline AuScTri TriAt(int) const
 	{
-		return m_Tri;
+		return m_Tri.Get();
 	}
 
 public:	// Methods
@@ -2078,7 +2533,7 @@ public:	// Methods
 
 	virtual void Triangles(AuScTriList& tris) const
 	{
-		tris.append(m_Tri);
+		tris.append(m_Tri.Get());
 	}
 
 	virtual quint8 Type() const
@@ -2124,8 +2579,17 @@ public:	// Methods
 
 class AUMATH_DLL AuScFaceQuad : public AuScFace
 {
-	AuScTri								m_Tri1;		// Quad ll, ul, and ur vertices.
-	AuScTri								m_Tri2;		// Quad ur, lr, and ll vertices.
+	AuScQuadPack						m_Q;		// Quad ll, ul, ur (triangle 1) and ur, lr, ll (triangle 2).
+
+	inline AuScQuadTri Tri1() const
+	{
+		return AuScQuadTri(const_cast<AuScQuadPack*>(&m_Q), 0);
+	}
+
+	inline AuScQuadTri Tri2() const
+	{
+		return AuScQuadTri(const_cast<AuScQuadPack*>(&m_Q), 1);
+	}
 
 public:	// Constructors
 	AuScFaceQuad(const AuScPoint& ll, const AuScPoint& ul, const AuScPoint& ur, const AuScPoint& lr);
@@ -2134,7 +2598,7 @@ public:	// Constructors
 
 	AuScFaceQuad(const AuScFace& c, const AuScTri& t1, const AuScTri& t2);
 
-	inline AuScFaceQuad(const AuScFaceQuad& c) : AuScFace(c), m_Tri1(c.m_Tri1), m_Tri2(c.m_Tri2)
+	inline AuScFaceQuad(const AuScFaceQuad& c) : AuScFace(c), m_Q(c.m_Q)
 	{
 	}
 
@@ -2144,8 +2608,7 @@ public:	// Operators
 	inline const AuScFaceQuad& operator=(const AuScFaceQuad& c)
 	{
 		AuScFace::operator=(c);
-		m_Tri1 = c.m_Tri1;
-		m_Tri2 = c.m_Tri2;
+		m_Q = c.m_Q;
 		return *this;
 	}
 
@@ -2162,9 +2625,9 @@ public:	// Operators
 		{
 			const AuScFaceQuad& o = dynamic_cast<const AuScFaceQuad&>(f);
 
-			if(m_Tri1 != o.m_Tri1)
+			if(Tri1().Get() != o.Tri1().Get())
 				return false;
-			if(m_Tri2 != o.m_Tri2)
+			if(Tri2().Get() != o.Tri2().Get())
 				return false;
 			return true;
 		}
@@ -2175,9 +2638,9 @@ public:	// Operators
 		}
 	}
 
-	inline const AuScTri& TriAt(int i) const
+	inline AuScTri TriAt(int i) const
 	{
-		return i ? m_Tri2 : m_Tri1;
+		return m_Q.Get(i);
 	}
 
 public:	// Methods
@@ -2210,28 +2673,28 @@ public:	// Methods
 	{
 		if(edgeIndex == 0)
 		{
-			edge = AuSegment(m_Tri1.V0(), m_Tri1.V1());
+			edge = AuSegment(Tri1().V0(), Tri1().V1());
 		}
 		else if(edgeIndex == 1)
 		{
-			edge = AuSegment(m_Tri1.V1(), m_Tri1.V2());
+			edge = AuSegment(Tri1().V1(), Tri1().V2());
 		}
 		else if(edgeIndex == 2)
 		{
-			edge = AuSegment(m_Tri2.V0(), m_Tri2.V1());
+			edge = AuSegment(Tri2().V0(), Tri2().V1());
 		}
 		else
 		{
-			edge = AuSegment(m_Tri2.V1(), m_Tri2.V2());
+			edge = AuSegment(Tri2().V1(), Tri2().V2());
 		}
 	}
 
 	virtual void EdgeSegments(AuSegmentArray& edges) const
 	{
-		edges.append(AuSegment(m_Tri1.V0(), m_Tri1.V1()));
-		edges.append(AuSegment(m_Tri1.V1(), m_Tri1.V2()));
-		edges.append(AuSegment(m_Tri2.V0(), m_Tri2.V1()));
-		edges.append(AuSegment(m_Tri2.V1(), m_Tri2.V2()));
+		edges.append(AuSegment(Tri1().V0(), Tri1().V1()));
+		edges.append(AuSegment(Tri1().V1(), Tri1().V2()));
+		edges.append(AuSegment(Tri2().V0(), Tri2().V1()));
+		edges.append(AuSegment(Tri2().V1(), Tri2().V2()));
 	}
 
 	virtual void EffectCylindrical(SURFACE_EFFECT effect, quint16 texRepsAtEquator, double texSize, const AuMatrix4x4& gridPlane);
@@ -2250,10 +2713,10 @@ public:	// Methods
 
 	virtual void Extents(AuPoint& min, AuPoint& max) const
 	{
-		m_Tri1.Extents(min, max);
+		Tri1().Extents(min, max);
 
 		AuPoint min2,max2;
-		m_Tri2.Extents(min2, max2);
+		Tri2().Extents(min2, max2);
 		min = min.Min(min2);
 		max = max.Max(max2);
 	}
@@ -2261,7 +2724,7 @@ public:	// Methods
 	// This face location works when the quad is not a plane.
 	virtual AuPoint FaceLocation() const
 	{
-		return (m_Tri1.V0() + m_Tri1.V1() + m_Tri2.V0() + m_Tri2.V1())/4;
+		return (Tri1().V0() + Tri1().V1() + Tri2().V0() + Tri2().V1())/4;
 	}
 
 	virtual AuPoint FaceNormal() const;
@@ -2275,16 +2738,16 @@ public:	// Methods
 
 	virtual bool IntersectRay(const AuPoint& loc, const AuPoint& vec, AuPoint& intersect) const
 	{
-		if(m_Tri1.IntersectRay(loc, vec, intersect))
+		if(Tri1().IntersectRay(loc, vec, intersect))
 			return true;
-		return m_Tri2.IntersectRay(loc, vec, intersect);
+		return Tri2().IntersectRay(loc, vec, intersect);
 	}
 
 	virtual bool IntersectZ(const AuPoint& loc, AuPoint& intersect) const
 	{
-		if(m_Tri1.IntersectZ(loc, intersect))
+		if(Tri1().IntersectZ(loc, intersect))
 			return true;
-		return m_Tri2.IntersectZ(loc, intersect);
+		return Tri2().IntersectZ(loc, intersect);
 	}
 
 	virtual bool IsPlane() const;
@@ -2300,41 +2763,41 @@ public:	// Methods
 
 	virtual void ReverseTriangleFacing()
 	{
-		m_Tri1.ReverseFacing();
-		m_Tri2.ReverseFacing();
+		Tri1().ReverseFacing();
+		Tri2().ReverseFacing();
 	}
 
 	virtual void ReverseVertexNormals()
 	{
-		m_Tri1.ReverseNormals();
-		m_Tri2.ReverseNormals();
+		Tri1().ReverseNormals();
+		Tri2().ReverseNormals();
 	}
 
 	virtual void ScalePositiveY(double factor)
 	{
-		m_Tri1.ScalePositiveY(factor);
-		m_Tri2.ScalePositiveY(factor);
+		Tri1().ScalePositiveY(factor);
+		Tri2().ScalePositiveY(factor);
 	}
 
 	virtual void SetVertexEffectIntensity(int index, float intensity)
 	{
 		if(index == 0)
 		{
-			m_Tri1.SetVertexEffectIntensity(0, intensity);
-			m_Tri2.SetVertexEffectIntensity(2, intensity);
+			Tri1().SetVertexEffectIntensity(0, intensity);
+			Tri2().SetVertexEffectIntensity(2, intensity);
 		}
 		else if(index == 1)
 		{
-			m_Tri1.SetVertexEffectIntensity(1, intensity);
+			Tri1().SetVertexEffectIntensity(1, intensity);
 		}
 		else if(index == 2)
 		{
-			m_Tri1.SetVertexEffectIntensity(2, intensity);
-			m_Tri2.SetVertexEffectIntensity(0, intensity);
+			Tri1().SetVertexEffectIntensity(2, intensity);
+			Tri2().SetVertexEffectIntensity(0, intensity);
 		}
 		else if(index == 3)
 		{
-			m_Tri2.SetVertexEffectIntensity(1, intensity);
+			Tri2().SetVertexEffectIntensity(1, intensity);
 		}
 	}
 
@@ -2342,21 +2805,21 @@ public:	// Methods
 	{
 		if(index == 0)
 		{
-			m_Tri1.SetVertexGlow(0, color);
-			m_Tri2.SetVertexGlow(2, color);
+			Tri1().SetVertexGlow(0, color);
+			Tri2().SetVertexGlow(2, color);
 		}
 		else if(index == 1)
 		{
-			m_Tri1.SetVertexGlow(1, color);
+			Tri1().SetVertexGlow(1, color);
 		}
 		else if(index == 2)
 		{
-			m_Tri1.SetVertexGlow(2, color);
-			m_Tri2.SetVertexGlow(0, color);
+			Tri1().SetVertexGlow(2, color);
+			Tri2().SetVertexGlow(0, color);
 		}
 		else if(index == 3)
 		{
-			m_Tri2.SetVertexGlow(1, color);
+			Tri2().SetVertexGlow(1, color);
 		}
 	}
 
@@ -2364,21 +2827,21 @@ public:	// Methods
 	{
 		if(index == 0)
 		{
-			m_Tri1.SetVertexNormal(0, n);
-			m_Tri2.SetVertexNormal(2, n);
+			Tri1().SetVertexNormal(0, n);
+			Tri2().SetVertexNormal(2, n);
 		}
 		else if(index == 1)
 		{
-			m_Tri1.SetVertexNormal(1, n);
+			Tri1().SetVertexNormal(1, n);
 		}
 		else if(index == 2)
 		{
-			m_Tri1.SetVertexNormal(2, n);
-			m_Tri2.SetVertexNormal(0, n);
+			Tri1().SetVertexNormal(2, n);
+			Tri2().SetVertexNormal(0, n);
 		}
 		else if(index == 3)
 		{
-			m_Tri2.SetVertexNormal(1, n);
+			Tri2().SetVertexNormal(1, n);
 		}
 	}
 
@@ -2406,8 +2869,8 @@ public:	// Methods
 
 	virtual void Transform(const AuMatrix4x4& t)
 	{
-		m_Tri1.Transform(t);
-		m_Tri2.Transform(t);
+		Tri1().Transform(t);
+		Tri2().Transform(t);
 	}
 
 	virtual void Transform(const AuMatrix4x4& t, quint32 firstVertex, const QSet<quint32>& vertexIndices,
@@ -2428,20 +2891,20 @@ public:	// Methods
 	virtual AuScPoint Vertex(int index) const
 	{
 		if(index <= 2)
-			return m_Tri1.Vertex(index);
+			return Tri1().Vertex(index);
 		else
-			return m_Tri2.Vertex(1);
+			return Tri2().Vertex(1);
 	}
 
 	virtual int VertexAt(const AuPoint& loc) const
 	{
-		if(m_Tri1.Vertex(0).FuzzyEquals(loc))
+		if(Tri1().Vertex(0).FuzzyEquals(loc))
 			return 0;
-		if(m_Tri1.Vertex(1).FuzzyEquals(loc))
+		if(Tri1().Vertex(1).FuzzyEquals(loc))
 			return 1;
-		if(m_Tri2.Vertex(0).FuzzyEquals(loc))
+		if(Tri2().Vertex(0).FuzzyEquals(loc))
 			return 2;
-		if(m_Tri2.Vertex(1).FuzzyEquals(loc))
+		if(Tri2().Vertex(1).FuzzyEquals(loc))
 			return 3;
 		return -1;
 	}
@@ -2453,10 +2916,10 @@ public:	// Methods
 
 	virtual void VertexLocations(AuPointArray& verts) const
 	{
-		verts.append(m_Tri1.Vertex(0));
-		verts.append(m_Tri1.Vertex(1));
-		verts.append(m_Tri1.Vertex(2));
-		verts.append(m_Tri2.Vertex(1));
+		verts.append(Tri1().Vertex(0));
+		verts.append(Tri1().Vertex(1));
+		verts.append(Tri1().Vertex(2));
+		verts.append(Tri2().Vertex(1));
 	}
 };
 

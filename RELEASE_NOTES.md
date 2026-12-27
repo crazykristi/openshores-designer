@@ -62,6 +62,19 @@ plan file (`.json`) and what you expected help most.
 
 ## New in 0.4.1
 
+* **The engine is in line with the newest OpenShores source** (c6bf709,
+  24 December 2026).
+  * A building may be 60 MB, not 14 MB; a ship stays at 120 MB. The
+    compressed size is judged as the game does it now.
+  * Faces are counted packed, as the game counts them: the same blueprint
+    takes about a fifth to a third less of the limit.
+  * `.SoH` files are as before. The game's new blueprint format is for its
+    server only.
+  * **Pictures past 256 pixels**: the game up to 2.0.9.1 makes them 256 when
+    it loads a design; the newest source takes 2048. The texture dialog and
+    the build notes say so now (they said the game keeps them). 256 stays
+    the default.
+
 * **Openings with no door** (Rooms page, "Place openings"): an opening
   that is always there and that everyone walks through. Drag it along a
   whole wall to take the wall away between two rooms. In the hull, a wide
@@ -123,6 +136,21 @@ plan file (`.json`) and what you expected help most.
   no hull volume; the build report counts the bands.
 
 ## Experimental in 0.4.1
+
+* **The 3D view can look as the game does, normal or experimental** (*View >
+  3D view look*; **F7** switches between the two):
+  * *Working view*: the see-through hull, as before.
+  * *As the game, normal*: a solid hull in sunlight in space, with glow,
+    self-lit colours, shine and paint mixed over the texture as the game
+    mixes them.
+  * *As the game, experimental*: the same with OpenShores' new
+    "Experimental" graphics style: HDR light, automatic exposure, bloom and
+    its softer colours.
+
+  It is an approximation: one white sun, no star sky, shadows, lens flare or
+  planet light, and the exposure adapts at once. The choice is remembered.
+  `shipgen-gui --look working|normal|experimental` does the same for
+  pictures.
 
 * **The game's hull volume limit is told** (a ship's hull may hold at most
   104,040,000 m3, 255 x 255 x 1600; above it the game says "Hull too big"):

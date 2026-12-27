@@ -48,11 +48,10 @@ QString TexCompressionLabel(const QString& key);
 // What it does and what it saves, a sentence or two for tool tips.
 QString TexCompressionHelp(const QString& key);
 
-// Image sides. The game's own designer shrinks any image past 256 pixels a
-// side when its palette is changed there (AuDesignTex::RepairPalette), but
-// a blueprint loaded as it is keeps bigger ones: ShadowVolt's Rio Grande
-// flies with 1024 x 1024 and 256 x 2048 palette images (checked against the
-// OpenShores source, 4 Dec 2026). 2048 is the most offered here.
+// Image sides. A design's palette is checked when the game loads it, changes
+// it or finalizes it (AuDesignTex::RepairPalette): the client 2.0.9.1 makes any
+// image past 256 pixels a side smaller; the OpenShores source has 2048 since
+// 14 Dec 2026 (1c4a45c). So 256 is the default, and 2048 the most offered.
 const int kGameDesignerImageSide = 256;
 const int kMostImageSide = 2048;
 // The sides one can pick: 256, 512, 1024, 2048.

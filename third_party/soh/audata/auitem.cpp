@@ -5246,13 +5246,13 @@ void AuItemWeapon::operator<<(QDataStream& in)
 			in >> m_wpn2Effect2;
 			in >> m_wpn2Damage2;
 			if(hasWhat & 0x20)
-				in >> m_wpn2DamageMod1;
+				in >> m_wpn2DamageMod2;
 			else
 			{
 				// Old version stored damage mod in a byte.
 				quint8 ui8;
 				in >> ui8;
-				m_wpn2DamageMod1 = ui8;
+				m_wpn2DamageMod2 = ui8;
 			}
 			in >> m_wpn2Radius2;
 			in >> m_wpn2AP2;
@@ -7037,7 +7037,7 @@ int AuItemHash::EatMeal(unsigned int foodToEat, ECOROLE ecoRole, unsigned int li
 	int drank = 0;					// Accumulate total intoxicant value drank.
 	if(liquorToDrink && totalLiquor)
 	{
-		float liquordist = (float)foodToEat / (float)totalLiquor;	// Intoxicant value consumption distribution.
+		float liquordist = (float)liquorToDrink / (float)totalLiquor;	// Intoxicant value consumption distribution.
 		if(liquordist >= 1.0)
 		{
 			// All liquor is drank.

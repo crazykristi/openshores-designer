@@ -1,17 +1,16 @@
-# Shipgen Designer 0.4.0
+# Shipgen Designer 0.4.1
 
 The triangle designer for Shores of Hazeron and OpenShores: draw a ship deck
 by deck with triangles, draw its rooms, doors and windows on the same
 triangles, paint it, and build a blueprint the game loads.
 
-The main item of 0.4.0 is the **generator**: a whole ship or building
-from a style, a purpose and a seed, as an ordinary plan you can go on
-editing. There are 15 ship styles and 11 building styles, looks from the
-style guide that paint and shape them, and console styles for the bridge.
-The generator is in active development; its styles and layouts will keep
-changing in the releases to come. Also new: console styles with
-holographic panels, status displays on the bridge, remembered folders and
-library folders, and more procedural texture settings.
+0.4.1 is about **big ships** and **interiors**. A ship 1.6 km long builds
+about twelve times faster than in 0.4.0, and models made for printing keep
+their own sharp faces as the hull. Inside there are interior styles,
+wayfinding signs with deck plans, ceiling lights, openings, shields and
+screen windows; outside, domes, spires, columns, arches and other building
+pieces. Texture images can be compressed to fit the game's size limit,
+fighters get a proper cockpit, and the 3D view can look as the game does.
 The documentation is on the
 [wiki](https://github.com/crazykristi/openshores-designer/wiki).
 
@@ -20,61 +19,108 @@ The documentation is on the
 <https://github.com/crazykristi/openshores-designer/issues>. A screenshot, the
 plan file (`.json`) and what you expected help most.
 
-## Coming in 0.4.1: big ships build many times faster
+## Big ships build many times faster
 
-* **The hull volume is counted 15 times faster** on a ship 1.6 km long
-  (119.5 s down to 7.8 s for one count, 927 MB down to 82 MB), and is kept
-  while nothing it depends on changes. Same volume, to the cubic meter. The
-  count is the game's own (`AuScParts::HullVolume`, "a gruesome function").
-  Shipgen's copy of it now:
-  * makes its three view projections once instead of for each 1 m cube;
-  * keeps the cubes as bits instead of one map entry each;
-  * keeps the result by a fingerprint of the hull, doors, windows and
-    rooms.
-
-* **And then 35 times faster again: 0.22 s** for the same count (7.8 s
-  before; 119.5 s in 0.4.0), with the same volume and the very same cubes.
-  A cube is inside when its pixel is white in all three views, and each
-  view's pixel depends on two of its three coordinates. So the cubes along
-  one column are the top view's pixel ANDed with a row of the side view and
-  a row of the front view: a few word operations for a column instead of a
-  test for each of its cubes (444 million tests for the Battlecrab). A pixel
-  that could tip over a rounding edge gets the old test, cube by cube. Now
-  the silhouettes take most of the time, not the cubes. The Vorlon carrier
-  at 1,200 ft counts in 0.07 s instead of 0.19 s; small ships stay at about
-  0.05 s.
-
-  How it works, and how OpenShores could take it over: the wiki page
+* **A 1.6 km Battlecrab with 118 decks builds in 120 s** instead of 1,451 s,
+  in 6 GB instead of 13 GB. The blueprint is the same, byte for byte.
+* **The hull volume is counted in 0.22 s** on that ship instead of 119.5 s,
+  with the same volume to the cubic meter. The count is the game's own
+  (`AuScParts::HullVolume`), done by whole rows of cubes at a time, and it is
+  kept while nothing it depends on changes. How it works, and how OpenShores
+  could take it over: the wiki page
   [The hull volume](https://github.com/crazykristi/openshores-designer/wiki/Hull-volume-calculation).
+* **Painting no longer shapes the hull again.** A new colour, finish,
+  texture, brush stroke or decal only paints the faces again. A livery cut or
+  a change of which cell has which colour still shapes the hull, as the
+  merging of flat areas follows the colour edges.
 * **Placing a hull door** no longer counts the whole hull volume again.
-* **A model of more than a million faces** goes to the grid at once,
-  instead of spending minutes and gigabytes trying it as the hull first.
-* **Painting no longer shapes the hull again.** The hull is kept by a
-  fingerprint of everything it is shaped from (the plan without its pure
-  paint), together with where rooms fit in it. A new colour, finish, texture,
-  brush stroke or decal only paints the faces again; a livery cut or a
-  change of which cell has which colour still shapes the hull, as the merging
-  of flat areas follows the colour edges. The blueprint is the same, byte for
-  byte, as a full build.
-* Together: a 1.6 km Battlecrab with 118 decks builds in 120 s instead of
-  1,451 s (151 s with the first speedups alone), in 6 GB instead of 13 GB.
-  The blueprint is the same, byte for byte.
+* **A model of more than a million faces** goes to the grid at once, instead
+  of spending minutes and gigabytes trying it as the hull first.
 
 ## New in 0.4.1
 
-* **The engine is in line with the newest OpenShores source** (c6bf709,
-  24 December 2026).
-  * A building may be 60 MB, not 14 MB; a ship stays at 120 MB. The
-    compressed size is judged as the game does it now.
-  * Faces are counted packed, as the game counts them: the same blueprint
-    takes about a fifth to a third less of the limit.
-  * `.SoH` files are as before. The game's new blueprint format is for its
-    server only.
-  * **Pictures past 256 pixels**: the game up to 2.0.9.1 makes them 256 when
-    it loads a design; the newest source takes 2048. The texture dialog and
-    the build notes say so now (they said the game keeps them). 256 stays
-    the default.
+* **Interior styles** (#25): Alliance (pale grey-green, tall and practical),
+  Imperial (glossy black floors, grey panels with light strips), Rebel (worn
+  beige, deck plates), Federation (carpet, beige and blue-grey) and Expanse
+  (gunmetal, worn deck plates). Each gives the rooms drawn walls, floors and
+  ceilings, door pictures in its colours, and a colour for the ceiling
+  lights. One style for the whole ship (Rooms page, "Textures (whole
+  ship)"), and a room can have its own or none; a texture from the game's library picked for a
+  surface comes first. Also `interiorStyle` in the plan tools.
+* **Wayfinding signs** (#29): by every lift door, ladder and stair, a sign
+  with the deck number and arrows along the shortest walk to the bridge,
+  engineering, sick bay and the rest, including places on other decks
+  ("BRIDGE D3"). Two-sided signs hang at hall junctions.
+* **"You are here" deck plans** beside them, turned so the way the reader
+  faces is up. Buildings get them too (FLOOR n, LOBBY, SHOPS, EXIT). The
+  generator turns signs and deck plans on (`--no-signs` or the dialog tick
+  to leave them out).
+* **Ceiling lights**: round lamps or light strips on the room ceilings, with
+  the game's own lights among them. One colour for the whole plan, or a
+  colour of its own for any room (Rooms page). A strength setting (0.10 by
+  default) and an option to start the rooms' own light dimmed. Build page,
+  or `ceilingLights`, `lightColour`, `lightStrength` and `lightRoomsDim` in
+  the plan tools.
+* **Texture compression** (#26): each colour's own image and the plan's
+  other images (door and console pictures, decals) can be stored as 256, 64
+  or 16 colours, greyscale or two colours. The Paint page opens a
+  side-by-side preview with zoom and the bytes counted against the size
+  limit. The plan default "auto" switches to 256 colours near the limit.
+  Also `shipgen texcompress` and the plan tools.
+* **Bigger texture images**: a colour's own image can keep up to 2048 px a
+  side (256 by default), chosen in the compression dialog.
+* **Copy a deck's paint to other decks** (Paint page, and `copy_paint` in the
+  plan tools): write the decks as `6-12` or `6-11, 14-21`. Everything but
+  the base coat is painted on the same triangles of those decks; where they
+  have no hull there, it is left out.
+* **Fighter cockpits: closed or open, for a pilot of any height.** Under the
+  ceiling window tool:
+  * *Canopy inside*: *Closed cockpit* (the default) keeps the walls up to
+    just under the pilot's eyes, with a ledge from them out to the hull and a
+    bulkhead behind the seat. Hull in the way ahead becomes glass; *Open all
+    round* is the canopy as it was, looking out through the craft, as with a
+    VR helmet.
+  * *Pilot's eye height*: above the seat, about 2.4 ft for a human. The walls
+    and the build's word on the view ahead go by it, and the build says for
+    which eye heights the pilot sees out ahead.
+  * Ceiling windows that follow the hull over a fighter's cockpit are built
+    as a canopy, about 5 ft on over the nose: their frame stood in the way
+    ahead. Windows in the front wall under it are left out. Flat ceiling
+    windows stay as drawn.
 
+  In the plan: `"canopyInside": "closed"` or `"open"`, `"pilotEye"` in feet.
+* **The 3D view can look as the game does, normal or experimental** (*View >
+  3D view look*; **F7** switches between the two):
+  * *Working view*: the see-through hull, as before.
+  * *As the game, normal*: a solid hull in sunlight in space, with glow,
+    self-lit colours, shine and paint mixed over the texture as the game
+    mixes them.
+  * *As the game, experimental*: the same with OpenShores' new
+    "Experimental" graphics style: HDR light, automatic exposure, bloom and
+    its softer colours.
+
+  Both hide the back of every face, as the game does, so a face turned the
+  wrong way shows as a hole.
+
+  It is an approximation: one white sun, no star sky, shadows, lens flare or
+  planet light, and the exposure adapts at once. The choice is remembered.
+  `shipgen-gui --look working|normal|experimental` does the same for
+  pictures.
+* **The game's hull volume limit is told** (a ship's hull may hold at most
+  104,040,000 m3, 255 x 255 x 1600; above it the game says "Hull too big"):
+  the 3D model import dialog shows the hull volume at the chosen length (the
+  game's own count on the model's silhouettes, counted in the background) as
+  a share of the limit, amber from 85% and red above 100% with the longest
+  length that fits and a button to set it. The Hull page and the volumes box
+  show the shaped hull's share the same way, `build-plan` warns before the
+  engine's own error, and `plan-from-model` and the plan tool's `import_model`
+  put the same line in their notes. `shipgen model-hull-volume <model> --length
+  <ft|m>` counts it from the command line.
+
+* **A warning when the game's Preview can freeze**: on a very big ship the
+  game counts the whole hull again on entering Preview, and after 30 seconds
+  it drops you out of the designer. The Hull page, the volumes box, the model
+  import dialog, `build-plan` and the import notes say so.
 * **Openings with no door** (Rooms page, "Place openings"): an opening
   that is always there and that everyone walks through. Drag it along a
   whole wall to take the wall away between two rooms. In the hull, a wide
@@ -135,6 +181,28 @@ plan file (`.json`) and what you expected help most.
   drawn as a plain part seen from both sides, like the flat sheets. It adds
   no hull volume; the build report counts the bands.
 
+* **Volume grid fit**: the game counts hull volume on a whole-metre grid, so
+  the ship is moved by up to half a metre fore and aft and up and down
+  (never sideways) to where that count is highest. On in generated plans,
+  a checkbox on the Build page for others.
+* **Ship blueprints may be 120 MB**, as OpenShores 2.0.9 allows (14 MB
+  compressed, as before).
+* **A warning for stairs**: since OpenShores 2.0.9 the game's crew find
+  stairs harder to walk. They usually make it, but not always, so a design
+  with stairs gets a warning when it is built and saved. A ladder is surer
+  where the crew must get through.
+* **The engine is in line with the newest OpenShores source** (c6bf709,
+  24 December 2026).
+  * A building may be 60 MB, not 14 MB; a ship stays at 120 MB. The
+    compressed size is judged as the game does it now.
+  * Faces are counted packed, as the game counts them: the same blueprint
+    takes about a fifth to a third less of the limit.
+  * `.SoH` files are as before. The game's new blueprint format is for its
+    server only.
+  * **Pictures past 256 pixels**: the game up to 2.0.9.1 makes them 256 when
+    it loads a design; the newest source takes 2048. The texture dialog and
+    the build notes say so now (they said the game keeps them). 256 stays
+    the default.
 * **Hulls with windows set into them are lit from the right side.** On a ship
   whose windows follow the hull (most ships made from a 3D model), the
   hull's shading pointed inwards, so sunlight from above lit the underside
@@ -144,56 +212,6 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.1
 
-* **Fighter cockpits: closed or open, for a pilot of any height.** Under the
-  ceiling window tool:
-  * *Canopy inside*: *Closed cockpit* (the default) keeps the walls up to
-    just under the pilot's eyes, with a ledge from them out to the hull and a
-    bulkhead behind the seat. Hull in the way ahead becomes glass; *Open all
-    round* is the canopy as it was, looking out through the craft, as with a
-    VR helmet.
-  * *Pilot's eye height*: above the seat, about 2.4 ft for a human. The walls
-    and the build's word on the view ahead go by it, and the build says for
-    which eye heights the pilot sees out ahead.
-  * Ceiling windows that follow the hull over a fighter's cockpit are built
-    as a canopy, about 5 ft on over the nose: their frame stood in the way
-    ahead. Windows in the front wall under it are left out. Flat ceiling
-    windows stay as drawn.
-
-  In the plan: `"canopyInside": "closed"` or `"open"`, `"pilotEye"` in feet.
-
-* **The 3D view can look as the game does, normal or experimental** (*View >
-  3D view look*; **F7** switches between the two):
-  * *Working view*: the see-through hull, as before.
-  * *As the game, normal*: a solid hull in sunlight in space, with glow,
-    self-lit colours, shine and paint mixed over the texture as the game
-    mixes them.
-  * *As the game, experimental*: the same with OpenShores' new
-    "Experimental" graphics style: HDR light, automatic exposure, bloom and
-    its softer colours.
-
-  Both hide the back of every face, as the game does, so a face turned the
-  wrong way shows as a hole.
-
-  It is an approximation: one white sun, no star sky, shadows, lens flare or
-  planet light, and the exposure adapts at once. The choice is remembered.
-  `shipgen-gui --look working|normal|experimental` does the same for
-  pictures.
-
-* **The game's hull volume limit is told** (a ship's hull may hold at most
-  104,040,000 m3, 255 x 255 x 1600; above it the game says "Hull too big"):
-  the 3D model import dialog shows the hull volume at the chosen length (the
-  game's own count on the model's silhouettes, counted in the background) as
-  a share of the limit, amber from 85% and red above 100% with the longest
-  length that fits and a button to set it. The Hull page and the volumes box
-  show the shaped hull's share the same way, `build-plan` warns before the
-  engine's own error, and `plan-from-model` and the plan tool's `import_model`
-  put the same line in their notes. `shipgen model-hull-volume <model> --length
-  <ft|m>` counts it from the command line.
-
-* **A warning when the game's Preview can freeze**: on a very big ship the
-  game counts the whole hull again on entering Preview, and after 30 seconds
-  it drops you out of the designer. The Hull page, the volumes box, the model
-  import dialog, `build-plan` and the import notes say so.
 * **Apply a style paints the design** (Paint page; plan tool `apply_style`
   with `paint` palette, all or unpainted): besides adding a style's palette,
   it can lay the paints on by reading the plan, so it works on hand drawn
@@ -235,8 +253,8 @@ plan file (`.json`) and what you expected help most.
   cut and the rooms put in, so the built blueprint's figure can differ a
   little (the Battlecrab: 3,043,952 m³ shaped, 3,099,129 m³ built; the
   Vorlon carriers: the same).
-* **Room shapes for the interior styles** (Build page, "Room shapes of the
-  style"; Rooms page, "Room shapes" for one room): the style's own shapes in
+* **Room shapes for the interior styles** (Rooms page, "Room shapes of the
+  style"; "Room shapes" for one room): the style's own shapes in
   the rooms, as parts of their own for the eye, so doors, windows, desks and
   walk paths stay as they were. Alliance: bevelled corners, a skirting and
   round view screens. Imperial: bevelled dark corners, a lit strip and wedge
@@ -250,6 +268,31 @@ plan file (`.json`) and what you expected help most.
   interior style (Alliance upright desks, Imperial angular, Rebel
   switch-panel, Federation curved, The Expanse slab consoles); any other
   choice stays as it was picked.
+* **Holographic bridge displays** (#28): see-through, glowing planes high on
+  the bridge walls over emitter bars, with a star chart, the ship's own
+  outline, a sensor plot, system dials and telemetry. None, few or many.
+* **Panel lines**: thin lines a shade darker than the hull, round it at every
+  deck line, or also across it every 20 ft. They cost no image memory and
+  add no volume.
+* **Decals inside**: while placing a decal, a click on a wall, floor or
+  ceiling inside the design (View > Fly through the 3D view) puts the decal
+  there, projected flat onto that surface.
+* **Hull windows as panes in a recess**: a pane window in a simple hull of
+  few, big faces stands in a tunnel through the hull instead of pressing the
+  hull onto the glass, which stretched the hull round every window into
+  blades.
+* **Models with holes or pieces that touch keep their own shape**: cracks are
+  zipped, open ends (of tubes, modules) get lids, and pieces that touch along
+  an edge become hull parts of their own, so the model's own faces become the
+  hull. A model drawn as open panels round an empty middle still uses the
+  grid.
+* **Flat sheets of a model** (solar wings, radiators drawn with no
+  thickness), which no hull can hold, become a plain part seen from both
+  sides: shown, but adding no hull volume and no hull faces.
+* **Hulls from models keep more of their shape**: such a plan has a budget of
+  20,000 faces instead of 5,000, and faces that hardly shape the hull are
+  taken away. A model whose own faces are more than twice the budget goes to
+  the grid instead, if that gives fewer faces.
 * **Very long ships** (1.6 km and more): a model, a blueprint or a
   generated ship too long for the grid (400 cells each way) now gets bigger
   cells by itself (in steps of 2.5 ft, up to 40 ft) so that the whole ship
@@ -258,9 +301,39 @@ plan file (`.json`) and what you expected help most.
   afterwards. A ship that fits keeps its cells and decks as they were.
 * **Volumes for each weapon bay and FTL drive** (Build page, System
   volumes): one for all of them, and a row of its own for each fire control
-  and engineer station placed by hand.
+  and engineer station placed by hand. Also `systemVolumes` and `volume` in
+  `add_station` in the plan tools.
+* **Updates keep the AppImage's name**: the new AppImage takes the place of
+  the old one under the same name, and the old one is kept beside it as
+  `<name>.<version>.bak` (the latest only). On Windows the folder is copied
+  into `previous-version` before the new version is unpacked over it.
+* **Preview builds in the updater**: *Help > Offer preview builds too*, and
+  the same tick in the update dialog. Off in full releases.
 
-## The generator (in active development)
+## Changes in 0.4.1
+
+* Long halls (a ring station's corridor, say) have their space split into
+  pieces, so the game has fewer faces to test whenever someone moves.
+* `shipgen facing-check` also reports signs, decals and other open meshes
+  that the game would show from the back; `shipgen parts` shows the colour
+  and range of lights.
+
+## Bug fixes in 0.4.1
+
+* The designer crashed on very big hulls (a 220 by 220 cell plan with 96
+  decks): the shaping grid is now coarser past a size, with a note.
+* A saved plan left out the settings at their usual value, so it built
+  differently when a later version changed a default: every setting is
+  written now. Old plans read as before.
+* A plan made from a model had walls a deck high standing out on sloping
+  sides.
+* Filling a model's holes (mesh tool, model import) left a small hole in
+  every lid.
+* Window cuts could reach past the window's own height and leave cracks.
+* `shipgen audit` reported parts at the mouth of a window recess as sticking
+  out of the hull.
+
+## The generator, new in 0.4.0 (in active development)
 
 * **File > Generate** (#11, #12), `shipgen generate-plan` and the plan tool
   `generate_plan`: a plan from a style, a purpose and a seed. Several seeds
@@ -293,7 +366,7 @@ plan file (`.json`) and what you expected help most.
   and the style's parts grow with the size. Untick it to set them apart.
 * Lengths in the designer's units (`--length 70m`).
 
-## New since 0.3.9
+## Also new in 0.4.0
 
 * **Console styles** (#10): integrated desks in a style of their own:
   curved, angular, slab, upright, LCARS-inspired, Stargate-inspired, Star
@@ -320,7 +393,7 @@ plan file (`.json`) and what you expected help most.
   console style into thin, see-through, glowing panels over an emitter pad,
   the game's screen floating in them.
 
-## Bug fixes since 0.3.9
+## Bug fixes in 0.4.0
 
 * A window lining could be added twice over the same faces, a duplicate part
   the game refused.
@@ -806,10 +879,10 @@ before relying on them, and tell us how they behave.
 **Linux:**
 
 ```
-chmod +x shipgen-designer-0.3.9-x86_64.AppImage
-./shipgen-designer-0.3.9-x86_64.AppImage                 # the designer
-./shipgen-designer-0.3.9-x86_64.AppImage gui             # shipgen-gui
-./shipgen-designer-0.3.9-x86_64.AppImage shipgen --help  # the command line
+chmod +x shipgen-designer-0.4.1-x86_64.AppImage
+./shipgen-designer-0.4.1-x86_64.AppImage                 # the designer
+./shipgen-designer-0.4.1-x86_64.AppImage gui             # shipgen-gui
+./shipgen-designer-0.4.1-x86_64.AppImage shipgen --help  # the command line
 ```
 
 Needs: 64-bit Linux from about 2022 on (built on Ubuntu 22.04: glibc 2.35
@@ -817,14 +890,14 @@ or newer, so Ubuntu 22.04, Debian 12, Fedora 36 and later), and OpenGL 3.3
 for the 3D view. Blueprints go in the game's design folder like any other.
 
 **Windows (experimental):** unpack
-`shipgen-designer-0.3.9-windows-x86_64.zip` and start
+`shipgen-designer-0.4.1-windows-x86_64.zip` and start
 `shipgen-designer.exe` in the folder (`shipgen-gui.exe`, `shipgen-mesh.exe`
 and `shipgen.exe` are beside it). 64-bit Windows 10 or 11. It is built on
 Linux and tried under Wine, so please report what goes wrong on Windows
 itself. Windows may warn about an unknown publisher (the programs are not
 signed): *More info*, then *Run anyway*.
 
-**macOS (experimental):** use `shipgen-designer-0.3.9-macos-arm64.dmg`
+**macOS (experimental):** use `shipgen-designer-0.4.1-macos-arm64.dmg`
 for Apple processors or `...-macos-x86_64.dmg` for Intel. The app is not signed
 with an Apple Developer account, so macOS blocks it the first time: try to open
 it, then choose *Open Anyway* under *System Settings > Privacy & Security*. The
@@ -871,7 +944,7 @@ downloads, once GitHub has built them.
   with windows.
 
 * The paint brush paints whole faces: the hull's own faces set how fine it
-  can paint. Decals and image textures are at most 256 pixels a side.
+  can paint. The game up to 2.0.9.1 shrinks pictures to 256 pixels a side.
 
 * Fighter mode: no belly hatch yet; wings and other thin parts stay on the
   hull but get no cells, so a side door over a wing gets a ladder that runs
@@ -884,15 +957,15 @@ downloads, once GitHub has built them.
   character's hands may not meet the desk. A bridge over several decks is not
   staggered yet.
 * On big round hulls, rooms far from the skin get no windows.
-* A very detailed model loses fine detail at 5,000 faces; a higher face
-  budget keeps more (the engine copes with about 15,000). A model hull that
-  is not one closed surface is built from cubes a quarter of a cell across,
-  so details smaller than that (about 1.25 ft) go; the notes say why.
+* A very detailed model loses fine detail at the usual 20,000 faces; a higher
+  face budget keeps more. A model that cannot be closed into one hull is
+  built from cubes a quarter of a cell across, so details smaller than that
+  (about 1.25 ft) go; the notes say why.
 * The angular style follows the drawing exactly: an outline drawn as a
   staircase comes out as vertical fluting. Draw a straight edge over it, use
   the diagonals, or the model as the hull.
-* The game's blueprints are limited in size (28 MB for ships, 14 MB for
-  buildings, uncompressed); the build warns from 90 %.
+* The game's blueprints are limited in size (120 MB for ships, 60 MB
+  for buildings, uncompressed); the build warns from 90 %.
 * Big models take a while: the Truman carrier (4 million faces) takes about
   two minutes and 2.5 GB of memory. A big model used as the hull also
   takes a while to shape (a 400 ft ship from a 95,000-face model: about

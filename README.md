@@ -50,8 +50,17 @@ volume and the game's limits.
   zero-G shafts. Walk paths for the crew are made for you.
 * **Furnishing** from a template: stations, berths and systems sized to the
   hull, with a choice of FTL and maneuver drive.
+* **Interiors**: styles that give the rooms their walls, floors, doors and
+  consoles, direction signs with "you are here" deck plans, ceiling lights,
+  holographic displays, and openings, shields and screens beside plain doors
+  and windows.
 * **Paint**: plain or empire colours, the game's textures, finishes, surface
-  effects, a brush in the 3D view and decals.
+  effects, a brush in the 3D view and decals. Images can be compressed to fit
+  the game's size limit.
+* **Building pieces** to stand on a design: domes, spires, crystals, columns,
+  arches, roofs, glass vaults and strips of light.
+* **A generator** that makes a whole ship or building from a style and a seed.
+* A **3D view** that can look as the game does, normal or experimental.
 * **Buildings**, space stations and fighters (experimental) as well as ships.
 * **AI assistants** (experimental): `shipgen-designer --mcp` lets an AI app
   such as Claude Desktop or Claude Code design in the open window while you

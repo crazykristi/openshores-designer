@@ -282,7 +282,7 @@ compile_tree() {
 		done
 		if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ] || [ "$header_newer" -eq 1 ]; then
 			# shellcheck disable=SC2086
-			$CXX $CXXFLAGS "${defines[@]}" "${incs[@]}" $INCS -c "$src" -o "$obj" &
+			$CXX $CXXFLAGS ${defines[@]+"${defines[@]}"} "${incs[@]}" $INCS -c "$src" -o "$obj" &
 			n=$((n+1))
 			[ $((n % JOBS)) -eq 0 ] && wait
 		fi

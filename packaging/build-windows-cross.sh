@@ -25,6 +25,7 @@ userns=()
 "$ENGINE" run --rm "${userns[@]}" --user "$(id -u):$(id -g)" --env HOME=/tmp --env VERSION="$VERSION" \
 	-v "$HERE:/src:z" "$IMAGE" /bin/bash -ec '
 		cd /src
+		mkdir -p build-windows
 		CROSS=x86_64-w64-mingw32 ./build.sh > build-windows/build.log 2>&1 \
 			|| { grep -m10 "error" build-windows/build.log; tail -5 build-windows/build.log; exit 1; }
 		if grep -q "error:" build-windows/build.log; then

@@ -7,9 +7,9 @@ triangles, paint it, and build a blueprint the game loads.
 0.4.2 is about the **generator** and **screens that come alive**. Every
 generated ship and building was drawn again with a real silhouette and detail,
 with one roomy bridge in one of eight layouts, working turrets, city buildings
-and a preview of what you will get. Walls can be viewscreens, holograms and
-displays go where you want them, and a hook in the game's client can show the
-view outside, the ship's real state and your own pictures on them.
+and a preview of what you will get. Holograms and displays go
+where you want them, a wall can be a viewscreen (experimental), and a hook in
+the game's client can draw the ship's real state and your own pictures on them.
 The documentation is on the
 [wiki](https://github.com/crazykristi/openshores-designer/wiki).
 
@@ -20,12 +20,6 @@ plan file (`.json`) and what you expected help most.
 
 ## New in 0.4.2
 
-* **Viewscreens.** On the Build page, under "Holographic displays on any wall,
-  floor or ceiling", choose *Viewscreen: the view outside* and click a wall: the
-  whole wall becomes a screen, from corner to corner or up to a door, and over
-  the decks above and below that are open to it as one. Or give it a width. With
-  a hook in the game's client it shows what is outside behind the wall, as if the
-  hull were not there; without one it is a picture of stars.
 * **Generated ships have one roomy bridge.** Every station is on it: helm,
   navigator, sensors, shields, fire control for each weapon bay, an engineer
   for each FTL drive, and the captain behind them. Only the transporter (in
@@ -180,6 +174,12 @@ plan file (`.json`) and what you expected help most.
 
 ## Experimental in 0.4.2
 
+* **Viewscreens.** On the Build page, under "Holographic displays on any wall,
+  floor or ceiling", choose *Viewscreen: the view outside* and click a wall: the
+  whole wall becomes a screen, from corner to corner or up to a door, and over
+  the decks above and below that are open to it as one. Or give it a width. With
+  a hook in the game's client it shows what is outside behind the wall, as if the
+  hull were not there; without one it is a picture of stars.
 * **Holographic displays wherever you want them**: on the Build page, build, fly
   inside (F6), press *Add* under "Holographic displays on any wall, floor or
   ceiling" and click where one should go: on a room's wall, floor or ceiling, a

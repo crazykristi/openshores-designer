@@ -12203,9 +12203,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				{
 					QPointF& in = lift == ra ? ca : cb;
 					const QPointF past = in - mid;
-					const double most = 5.0 / 6, far = xWall ? fabs(past.x()) : fabs(past.y());
-					if(far > most + .01)
-						in = mid + past * (most / far);
+					const double most = 5.0 / 6, away = xWall ? fabs(past.x()) : fabs(past.y());
+					if(away > most + .01)
+						in = mid + past * (most / away);
 				}
 				// Not inside a lift: its car carries nothing fixed.
 				if(!ra->lift)

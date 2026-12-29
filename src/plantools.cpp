@@ -2463,9 +2463,9 @@ QString AddMissingGunners(TriPlan& plan)
 			const int rank = order.contains(type) ? order.indexOf(type) : order.size() + (type.contains("Cabin") || type.contains("Stateroom")
 					|| type.contains("Quarters") ? 1 : 0);
 			const RoomExtent e = Extent(plan, r, decks.first());
-			const double far = QLineF(QPointF((e.x0 + e.x1) / 2.0, (e.y0 + e.y1) / 2.0), QPointF(p.x, p.y)).length()
+			const double away = QLineF(QPointF((e.x0 + e.x1) / 2.0, (e.y0 + e.y1) / 2.0), QPointF(p.x, p.y)).length()
 					+ qAbs(decks.first() - p.deck) * 4;
-			rooms << qMakePair(rank * 1e5 + far, r);
+			rooms << qMakePair(rank * 1e5 + away, r);
 		}
 		std::sort(rooms.begin(), rooms.end());
 		for(const QPair<double, int>& r : rooms)

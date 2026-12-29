@@ -293,6 +293,56 @@ QList<BuildingTemplate> AllBuildingTemplates()
 		list << t;
 	}
 
+	// Shops and other small businesses (the user, 2026-12-29).
+	{
+		BuildingTemplate t;
+		t.key = "shop";
+		t.label = "Shop (retail store)";
+		t.description = "Shops with their stores, for goods of all kinds.";
+		t.footprintX = 100;
+		t.footprintY = 80;
+		t.rooms.clear();
+		t.volumes.store = 600;
+		t.volumes.offices = 40;
+		t.volumes.hold = 50;
+		t.industry = "retail store";
+		t.groundParking = 2;
+		t.citizenPosts = 1;		// The game recommends one, for the proprietor.
+		list << t;
+		t.key = "grocery";
+		t.label = "Grocery";
+		t.description = "Food and drink, with a cold store.";
+		t.industry = "grocery";
+		list << t;
+		t.key = "cantina";
+		t.label = "Cantina";
+		t.description = "A bar with a lounge and a kitchen.";
+		t.volumes.store = 0;
+		t.volumes.lounge = 650;		// (As the cantina the game took.)
+		t.volumes.shops = 100;
+		t.industry = "cantina";
+		list << t;
+		t.key = "bank";
+		t.label = "Bank";
+		t.description = "Counters and offices.";
+		t.volumes.lounge = 0;
+		t.volumes.shops = 0;
+		t.volumes.offices = 500;
+		t.industry = "bank";
+		list << t;
+		t.key = "hotel";
+		t.label = "Hotel";
+		t.description = "Rooms for guests, with a lounge.";
+		t.footprintX = 150;
+		t.footprintY = 120;
+		t.volumes.offices = 100;
+		t.volumes.lounge = 650;
+		t.volumes.homesMedium = 1500;
+		t.industry = "hotel";
+		t.groundParking = 3;
+		list << t;
+	}
+
 	{
 		BuildingTemplate t;
 		t.key = "residential";

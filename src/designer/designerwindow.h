@@ -64,6 +64,9 @@ public:
 	bool	OpenPlan(const QString& fileName);
 	// For pictures (command line): pick a room tool, its glass, and put the mouse on the plan.
 	void	ScriptRoomTool(const QString& tool, const QString& glass, const QPoint& hover);
+	// For a picture of the Generate window: opened, set to a kind, style and
+	// seed, saved to the file and closed.
+	void	ScriptGenerate(const QString& kind, const QString& style, int seed, const QString& file, const QStringList& more = QStringList());
 	void	SetPlan(const TriPlan& plan);
 	// Shapes the hull now rather than after the pause, and waits for it.
 	void	ShapeNow();
@@ -305,6 +308,9 @@ private:
 	QCheckBox*		m_mirror = 0;
 	QCheckBox*		m_showBelow = 0;		// The deck below, see-through over this one.
 	QCheckBox*		m_showAbove = 0;		// The deck above.
+	QCheckBox*		m_showFields = 0;		// Where the turrets can fire.
+	bool			m_fieldsIn3D = false;	// The 3D view has patches for it.
+	void			ShowFieldsIn3D();
 
 	// The hull page.
 	QDoubleSpinBox*	m_skin = 0;
@@ -338,6 +344,8 @@ private:
 	QComboBox*		m_roomCeilingTex = 0;
 	QComboBox*		m_roomInteriorStyle = 0;
 	QComboBox*		m_roomShapes = 0;
+	QComboBox*		m_bridgeLayout = 0;
+	QLabel*			m_bridgeLayoutLabel = 0;
 	QDoubleSpinBox*	m_carHeight = 0;		// A turbolift's car; shown for lifts only.
 	QWidget*		m_carHeightLabel = 0;
 	QCheckBox*		m_access[4] = {};		// Who may be in the room: officers, crew, passengers, troops.
@@ -373,6 +381,16 @@ private:
 	QWidget*		m_emitterRow = 0;		// Shown with the contrail tool.
 	QDoubleSpinBox*	m_emitterSize = 0;
 	QWidget*		m_weaponRow = 0;		// Shown with the weapon emitter tool.
+	QComboBox*		m_hullType = 0;			// Ship page: unstreamlined, atmospheric, ...
+	// Crew page: a row for each FTL drive and weapon bay of a station placed
+	// by hand, with its type.
+	void			RefreshStationModules();
+	QGridLayout*	m_stationModuleLayout = 0;
+	QLabel*			m_stationModuleHelp = 0;
+	QList<QWidget*>	m_stationModuleWidgets;
+	QList<QComboBox*>	m_stationModuleBoxes;
+	QList<int>		m_stationModuleIndex;	// Index in m_plan.stations.
+	QString			m_stationModuleRows;	// What the rows are, to make them again when that changes.
 	QComboBox*		m_weaponBay = 0;		// The fire control station (its bay) emitters fire for.
 	QWidget*		m_wallWindowRow = 0;	// Shown with the window tool.
 	QComboBox*		m_wallWindowStyle = 0;	// PlanDoor::style of windows put in.
@@ -496,6 +514,11 @@ private:
 	void			RefillRoomTypes();
 	// The Crew step.
 	QComboBox*		m_crewTool = 0;
+	QWidget*		m_holoRow = 0;
+	QComboBox*		m_holoKind = 0;
+	QComboBox*		m_holoPlace = 0;
+	QDoubleSpinBox*	m_holoSize = 0;
+	double			m_holoFeet = 4;				// The size it shows, in feet.
 	QWidget*		m_stationRow = 0;
 	QComboBox*		m_stationType = 0;
 	QComboBox*		m_stationSeat = 0;
@@ -526,6 +549,9 @@ private:
 	QCheckBox*	m_lightRoomsDim = nullptr;
 	QCheckBox*	m_deckPlans = nullptr;
 	QComboBox*	m_holoDisplays = nullptr;
+	QComboBox*	m_holoMap = nullptr;
+	QComboBox*	m_holoNavPlace = nullptr;
+	QComboBox*	m_holoSensorPlace = nullptr;
 	QDoubleSpinBox*	m_deskHeight = 0;
 	QCheckBox*		m_consoleHolo = 0;
 	// Decals: images laid over the built hull (decal.h, TriPlan::decals).

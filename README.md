@@ -58,7 +58,8 @@ volume and the game's limits.
   effects, a brush in the 3D view and decals. Images can be compressed to fit
   the game's size limit.
 * **Building pieces** to stand on a design: domes, spires, crystals, columns,
-  arches, roofs, glass vaults and strips of light.
+  arches, roofs, glass vaults and strips of light, and parts such as engines,
+  turrets, wings, masts, cooling towers and wall detail.
 * **A generator** that makes a whole ship or building from a style and a seed.
 * A **3D view** that can look as the game does, normal or experimental.
 * **Buildings**, space stations and fighters (experimental) as well as ships.

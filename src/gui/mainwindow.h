@@ -61,6 +61,7 @@ public slots:
 	QImage	PreviewImage();
 	void	SetLook(int look);		// DesignPreview::Look, for pictures.
 	void	SetPreviewView(float yaw, float pitch, float zoom);
+	void	SetPreviewEye(float x, float y, float z, float yaw, float pitch, float fov);
 
 	// Generates blueprints straight from a brief, without the wizard.
 	void	GenerateFromBriefFile(const QString& briefFile, const QString& hullFile, const QStringList& modelFiles);

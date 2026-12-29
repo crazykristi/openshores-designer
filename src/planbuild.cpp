@@ -4,15 +4,20 @@
 
 #include "effects.h"
 #include "planbuild.h"
+#include "livedisplay.h"
+#include "pieceparts.h"
 #include "texcompress.h"
 #include "wayfinding.h"
 #include "stats.h"
 #include "proctex.h"
 #include "paint.h"
+#include "pieceparts.h"
 #include "pieces.h"
+#include "plantools.h"
 #include "decal.h"
 #include "lights.h"
 #include "interiortrim.h"
+#include "bridgeshape.h"
 #include "interiorstyle.h"
 #include <QElapsedTimer>
 #include <QMutexLocker>
@@ -1818,7 +1823,7 @@ AuScTriList ToTris(const IndexedMesh& mesh)
 void RoomHeights(const TriPlan& plan, int deck, double& z0, double& z1)
 {
 	z0 = plan.DeckFloor(deck) + plan.floorFeet / 2;
-	z1 = plan.DeckFloor(deck) + plan.deckFeet - plan.floorFeet / 2;
+	z1 = z0 + plan.ClearFeet(deck);
 }
 
 static void ApplyPaintEntry(AuScFace& face, const PlanPaint& p);
@@ -1944,7 +1949,7 @@ static bool UnderOrOverStairs(const TriPlan& plan, const TriRef& t)
 	return true;
 }
 
-static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& from, const TriRef& to);
+static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& from, const TriRef& to, bool roundTables = true);
 
 // The anchor of the piece of a room that 't' is in, on t's deck: the
 // walkable triangle nearest the piece's middle. A room may be drawn in
@@ -1990,6 +1995,11 @@ static bool PieceAnchor(const TriPlan& plan, int room, const TriRef& t, TriRef& 
 	}
 	if(piece.isEmpty())
 		return false;
+	// Not at a hologram table where there is other floor.
+	QList<TriRef> open;
+	for(const TriRef& r : piece)
+		if(!plan.HoloTableAt(r))
+			open << r;
 	QPointF mid(0, 0);
 	for(const TriRef& r : piece)
 		mid += plan.TriCentre(r);
@@ -1998,7 +2008,7 @@ static bool PieceAnchor(const TriPlan& plan, int room, const TriRef& t, TriRef& 
 	// depend on the order the piece was found in.
 	double best = 1e30;
 	qint64 bestKey = 0;
-	for(const TriRef& r : piece)
+	for(const TriRef& r : open.isEmpty() ? piece : open)
 	{
 		const QPointF d = plan.TriCentre(r) - mid;
 		const double dd = d.x() * d.x() + d.y() * d.y();
@@ -2025,8 +2035,10 @@ QList<TriRef> RoomWalk(const TriPlan& plan, int room, const TriRef& from, const 
 	return RoomWalkFrom(plan, room, anchor, to);
 }
 
-static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& from, const TriRef& to)
+// Round the hologram tables where there is a way.
+static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& from, const TriRef& to, bool roundTables)
 {
+	roundTables = roundTables && !plan.holos.isEmpty();
 	QHash<qint64, qint64> cameFrom;
 	auto key = [&plan](const TriRef& t) { return (qint64(t.deck) * plan.Depth() + t.cy) * plan.Width() * 4 + t.cx * 4 + t.k; };
 	QQueue<TriRef> queue;
@@ -2044,7 +2056,7 @@ static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& f
 			const TriRef n = plan.Across(t, e);
 			if(plan.Room(n) != room)
 				continue;
-			if(!(n == to) && UnderOrOverStairs(plan, n))
+			if(!(n == to) && (UnderOrOverStairs(plan, n) || (roundTables && plan.HoloTableAt(n))))
 				continue;
 			const qint64 k = key(n);
 			if(cameFrom.contains(k))
@@ -2057,7 +2069,7 @@ static QList<TriRef> RoomWalkFrom(const TriPlan& plan, int room, const TriRef& f
 	QList<TriRef> path;
 	qint64 k = key(to);
 	if(!cameFrom.contains(k))
-		return path;
+		return roundTables ? RoomWalkFrom(plan, room, from, to, false) : path;
 	while(k != -1)
 	{
 		path.prepend(byKey.value(k));
@@ -2474,7 +2486,7 @@ AuScDesign* NewPlanDesign(const TriPlan& plan)
 	design->SetArchitectName("shipgen");
 	design->SetName(plan.name);
 	design->SetStructure(plan.station ? SC_Station : SC_Spaceship);
-	design->SetStreamline(SLINE_None);
+	design->SetStreamline(HullTypeStreamline(plan.streamline));
 	return design;
 }
 
@@ -6490,6 +6502,9 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 				}
 	// A room: the plan triangle's prism between its deck's floor and ceiling;
 	// hull drawn by hand: the whole deck's height, so decks above join.
+	QVector<QPair<double, double> > heights(plan.Decks());
+	for(int d = 0; d < heights.size(); ++d)
+		RoomHeights(plan, d, heights[d].first, heights[d].second);
 	auto drawn = [&](const AuPoint& p) {
 		const TriRef t = triangleAt(p);
 		if(p.z < 0 || !plan.Valid(t))
@@ -6498,9 +6513,7 @@ static IndexedMesh ModelHullMesh(const TriPlan& plan, const SliceSolid& solid, c
 			return p.z >= t.deck * plan.deckFeet && p.z <= (t.deck + 1) * plan.deckFeet;
 		if(plan.Room(t) < 0 || (only && only->at(((t.deck * D + t.cy) * W + t.cx) * 4 + t.k) != 2))
 			return false;
-		double z0, z1;
-		RoomHeights(plan, t.deck, z0, z1);
-		return p.z >= z0 && p.z <= z1;
+		return p.z >= heights.at(t.deck).first && p.z <= heights.at(t.deck).second;
 	};
 	if(qEnvironmentVariableIsSet("SHIPGEN_DEBUG_HANDHULL"))
 	{
@@ -7220,6 +7233,7 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	{
 		QVector<QLineF> edges;
 		QVector<QVector<int> > bucket;
+		QVector<int> ring;
 		int bnx = 0, bny = 0;
 	};
 	const int bnx = int(ceil(gnx * s / cell)) + 1, bny = int(ceil(gny * s / cell)) + 1;
@@ -7280,6 +7294,21 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 				for(int i = qMax(0, i0); i <= qMin(bnx - 1, i1); ++i)
 					o.bucket[j * bnx + i] << e;
 		}
+		// How many rings out from each bucket the first edge is, so that the
+		// many points far from any (a hundred decks' insides) are done at once.
+		o.ring.fill(bnx + bny, bnx * bny);
+		for(int pass = 0; pass < 2; ++pass)
+			for(int n = 0; n < bnx * bny; ++n)
+			{
+				const int at = pass ? bnx * bny - 1 - n : n, i = at % bnx, j = at / bnx, back = pass ? 1 : -1;
+				int r = o.bucket.at(at).isEmpty() ? o.ring.at(at) : 0;
+				if(i + back >= 0 && i + back < bnx)
+					r = qMin(r, o.ring.at(at + back) + 1);
+				if(j + back >= 0 && j + back < bny)
+					for(int x = qMax(0, i - 1); x <= qMin(bnx - 1, i + 1); ++x)
+						r = qMin(r, o.ring.at((j + back) * bnx + x) + 1);
+				o.ring[at] = r;
+			}
 		return o;
 	};
 	// How far from the outline the distances are needed: the shape only
@@ -7294,7 +7323,8 @@ static IndexedMesh AngularHullMesh(const TriPlan& plan, const QVector<bool>& hul
 	auto nearEdges = [&](const Outline& o, const QPointF& q, const std::function<void(const QLineF&)>& visit,
 						 const std::function<double()>& best) {
 		const int bi = int(floor((q.x() - gx0) / cell)), bj = int(floor((q.y() - gy0) / cell));
-		for(int r = 0; r < qMin(qMax(o.bnx, o.bny), farRings); ++r)
+		const bool on = bi >= 0 && bj >= 0 && bi < o.bnx && bj < o.bny;
+		for(int r = on ? o.ring.at(bj * o.bnx + bi) : 0; r < qMin(qMax(o.bnx, o.bny), farRings); ++r)
 		{
 			for(int y = bj - r; y <= bj + r; ++y)
 				for(int x = bi - r; x <= bi + r; ++x)
@@ -8863,6 +8893,327 @@ static std::function<double(int, double, double)> OutdoorStandAt(const TriPlan& 
 // on its deck there (the hull's top under it, else the ground or the deck's
 // floor, as the walkways do). All of them are hull parts, in the group
 // "Piece", because the game takes no mesh part outside the hull.
+// A part on a roof reaches down into the hull (a turret's barbette, the foot
+// of a superstructure block), so that it stands fast where the roof slopes;
+// but never through the ceiling of a room under it (the user, 2026-12-27: a
+// turret hung in the hall below).
+static void KeepOutOfRooms(const TriPlan& plan, PieceFaces& pf, double z, bool under = false)
+{
+	if(under)
+	{
+		// What hangs under the hull reaches up into its skin, no further.
+		const double most = z + qMax(.1, plan.skinFeet * .7);
+		for(AuScFaceList* list : { &pf.structure, &pf.trim })
+		{
+			AuScFaceList cut;
+			for(AuScFace* f : *list)
+			{
+				AuPoint q[3];
+				for(int v = 0; v < 3; ++v)
+				{
+					q[v] = f->Vertex(v);
+					q[v].z = qMin<double>(q[v].z, most);
+				}
+				AuPoint n = (q[1] - q[0]).Cross(q[2] - q[0]);
+				const double len = n.Length();
+				if(len < 1e-7)
+					continue;
+				n = n / len;
+				cut.AddFace(AuScFaceTri(AuScPoint(q[0], 0.f, 0.f, n), AuScPoint(q[1], 0.f, 0.f, n), AuScPoint(q[2], 0.f, 0.f, n)));
+			}
+			AuScFaceList turned;
+			for(AuScFaceList solid : SplitSolids(cut))
+			{
+				OrientAsHull(solid);
+				turned.AddFaces(solid);
+			}
+			*list = turned;
+		}
+		return;
+	}
+	AuScFaceList* lists[5] = { &pf.structure, &pf.trim, &pf.glass, &pf.crystal, &pf.light };
+	double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30, low = z;
+	for(AuScFaceList* list : lists)
+		for(AuScFace* f : *list)
+			for(int v = 0; v < f->VertexCount(); ++v)
+			{
+				const AuPoint q = f->Vertex(v);
+				if(q.z >= z)
+					continue;
+				x0 = qMin(x0, double(q.x));
+				x1 = qMax(x1, double(q.x));
+				y0 = qMin(y0, double(q.y));
+				y1 = qMax(y1, double(q.y));
+				low = qMin(low, double(q.z));
+			}
+	if(low >= z)
+		return;
+	double ceiling = -1e30;
+	for(int d = 0; d < plan.Decks(); ++d)
+	{
+		double z0, z1;
+		RoomHeights(plan, d, z0, z1);
+		if(z1 <= low || z1 > z + .05)
+			continue;
+		for(int cy = 0; cy < plan.Depth(); ++cy)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+			{
+				const QPointF a = plan.Corner(cx, cy), b = plan.Corner(cx + 1, cy + 1);
+				if(b.x() <= x0 || a.x() >= x1 || b.y() <= y0 || a.y() >= y1)
+					continue;
+				for(int k = 0; k < 4; ++k)
+					if(plan.Room(TriRef(d, cx, cy, k)) >= 0)
+						ceiling = qMax(ceiling, z1);
+			}
+	}
+	if(ceiling < -1e29)
+		return;
+	const double least = qMin(z - .1, ceiling + .25);
+	for(AuScFaceList* list : lists)
+	{
+		AuScFaceList cut;
+		for(AuScFace* f : *list)
+		{
+			// (A part is all triangles.)
+			AuPoint q[3];
+			for(int v = 0; v < 3; ++v)
+			{
+				q[v] = f->Vertex(v);
+				q[v].z = qMax<double>(q[v].z, least);
+			}
+			AuPoint n = (q[1] - q[0]).Cross(q[2] - q[0]);
+			const double len = n.Length();
+			if(len < 1e-7)
+				continue;
+			n = n / len;
+			cut.AddFace(AuScFaceTri(AuScPoint(q[0], 0.f, 0.f, n), AuScPoint(q[1], 0.f, 0.f, n), AuScPoint(q[2], 0.f, 0.f, n)));
+		}
+		// Facing as a hull does, solid by solid, as they were made.
+		AuScFaceList turned;
+		for(AuScFaceList solid : SplitSolids(cut))
+		{
+			OrientAsHull(solid);
+			turned.AddFaces(solid);
+		}
+		*list = turned;
+	}
+}
+
+// Whether a detail's trim holds to the hull (which is at z or so) or to the
+// detail's own boxes by a corner of one in the other.
+static bool TrimTouches(const AuScFaceList& structure, const AuScFaceList& trim, double z)
+{
+	typedef QPair<AuPoint, AuPoint> Box;
+	auto boxes = [](const AuScFaceList& list) {
+		QList<Box> all;
+		for(const AuScFaceList& solid : SplitSolids(list))
+		{
+			Box b(AuPoint(1e30, 1e30, 1e30), AuPoint(-1e30, -1e30, -1e30));
+			for(const AuScFace* f : solid)
+				for(int v = 0; v < f->VertexCount(); ++v)
+				{
+					b.first = b.first.Min(AuPoint(f->Vertex(v)));
+					b.second = b.second.Max(AuPoint(f->Vertex(v)));
+				}
+			all << b;
+		}
+		return all;
+	};
+	auto inside = [](const AuScFaceList& list, const QList<Box>& in) {
+		for(const AuScFace* f : list)
+			for(int v = 0; v < f->VertexCount(); ++v)
+			{
+				const AuPoint q(f->Vertex(v));
+				for(const Box& b : in)
+					if(q.x > b.first.x && q.x < b.second.x && q.y > b.first.y && q.y < b.second.y && q.z > b.first.z && q.z < b.second.z)
+						return true;
+			}
+		return false;
+	};
+	for(const AuScFace* f : trim)
+		for(int v = 0; v < f->VertexCount(); ++v)
+			if(f->Vertex(v).z < z + .5)
+				return true;
+	return inside(trim, boxes(structure)) || inside(structure, boxes(trim));
+}
+
+// How high a piece stands: the highest ground among its middle and corners.
+static double PieceStandsAt(const TriPlan& plan, const PlanPiece& p, const AuScTriList& hullTris,
+		const std::function<double(int, double, double)>& standAt)
+{
+	if(p.base == "under")
+	{
+		// The hull's underside, straight down from inside the deck.
+		const QPointF c = plan.CellPointToWorld(p.x, p.y);
+		const double from = plan.DeckFloor(p.deck) + plan.deckFeet * .6;
+		double best = -1;
+		for(const AuScTri& t : hullTris)
+		{
+			const double dist = RayHitsTriangle(AuPoint(c.x(), c.y(), from), AuPoint(0, 0, -1), AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()));
+			if(dist >= 0 && (best < 0 || dist < best))
+				best = dist;
+		}
+		return (best >= 0 ? from - best : plan.DeckFloor(p.deck)) + p.lift;
+	}
+	QList<QPointF> spots;
+	const QPointF a = plan.CellPointToWorld(p.x, p.y), b = plan.CellPointToWorld(p.x2, p.y2);
+	spots << a;
+	if(PiecePickOf(p) == PickLine)
+		spots << b << (a + b) / 2;
+	else if(PiecePickOf(p) == PickRect)
+		spots << b << QPointF(a.x(), b.y()) << QPointF(b.x(), a.y()) << (a + b) / 2;
+	// (A part, pieceparts.h, the lowest: its foot reaches into the hull.)
+	const bool part = IsPartKind(p.kind);
+	double z = part ? 1e30 : -1e30;
+	for(const QPointF& q : spots)
+	{
+		const double at = p.base == "deck" ? plan.DeckFloor(p.deck) : standAt(p.base == "roof" ? p.deck + 1 : p.deck, q.x(), q.y());
+		z = part ? qMin(z, at) : qMax(z, at);
+	}
+	return z;
+}
+
+double TurretField::Share(bool above) const
+{
+	// By how much of the sky each step takes.
+	double all = 0, free = 0;
+	for(int h = 0; h < High; ++h)
+	{
+		const int up = h * 10 - 90;
+		if(above ? up < 0 : up > 0)
+			continue;
+		const double w = qMax(.02, std::cos(up * M_PI / 180)) * (up == 0 ? .5 : 1);
+		for(int r = 0; r < Round; ++r)
+		{
+			all += w;
+			free += Open(h, r) ? w : 0;
+		}
+	}
+	return all > 0 ? free / all : 0;
+}
+
+QString TurretField::Text() const
+{
+	int level = 0;
+	for(int r = 0; r < Round; ++r)
+		level += Open(High / 2, r) ? 1 : 0;
+	return QString("fires at %1 % of what is above it and %2 % of what is below, level in %3 % of the ways round")
+			.arg(qRound(100 * Share(true))).arg(qRound(100 * Share(false))).arg(qRound(100.0 * level / Round));
+}
+
+QList<TurretField> TurretFields(const TriPlan& plan, const AuScTriList& hullTris, int only)
+{
+	QList<TurretField> fields;
+	if(plan.IsBuilding())
+		return fields;
+	bool any = false;
+	for(int i = 0; i < plan.pieces.size(); ++i)
+		any = any || (plan.pieces.at(i).Works() && !plan.pieces.at(i).skip && (only < 0 || only == i));
+	if(!any)
+		return fields;
+	// Everything in the way, as triangles with the box round each lot.
+	struct Lot { AuPoint lo, hi; QVector<AuPoint> tris; };
+	auto add = [](Lot& lot, const AuPoint& q) {
+		lot.tris << q;
+		lot.lo = AuPoint(qMin(lot.lo.x, q.x), qMin(lot.lo.y, q.y), qMin(lot.lo.z, q.z));
+		lot.hi = AuPoint(qMax(lot.hi.x, q.x), qMax(lot.hi.y, q.y), qMax(lot.hi.z, q.z));
+	};
+	const Lot none{ AuPoint(1e30, 1e30, 1e30), AuPoint(-1e30, -1e30, -1e30), QVector<AuPoint>() };
+	QVector<Lot> lots;
+	QVector<int> whose;
+	// The hull in lots of its own, by place along it.
+	double x0 = 1e30, x1 = -1e30;
+	for(const AuScTri& t : hullTris)
+	{
+		x0 = qMin(x0, double(t.V0().x));
+		x1 = qMax(x1, double(t.V0().x));
+	}
+	const int slices = 24;
+	lots.fill(none, slices);
+	whose.fill(-1, slices);
+	for(const AuScTri& t : hullTris)
+	{
+		const double mid = (t.V0().x + t.V1().x + t.V2().x) / 3;
+		Lot& lot = lots[qBound(0, int((mid - x0) / qMax(1e-6, x1 - x0) * slices), slices - 1)];
+		for(const AuPoint& q : { AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()) })
+			add(lot, q);
+	}
+	const auto standAt = OutdoorStandAt(plan, hullTris);
+	struct Rig { int piece; PlanPiece p; PieceFaces pf; };
+	QList<Rig> rigs;
+	for(int i = 0; i < plan.pieces.size(); ++i)
+	{
+		const PlanPiece& raw = plan.pieces.at(i);
+		if(raw.skip || raw.deck < 0 || raw.deck >= plan.Decks() || !PieceProblem(plan, raw).isEmpty())
+			continue;
+		const PlanPiece p = PieceFilled(plan, raw);
+		PieceFaces pf = MakePiece(plan, p, PieceStandsAt(plan, p, hullTris, standAt), 0);
+		if(pf.turret && (only < 0 || only == i))
+			rigs << Rig{ i, p, pf };
+		pf.Still();
+		Lot lot = none;
+		for(AuScFaceList* list : { &pf.structure, &pf.trim, &pf.glass, &pf.crystal, &pf.light })
+			for(AuScFace* f : *list)
+				for(int v = 2; v < f->VertexCount(); ++v)
+					for(int k : { 0, v - 1, v })
+						add(lot, f->Vertex(k));
+		lots << lot;
+		whose << i;
+	}
+	for(const Rig& rig : rigs)
+	{
+		TurretField field;
+		field.piece = rig.piece;
+		field.under = rig.p.base == "under";
+		field.at = rig.pf.gunPivot;
+		field.size = rig.p.size * plan.cellFeet;
+		field.open.fill(false, TurretField::Round * TurretField::High);
+		const AuPoint arm = rig.pf.gunPivot - rig.pf.basePivot;
+		const double barrel = (rig.pf.emitLoc - rig.pf.gunPivot).Length();
+		for(int h = 0; h < TurretField::High; ++h)
+			for(int r = 0; r < TurretField::Round; ++r)
+			{
+				const double up = (h * 10 - 90) * M_PI / 180, round = r * 10 * M_PI / 180;
+				const AuPoint way(std::cos(up) * std::cos(round), std::cos(up) * std::sin(round), std::sin(up));
+				// The base turns, then the gun; the line starts 3 ft past the
+				// muzzle (DaVessel::FireTurret).
+				const AuPoint pivot = rig.pf.basePivot + AuPoint(arm.x * std::cos(round) - arm.y * std::sin(round),
+						arm.x * std::sin(round) + arm.y * std::cos(round), arm.z);
+				const AuPoint from = pivot + way * (barrel + 3.0);
+				bool hit = false;
+				for(int l = 0; l < lots.size() && !hit; ++l)
+				{
+					const Lot& lot = lots.at(l);
+					if(lot.tris.isEmpty() || whose.at(l) == rig.piece)
+						continue;
+					// Past the box?
+					double t0 = 0, t1 = 1e30;
+					const double o[3] = { from.x, from.y, from.z }, w[3] = { way.x, way.y, way.z };
+					const double lo[3] = { lot.lo.x, lot.lo.y, lot.lo.z }, hi[3] = { lot.hi.x, lot.hi.y, lot.hi.z };
+					for(int a = 0; a < 3 && t0 <= t1; ++a)
+					{
+						if(std::fabs(w[a]) < 1e-9)
+						{
+							if(o[a] < lo[a] || o[a] > hi[a])
+								t1 = -1;
+							continue;
+						}
+						const double p = (lo[a] - o[a]) / w[a], q = (hi[a] - o[a]) / w[a];
+						t0 = qMax(t0, qMin(p, q) - 1e-6);
+						t1 = qMin(t1, qMax(p, q) + 1e-6);
+					}
+					if(t0 > t1)
+						continue;
+					for(int i = 0; i + 2 < lot.tris.size() && !hit; i += 3)
+						hit = RayHitsTriangle(from, way, lot.tris.at(i), lot.tris.at(i + 1), lot.tris.at(i + 2)) >= 0;
+				}
+				field.open[h * TurretField::Round + r] = !hit;
+			}
+		fields << field;
+	}
+	return fields;
+}
+
 static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, PlanBuildReport& report)
 {
 	if(plan.pieces.isEmpty())
@@ -8941,20 +9292,44 @@ static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& 
 			continue;
 		}
 		const PlanPiece p = PieceFilled(plan, raw);
-		// Where it stands: the highest ground among its middle and corners.
-		QList<QPointF> spots;
-		const QPointF a = plan.CellPointToWorld(p.x, p.y), b = plan.CellPointToWorld(p.x2, p.y2);
-		spots << a;
-		if(PiecePickOf(p) == PickLine)
-			spots << b << (a + b) / 2;
-		else if(PiecePickOf(p) == PickRect)
-			spots << b << QPointF(a.x(), b.y()) << QPointF(b.x(), a.y()) << (a + b) / 2;
-		double z = -1e30;
-		for(const QPointF& q : spots)
-			z = qMax(z, standAt(p.deck, q.x(), q.y()));
+		if(p.kind == "screen")
+			continue;		// With its picture, AddScreens.
+		const double z = PieceStandsAt(plan, p, hullTris, standAt);
 		PieceFaces pf = MakePiece(plan, p, z, lod);
+		if(IsPartKind(p.kind) && p.base != "deck")
+			KeepOutOfRooms(plan, pf, z, p.base == "under");
 		splitNow = p.split;
-		int n = addPart(pf.structure, [&](AuScFace& f) { ApplyPaint(f, plan, p.paint); }, "Piece");
+		PlanPaint metal;
+		metal.colour = QColor(62, 66, 72);
+		metal.shine = 200;
+		metal.reflect = .25f;
+		auto trimmed = [&](AuScFace& f) {
+			if(p.trim >= 0)
+				ApplyPaint(f, plan, p.trim);
+			else
+				ApplyPaintEntry(f, metal);
+		};
+		// Pipes and rails clear of the hull, through what they run along with
+		// no corner of either in the other: the game would call them loose, so
+		// they are one part with it.
+		const bool one = p.kind == "detail" && !p.split && !pf.structure.isEmpty() && !pf.trim.isEmpty()
+				&& !TrimTouches(pf.structure, pf.trim, z);
+		if(one)
+			for(AuScFace* f : pf.trim)
+				trimmed(*f);
+		int n = 0;
+		if(one)
+		{
+			for(AuScFace* f : pf.structure)
+				ApplyPaint(*f, plan, p.paint);
+			pf.structure.AddFaces(pf.trim);
+			n = addPart(pf.structure, [](AuScFace&) {}, "Piece");
+		}
+		else
+		{
+			n = addPart(pf.structure, [&](AuScFace& f) { ApplyPaint(f, plan, p.paint); }, "Piece");
+			n += addPart(pf.trim, trimmed, "Piece");
+		}
 		for(const char* what : { "glass", "crystal", "light" })
 		{
 			AuScFaceList& list = QString(what) == "glass" ? pf.glass : QString(what) == "crystal" ? pf.crystal : pf.light;
@@ -8965,6 +9340,42 @@ static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& 
 		{
 			report.warnings << QString("The engine did not take a %1 on deck %2.").arg(p.kind).arg(p.deck + 1);
 			continue;
+		}
+		if(pf.turret)
+		{
+			// The game's own turret: its states are what turns and the gun; the
+			// gunner's seat and screen come with the crew (SeatGunners).
+			for(AuScFaceList* list : { &pf.base, &pf.gun })
+				for(AuScFace* f : *list)
+					ApplyPaint(*f, plan, p.paint);
+			for(AuScFaceList* list : { &pf.baseTrim, &pf.gunTrim })
+				for(AuScFace* f : *list)
+					trimmed(*f);
+			pf.base.AddFaces(pf.baseTrim);
+			pf.gun.AddFaces(pf.gunTrim);
+			AuScTurret turret;
+			turret.SetBasePivot(pf.basePivot);
+			turret.SetBaseAxis(AuPoint(0, 0, 1));
+			turret.AddFaces(pf.base);
+			turret.AddState(AuScTurret::Gun);
+			turret.AddFaces(pf.gun);
+			turret.SetState(AuScTurret::Base);
+			turret.SetGunPivot(pf.gunPivot);
+			turret.SetGunAxis(pf.gunAxis);
+			turret.SetGunEmitLoc(pf.emitLoc);
+			turret.SetGunEmitVec(pf.emitVec);
+			turret.SetGunSightLoc(pf.sightLoc);
+			turret.SetModule(p.weapon == "ballistic" ? CID_BallisticWeaponTurretModule : p.weapon == "launcher"
+					? CID_WeaponLauncherTurretModule : CID_EnergyWeaponTurretModule);
+			turret.SetGroupName("Turret");
+			const quint16 id = turret.IsValid() ? design.Parts().AddPart(turret) : 0;
+			if(id)
+			{
+				report.turretParts << id;
+				n += int(pf.base.size() + pf.gun.size());
+			}
+			else
+				report.warnings << QString("The engine did not take the turret on deck %1.").arg(p.deck + 1);
 		}
 		++report.pieces;
 		faces += n;
@@ -8981,6 +9392,68 @@ static void AddPieces(AuDesign& design, const TriPlan& plan, const AuScTriList& 
 	if(plan.maxFaces > 0 && faces > plan.maxFaces / 3)
 		report.warnings << QString("The building pieces take %1 faces, more than a third of the face budget of %2: "
 								   "fewer or smaller ones leave the hull more.").arg(faces).arg(plan.maxFaces);
+}
+
+// Hands each gunner's desk (a station of type "gunner") to a turret: its
+// screen and its seat become the turret's own, which is the game's gunner
+// station. A turret left without one becomes a plain shape on the hull, as the
+// game would refuse it.
+static void SeatGunners(AuDesign& design, const QList<quint16>& gunners, PlanBuildReport& report)
+{
+	int i = 0, still = 0;
+	for(quint16 id : report.turretParts)
+	{
+		const AuScTurret* old = dynamic_cast<const AuScTurret*>(design.Parts().value(id));
+		if(!old)
+			continue;
+		const AuScStation* desk = i < gunners.size() ? dynamic_cast<const AuScStation*>(design.Parts().value(gunners.at(i))) : 0;
+		if(desk)
+		{
+			AuScFaceList screen;
+			desk->Faces(screen);
+			const AuPoint seat = desk->OperatorLoc();
+			AuScTurret turret(*old);
+			turret.AddState(AuScTurret::GunnerScreen);
+			turret.AddFaces(screen);
+			turret.SetState(AuScTurret::Base);
+			// Facing the seat itself is facing the screen (AuScTurret::OperatorStation).
+			turret.SetGunner(AuScTurret::Gunner_SitStationary, seat, seat);
+			AuScPart*& part = design.Parts()[id];
+			delete part;
+			part = turret.Clone();
+			AuScPart* used = design.Parts().take(gunners.at(i));
+			delete used;
+			++i;
+			++report.turrets;
+			continue;
+		}
+		AuScTurret turret(*old);
+		for(quint8 state : { quint8(AuScTurret::Base), quint8(AuScTurret::Gun) })
+		{
+			turret.SetState(state);
+			AuScFaceList faces;
+			turret.Faces(faces);
+			AuScHull shape;
+			shape.AddFaces(faces);
+			shape.SetGroupName("Piece");
+			if(shape.IsValid())
+				design.Parts().AddPart(shape);
+		}
+		AuScPart* gone = design.Parts().take(id);
+		delete gone;
+		++still;
+	}
+	// Desks left over.
+	for(; i < gunners.size(); ++i)
+	{
+		AuScPart* part = design.Parts().take(gunners.at(i));
+		delete part;
+	}
+	if(report.turrets)
+		report.notes << QString("Working turrets (experimental): %1, each with a gunner's station.").arg(report.turrets);
+	if(still)
+		report.warnings << QString("%1 turret(s) that should work have no gunner, so they are only shapes: place a Gunner station "
+				"(Crew page) for each, or make room for one.").arg(still);
 }
 
 // Walkways (#19): outdoors where people may walk. The game carries nobody
@@ -10516,9 +10989,8 @@ static void AssignWeaponEmitters(AuScParts& parts, const QVector<AuPoint>& emitt
 								   .arg(placedEmitters == 1 ? "is" : "are").arg(placedEmitters);
 }
 
-// A texture slot no face, textured colour or image of the design uses yet,
-// -1 if none.
-static int FreeTextureSlot(AuDesign& design, const TriPlan& plan)
+// The texture slots no face, textured colour or image of the design uses yet.
+static QList<int> FreeTextureSlots(AuDesign& design, const TriPlan& plan)
 {
 	AuDesignTex palette[SCTEXI_Count];
 	design.TexturePalette(palette);
@@ -10541,10 +11013,18 @@ static int FreeTextureSlot(AuDesign& design, const TriPlan& plan)
 		for(const AuScFace* f : faces)
 			busy << int(f->TextureIndex());
 	}
+	QList<int> spare;
 	for(int i = 0; i < SCTEXI_Count; ++i)
 		if(!busy.contains(i))
-			return i;
-	return -1;
+			spare << i;
+	return spare;
+}
+
+// The first of them, -1 if none.
+static int FreeTextureSlot(AuDesign& design, const TriPlan& plan)
+{
+	const QList<int> spare = FreeTextureSlots(design, plan);
+	return spare.isEmpty() ? -1 : spare.first();
 }
 
 // Ceiling lights (lights.h), after the signs and displays so that the
@@ -10577,6 +11057,195 @@ static void AddPlanTrim(AuDesign& design, const TriPlan& plan, const QList<DeckR
 	const InteriorTrimResult trim = AddInteriorTrim(design, plan, rooms, turn, shift, plan.maxFaces / 2);
 	report.notes << trim.notes;
 	report.warnings << trim.warnings;
+	const InteriorTrimResult bridge = AddBridgeShapes(design, plan, rooms, turn, shift, plan.maxFaces * 2 / 3);
+	report.notes << bridge.notes;
+	report.warnings << bridge.warnings;
+}
+
+// The media screens of a building (piece "screen"): dark in the game, marked
+// for a hook in the client that shows the player's pictures (livedisplay.h). In
+// a room a mesh, outdoors a hull part, moved out onto the shaped wall.
+static void AddScreens(AuDesign& design, const TriPlan& plan, const AuScTriList& hullTris, const AuMatrix4x4& turn,
+		const AuPoint& shift, PlanBuildReport& report)
+{
+	QList<PlanPiece> screens;
+	for(const PlanPiece& p : plan.pieces)
+		if(p.kind == "screen" && !p.skip && p.deck >= 0 && p.deck < plan.Decks() && PieceProblem(plan, p).isEmpty())
+			screens << PieceFilled(plan, p);
+	if(screens.isEmpty())
+		return;
+	const int slot = FreeTextureSlot(design, plan);
+	if(slot < 0)
+	{
+		report.warnings << "Every texture slot is in use, so the media screens were left out: they need one for their dark picture.";
+		return;
+	}
+	QImage still(64, 64, QImage::Format_RGB32);
+	for(int y = 0; y < 64; ++y)
+		for(int x = 0; x < 64; ++x)
+			still.setPixel(x, y, x < 1 || y < 1 || x > 62 || y > 62 ? qRgb(34, 38, 46) : qRgb(9 + y / 12, 11 + y / 10, 17 + y / 7));
+	AuDesignTex palette[SCTEXI_Count];
+	design.TexturePalette(palette);
+	palette[slot].SetImage("media-screen.png", CompressTexture(still, "256-flat"));
+	design.SetTexturePalette(palette);
+	const auto standAt = OutdoorStandAt(plan, hullTris);
+	// What the pieces already made put on the walls (cornices, ribs): a screen
+	// goes in front of it. Design space.
+	QVector<AuPoint> fitted;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); it != design.Parts().constEnd(); ++it)
+		if(it.value() && it.value()->IsHullMesh() && it.value()->GroupName().startsWith("Piece"))
+		{
+			AuScFaceList faces;
+			it.value()->Faces(faces);
+			for(const AuScFace* f : faces)
+				for(int v = 2; v < f->VertexCount(); ++v)
+					fitted << AuPoint(f->Vertex(0)) << AuPoint(f->Vertex(v - 1)) << AuPoint(f->Vertex(v));
+		}
+	int n = 0, inside = 0;
+	for(const PlanPiece& p : screens)
+	{
+		const bool in = p.shape == "inside";
+		double z = plan.DeckFloor(p.deck) + plan.floorFeet / 2;
+		if(!in && (p.shape == "posts" || p.base == "roof"))
+		{
+			PlanPiece q = p;
+			q.lift = 0;
+			z = PieceStandsAt(plan, q, hullTris, standAt);
+		}
+		ScreenPlace s = PlaceScreen(plan, p, z);
+		double back = .1, front = .2;		// Feet out from the line.
+		if(!in && p.shape == "wall")
+		{
+			// The wall's surface behind it, seen from out there: the hull is
+			// shaped, so it may be feet out, and slope.
+			double least = 1e30, most = -1e30;
+			for(int i = 0; i <= 6; ++i)
+				for(int j = 0; j <= 4; ++j)
+				{
+					const AuPoint at = s.left + (s.right - s.left) * (i / 6.0) + s.up * (s.height * j / 4);
+					double hit = -1;
+					for(const AuScTri& t : hullTris)
+					{
+						const double d = RayHitsTriangle(at + s.out * 15, s.out * -1.0, AuPoint(t.V0()), AuPoint(t.V1()), AuPoint(t.V2()));
+						if(d >= 0 && (hit < 0 || d < hit))
+							hit = d;
+					}
+					if(hit < 0 || hit > 24)
+						continue;
+					least = qMin(least, 15 - hit);
+					most = qMax(most, 15 - hit);
+				}
+			// The fittings before it: every face over the screen, however thin.
+			const AuPoint zero = turn.Project(AuPoint(0, 0, 0)), ll = turn.Project(s.left) + shift, out = turn.Project(s.out) - zero;
+			const AuPoint along = (turn.Project(s.right) - turn.Project(s.left)) / qMax(1e-6, s.width), high = turn.Project(s.up) - zero;
+			for(int f = 0; f + 2 < fitted.size(); f += 3)
+			{
+				double lo[3] = { 1e30, 1e30, 1e30 }, hi[3] = { -1e30, -1e30, -1e30 };
+				for(int v = 0; v < 3; ++v)
+				{
+					const AuPoint q = fitted.at(f + v) - ll;
+					const double at[3] = { q.Dot(along), q.Dot(high), q.Dot(out) };
+					for(int k = 0; k < 3; ++k)
+					{
+						lo[k] = qMin(lo[k], at[k]);
+						hi[k] = qMax(hi[k], at[k]);
+					}
+				}
+				if(hi[0] > .05 && lo[0] < s.width - .05 && hi[1] > .05 && lo[1] < s.height - .05 && hi[2] > -3 && hi[2] < 5)
+					most = qMax(most, hi[2]);
+			}
+			if(most > -1e30)
+			{
+				least = qMin(least, most);
+				front = most + .35;
+				back = qMax(front - 6, least - .3);
+			}
+		}
+		const AuPoint f0 = s.left + s.out * front, f1 = s.right + s.out * front, up = s.up * s.height;
+		const AuPoint b0 = s.left + s.out * back, b1 = s.right + s.out * back;
+		// Tilted, its back is parallel to its front.
+		const AuPoint deep = s.face * -qMax(.1, front - back);
+		const bool flat = std::fabs(p.lean) < 1;
+		const AuPoint q[8] = { flat ? b0 : f0 + deep, flat ? b1 : f1 + deep, (flat ? b1 : f1 + deep) + up, (flat ? b0 : f0 + deep) + up,
+				f0, f1, f1 + up, f0 + up };
+		auto box = [&](AuScFaceList& faces, const AuPoint* c, bool screen) {
+			static const int sides[6][4] = { { 4, 5, 6, 7 }, { 0, 1, 2, 3 }, { 0, 1, 5, 4 }, { 3, 2, 6, 7 }, { 0, 3, 7, 4 }, { 1, 2, 6, 5 } };
+			static const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+			const AuPoint middle = (c[0] + c[6]) / 2.0;
+			for(int side = 0; side < 6; ++side)
+				for(int i = 1; i < 3; ++i)
+				{
+					const int* w = sides[side];
+					int j = i, k = i + 1;
+					AuPoint normal = (c[w[k]] - c[w[0]]).Cross(c[w[j]] - c[w[0]]);
+					if(normal.Dot(c[w[0]] - middle) < 0)
+					{
+						std::swap(j, k);
+						normal = normal * -1.0;
+					}
+					normal = normal / qMax(1e-9, double(normal.Length()));
+					const AuPoint way = turn.Project(normal) - turn.Project(AuPoint(0, 0, 0));
+					auto at = [&](int v) {
+						return AuScPoint(turn.Project(c[w[v]]) + shift, uv[v][0], uv[v][1], way);
+					};
+					AuScFaceTri t(at(0), at(j), at(k));
+					if(screen && side == 0)
+					{
+						t.SetTextureIndex(quint8(slot));
+						t.SetPaint(QColor(0, 0, 0, 0));
+						t.SetSelfIllumination(.6f);
+					}
+					else
+						t.SetPaint(QColor(30, 33, 38));
+					faces.AddFace(t);
+				}
+		};
+		AuScFaceList faces;
+		box(faces, q, true);
+		const QString name = QString("Screen %1 #osd1-%2").arg(n + 1).arg(LiveMediaKind);
+		bool ok = false;
+		if(in)
+		{
+			AuScMesh mesh;
+			mesh.AddFaces(faces);
+			mesh.SetGroupName(name);
+			ok = mesh.IsValid() && design.Parts().AddPart(mesh);
+			inside += ok ? 1 : 0;
+		}
+		else
+		{
+			AuScHull hull;
+			hull.AddFaces(faces);
+			hull.SetGroupName(name);
+			ok = hull.IsValid() && design.Parts().AddPart(hull);
+		}
+		if(!ok)
+		{
+			report.warnings << QString("The engine did not take the media screen on deck %1.").arg(p.deck + 1);
+			continue;
+		}
+		++n;
+		if(p.shape == "posts")
+			for(double side : { .2, .8 })
+			{
+				// Behind the screen, from the ground to its middle.
+				const AuPoint r = (s.right - s.left) / qMax(1e-6, s.width), foot = q[0] + (q[1] - q[0]) * side;
+				const double w = qBound(.25, s.width * .02, .8), high = foot.z + s.up.z * s.height * .5;
+				const AuPoint m = foot + s.up * (s.height * .5) - s.out * (w + .02);
+				const AuPoint low(m.x, m.y, z - .3), top(m.x, m.y, high);
+				const AuPoint c[8] = { low - r * w - s.out * w, low + r * w - s.out * w, top + r * w - s.out * w, top - r * w - s.out * w,
+						low - r * w + s.out * w, low + r * w + s.out * w, top + r * w + s.out * w, top - r * w + s.out * w };
+				AuScFaceList legs;
+				box(legs, c, false);
+				AuScHull post;
+				post.AddFaces(legs);
+				post.SetGroupName("Screen Post");
+				if(post.IsValid())
+					design.Parts().AddPart(post);
+			}
+	}
+	report.notes << QString("Media screens (experimental): %1, %2 of them inside. They are dark in the game; the OpenShores Linux hook "
+			"shows the player's own pictures and videos on them.").arg(n).arg(inside);
 }
 
 // Wayfinding (#29): signs and deck plans by the lifts, ladders and stairs,
@@ -10585,30 +11254,47 @@ static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuScT
 		const AuPoint& shift, PlanBuildReport& report)
 {
 	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many"
-			&& plan.labels.isEmpty())
+			&& plan.holoMap == "none" && plan.holos.isEmpty() && plan.labels.isEmpty())
 		return;
-	const int slot = FreeTextureSlot(design, plan);
-	if(slot < 0)
+	QList<int> spare = FreeTextureSlots(design, plan);
+	// The decals, which come after, need a slot for each image.
+	QSet<QString> images;
+	for(const DecalOptions& d : plan.decals)
+		images << d.image;
+	for(int i = 0; i < images.size() && spare.size() > 1; ++i)
+		spare.removeLast();
+	if(spare.isEmpty())
 	{
 		report.warnings << "Every texture slot is in use, so no direction signs or deck plans were added.";
 		return;
 	}
-	const WayfindingResult way = AddWayfinding(design, plan, turn, shift, slot, OutdoorStandAt(plan, hullTris));
+	const WayfindingResult way = AddWayfinding(design, plan, turn, shift, spare, qMin(1024, qMax(256, plan.textureMaxSide)),
+			OutdoorStandAt(plan, hullTris));
 	report.notes << way.notes;
-	if(way.atlas.isNull())
+	if(way.pages.isEmpty())
 		return;
 	AuDesignTex palette[SCTEXI_Count];
 	design.TexturePalette(palette);
 	// One byte a pixel whatever the colours, so 256 of them: the holographic
 	// pictures' soft edges keep.
-	const QImage stored = CompressTexture(way.atlas, "256-flat");
-	palette[slot].SetImage(WayfindingImageName(), stored);
-	if(!qEnvironmentVariableIsEmpty("SHIPGEN_SAVE_WAYFINDING"))
-		stored.save(qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING"));
+	QStringList used;
+	for(int i = 0; i < way.pages.size(); ++i)
+	{
+		const QImage stored = CompressTexture(way.pages.at(i), "256-flat");
+		palette[spare.at(i)].SetImage(QString(WayfindingImageName()).replace("-1.", QString("-%1.").arg(i + 1)), stored);
+		used << QString::number(spare.at(i));
+		QString save = qEnvironmentVariable("SHIPGEN_SAVE_WAYFINDING");
+		if(!save.isEmpty())
+			stored.save(i ? save.replace(".png", QString("-%1.png").arg(i + 1)) : save);
+	}
 	design.SetTexturePalette(palette);
 	report.notes << QString("Wayfinding (texture slot %1): %2 direction sign(s), %3 deck plan(s) from %4 "
-			"picture(s), %5 holographic display(s), %6 sign(s) of the plan's own.").arg(slot).arg(way.signs).arg(way.plans)
+			"picture(s), %5 holographic display(s), %6 sign(s) of the plan's own.").arg(spare.first()).arg(way.signs).arg(way.plans)
 			.arg(way.pictures).arg(way.holoPlanes).arg(way.labels);
+	if(way.pages.size() > 1 || way.scale < 1)
+		report.notes << QString("Wayfinding pictures: %1 page(s) of the size the game keeps sharp (texture slots %2)%3.")
+				.arg(way.pages.size()).arg(used.join(", ")).arg(way.scale < 1 ? QString(", drawn at %1 % of full size: "
+				"free texture slots (fewer textured colours or decals) make them sharper").arg(qRound(way.scale * 100)) : QString());
 }
 
 static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, const QList<DeckRoom>& deckRooms,
@@ -10748,7 +11434,7 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 		bs.type = st.type;
 		bs.x = w.x() + shift.x;
 		bs.y = w.y() + shift.y;
-		bs.z = z0 + shift.z;
+		bs.z = z0 + shift.z + plan.RaisedFeet(st);
 		bs.facing = (st.yaw - 90.0) * M_PI / 180.0;
 		bs.module = st.module;
 		bs.bay = st.bay;
@@ -10802,7 +11488,9 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, PlanBuildReport& report)
 {
 	// What the Build page leaves out is taken out of a copy (TriPlan::ForBuild).
-	const TriPlan plan = drawn.ForBuild();
+	TriPlan plan_ = drawn.ForBuild();
+	AddMissingGunners(plan_);
+	const TriPlan plan = plan_;
 	PlanBuildOptions options = given;
 	if(!plan.autoPaths)
 		options.walkPaths = false;
@@ -11093,7 +11781,8 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 						if(plan.Room(t) != r || UnderOrOverStairs(plan, t))
 							continue;
 						const QPointF c = plan.TriCentre(t) - mid;
-						const double dist = c.x() * c.x() + c.y() * c.y();
+						// A hologram table's place only when there is no other floor.
+						const double dist = c.x() * c.x() + c.y() * c.y() + (plan.HoloTableAt(t) ? 1e9 : 0);
 						if(dist < best)
 						{
 							best = dist;
@@ -11505,7 +12194,18 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			if(options.walkPaths && !IsOpenToDeckBelowType(ra->type) && !IsOpenToDeckBelowType(rb->type))
 			{
 				const double pz = z0;
-				const QPointF ca = plan.TriCentre(a), cb = plan.TriCentre(b);
+				QPointF ca = plan.TriCentre(a), cb = plan.TriCentre(b);
+				// Through a lift's door only as far as in 5 ft cells, short of the
+				// car: a path that ends in it makes the game link its stops, and
+				// the crew's routes then go by the lift, not by the ladders.
+				if(lift)
+				{
+					QPointF& in = lift == ra ? ca : cb;
+					const QPointF past = in - mid;
+					const double most = 5.0 / 6, far = xWall ? fabs(past.x()) : fabs(past.y());
+					if(far > most + .01)
+						in = mid + past * (most / far);
+				}
 				// Not inside a lift: its car carries nothing fixed.
 				if(!ra->lift)
 					AddWalk(*design, WalkPoints(plan, RoomWalk(plan, ra->room, ra->anchor, a), pz), paths);
@@ -13733,9 +14433,9 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	// The turbolifts: each car becomes the game's lift part (AuScLift), with
 	// its car mesh and its void as states, and a stop for each deck it has a
 	// door on: the car moved up to that deck. Each of those doors is named
-	// for its stop, which makes it a lift door. The game links the stops for
-	// the crew when the blueprint is finalized (AuScLift::Finalize), from the
-	// walk path through each door that ends inside the car.
+	// for its stop, which makes it a lift door. (The game would link the stops
+	// for the crew, AuScLift::Finalize, if the walk path through each door
+	// ended inside the car: it stops short of it, and the crew take the ladders.)
 	{
 		QSet<QString> stopNames;
 		QList<quint16> cars;
@@ -13760,11 +14460,14 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					continue;
 				if(!stops.contains(at->liftDz))
 				{
-					QString name = QString("Deck %1 %2").arg(at->deck + 1).arg(it.value().second);
+					// The room the door leads to (the user, 2026-12-28).
+					QString name = it.value().second;
+					if(stopNames.contains(name))
+						name = QString("%1, deck %2").arg(it.value().second).arg(at->deck + 1);
 					if(stopNames.contains(name))
 						name = QString("%1 (%2)").arg(name, label);
 					for(int n = 2; stopNames.contains(name); ++n)
-						name = QString("Deck %1 %2 %3").arg(at->deck + 1).arg(it.value().second).arg(n);
+						name = QString("%1, deck %2 (%3)").arg(it.value().second).arg(at->deck + 1).arg(n);
 					stopNames << name;
 					stops.insert(at->liftDz, name);
 				}
@@ -14116,6 +14819,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			AuMatrix4x4 noTurn;
 			noTurn.LoadIdentity();
 			AddPlanTrim(*building, plan, deckRooms, noTurn, buildingMove, report);
+			AddScreens(*building, plan, hull.tris, noTurn, buildingMove, report);
 			AddPlanWayfinding(*building, plan, hull.tris, noTurn, buildingMove, report);
 			AddPlanLights(*building, plan, noTurn, buildingMove, report);
 			if(plan.windowLining)
@@ -14189,6 +14893,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 				brief.stations.removeAt(i);
 		if(plan.leaveOut.contains("shield"))
 			brief.modules.shields = 0;
+		brief.berths.troop += report.turretParts.size();		// The gunners sleep somewhere too.
 		QList<PlacedRoom> placed;
 		for(const DeckRoom& dr : deckRooms)
 		{
@@ -14283,6 +14988,17 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			};
 			for(const PlanDoor& door : plan.doors)
 				keepClear(door.deck, door.cx, door.cy, door.cx, door.cy);
+			// The holograms, with a way round them.
+			for(const PlanHolo& h : plan.holos)
+			{
+				double z0, z1;
+				RoomHeights(plan, h.deck, z0, z1);
+				const QPointF at = plan.CellPointToWorld(h.x, h.y);
+				const double r = h.size / 2 + 1.0;
+				AuPoint mn(at.x() - r, at.y() - r, z0), mx(at.x() + r, at.y() + r, z1);
+				TurnBox(mn, mx);
+				layout.stationKeepOut << qMakePair(mn + originShift, mx + originShift);
+			}
 			for(const PlanLadder& ladder : plan.ladders)
 			{
 				keepClear(ladder.deck, ladder.cx, ladder.cy, ladder.cx, ladder.cy);
@@ -14318,7 +15034,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			{
 				LayoutOptions::FixedStation f;
 				f.type = st.type;
-				f.floor = toDesign(st.deck, st.x, st.y);
+				f.floor = toDesign(st.deck, st.x, st.y) + AuPoint(0, 0, plan.RaisedFeet(st));
 				f.facing = facing(st.yaw);
 				f.seat = st.seat;
 				f.module = st.module;
@@ -14363,9 +15079,30 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 			AssignWeaponEmitters(design->Parts(), at, weaponModules, weaponBays, furnished.bayParts,
 					furnished.handModuleParts, report);
 		}
+		SeatGunners(*design, furnished.gunnerParts, report);
 		report.berths = furnished.berthsPlaced;
 		report.stationParts = furnished.fixedStationParts;
 		report.notes << furnished.warnings;
+	}
+
+	if(!report.turrets && !report.turretParts.isEmpty())
+		SeatGunners(*design, QList<quint16>(), report);			// Built without its crew.
+	if(report.turrets)
+	{
+		report.turretFields = TurretFields(plan, hull.tris);
+		int n = 0;
+		for(const TurretField& f : report.turretFields)
+			report.notes << QString("Turret %1 (deck %2, %3) %4.").arg(++n).arg(plan.pieces.at(f.piece).deck + 1)
+					.arg(f.under ? "underneath" : "on top", f.Text());
+		// A gun lower than the hull holds a landed ship up, off its ramps.
+		double bottom = 1e30;
+		for(const AuScTri& t : hull.tris)
+			bottom = qMin(bottom, qMin(double(t.V0().z), qMin(double(t.V1().z), double(t.V2().z))));
+		if(report.ramps)
+			for(const TurretField& f : report.turretFields)
+				if(f.under && f.at.z - f.size * .5 < bottom)
+					report.warnings << QString("The turret under deck %1 hangs lower than the hull: where the ship lands, its ramps may not "
+							"reach the ground.").arg(plan.pieces.at(f.piece).deck + 1);
 	}
 
 	// Console desks in a style with controls round the screen (#10): the
@@ -14382,7 +15119,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 					"their controls would be.";
 		else
 		{
-			palette[slot].SetImage(ConsolePictureImageName(), MakeConsolePictures());
+			palette[slot].SetImage(ConsolePictureImageName(), MakeConsolePictures(FindConsoleStyle(plan.StationStyle()).picture));
 			design->SetTexturePalette(palette);
 			const int desks = SetConsolePictureSlot(*design, slot);
 			report.notes << QString("Console pictures (texture slot %1): %2 desk(s).").arg(slot).arg(desks);
@@ -15917,6 +16654,29 @@ bool PlanFromBlueprint(const QString& file, const PlanFromModelOptions& optionsI
 		if(plan.station)
 			plan.ftlDrive = "none";
 		plan.maneuverDrive = sc->ManeuverDriveModule() == CID_RocketDriveModule ? "rocket" : "gravity";
+		plan.streamline = HullTypeKey(sc->Streamline());
+		// The plan's FTL drive and weapon bay: those of its first stations with one.
+		bool drive = plan.station, bay = false;
+		for(AuScParts::const_iterator it = sc->Parts().constBegin(); it != sc->Parts().constEnd(); ++it)
+		{
+			const AuScPart* part = it.value();
+			if(!part || part->Module() == CID_Invalid)
+				continue;
+			if(!drive && part->ModuleSystem() == SYS_FTLDrive)
+				for(const QPair<QString, QString>& c : FtlDriveChoices())
+					if(FtlDriveModule(c.first) == part->Module())
+					{
+						plan.ftlDrive = c.first;
+						drive = true;
+					}
+			if(!bay && part->ModuleSystem() == SYS_Weapon)
+				for(const QPair<int, QString>& c : FireControlModules())
+					if(c.first == int(part->Module()))
+					{
+						plan.fireControlModule = c.first;
+						bay = true;
+					}
+		}
 	}
 
 	// Each part's triangles where the plan has put the hull.

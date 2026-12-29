@@ -49,6 +49,8 @@ struct InteriorTrimResult
 {
 	int			parts = 0;
 	int			faces = 0;
+	int		starScreens = 0;	// Bridge layouts: screens in frames with no window behind,
+	int		starsAhead = 0;		// and those of them at the fore end.
 	int			rooms = 0;
 	QStringList	notes;
 	QStringList	warnings;

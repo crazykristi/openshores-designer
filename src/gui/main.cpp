@@ -56,6 +56,7 @@ int main(int argc, char* argv[])
 	QString openFile;
 	QString screenShot;
 	QString previewShot;
+	QStringList eye;		// x,y,z,yaw,pitch[,fov]: from inside, feet and degrees
 	QStringList viewAngle;	// yaw,pitch[,zoom] for the 3D view
 	QString look;
 	bool showWizard = false;
@@ -76,6 +77,8 @@ int main(int argc, char* argv[])
 			screenShot = args.at(++i);
 		else if(args.at(i) == "--screenshot-preview" && i + 1 < args.size())
 			previewShot = args.at(++i);
+		else if(args.at(i) == "--eye" && i + 1 < args.size())
+			eye = args.at(++i).split(',');
 		else if(args.at(i) == "--view-angle" && i + 1 < args.size())
 			viewAngle = args.at(++i).split(',');
 		else if(args.at(i) == "--look" && i + 1 < args.size())
@@ -136,6 +139,11 @@ int main(int argc, char* argv[])
 			QTimer::singleShot(1000, [&]() {
 				window.SetPreviewView(viewAngle.at(0).toFloat(), viewAngle.at(1).toFloat(),
 						viewAngle.size() > 2 ? viewAngle.at(2).toFloat() : 1.f);
+			});
+		if(eye.size() >= 5)
+			QTimer::singleShot(1000, [&]() {
+				window.SetPreviewEye(eye.at(0).toFloat(), eye.at(1).toFloat(), eye.at(2).toFloat(), eye.at(3).toFloat(),
+						eye.at(4).toFloat(), eye.size() > 5 ? eye.at(5).toFloat() : 45.f);
 			});
 		QTimer::singleShot(1500, [&]() {
 			if(!previewShot.isEmpty())

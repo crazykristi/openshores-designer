@@ -53,6 +53,13 @@ QString			PlanToolsDesignRules();		// What a design needs to work in the game (d
 // other can be told apart.
 QColor			RoomColour(int index);
 
+// Puts in a gunner's station for every working turret (PlanPiece::weapon) that
+// has none; says what was added, empty when nothing was.
+QString			AddMissingGunners(TriPlan& plan);
+// Gives the turret plan.pieces[piece] a weapon ("" for the shape alone), and
+// puts in or takes out a gunner's station with it.
+QString			SetTurretWeapon(TriPlan& plan, int piece, const QString& weapon);
+
 // Berths placed by hand that may be too few for the stations, when the
 // automatic berths are off (empty when they are on, and for buildings).
 QStringList		HandBerthWarnings(const TriPlan& plan);

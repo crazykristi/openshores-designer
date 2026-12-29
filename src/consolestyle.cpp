@@ -173,11 +173,13 @@ const char* ConsolePictureImageName()
 
 // Each style has a block of 128 by 128 pixels: its panel above, its deck
 // below; two blocks across, four down.
-static const int kConsolePictures = 8, kConsolePicturesHigh = 512;
+// A design has one console style, so it holds only the image with that one's
+// pictures: 256 by 256, the most client 2.0.9.1 keeps as it is.
+static const int kConsolePictures = 8, kConsolePicturesHigh = 256;
 
 static QRect PictureRect(int picture, ConsolePicture which)
 {
-	const int x = (picture % 2) * 128, y = (picture / 2) * 128 + (which == CONSOLEPIC_Deck ? 64 : 0);
+	const int x = (picture % 2) * 128, y = (picture / 2 % 2) * 128 + (which == CONSOLEPIC_Deck ? 64 : 0);
 	return QRect(x, y, 128, 64);
 }
 
@@ -570,13 +572,14 @@ void DrawHolographic(QPainter& p, const QRect& r, ConsolePicture which)
 
 }
 
-QImage MakeConsolePictures()
+QImage MakeConsolePictures(int of)
 {
 	QImage image(256, kConsolePicturesHigh, QImage::Format_ARGB32);
 	image.fill(QColor(90, 92, 96));
 	QPainter p(&image);
 	p.setRenderHint(QPainter::Antialiasing, true);
-	for(int picture = 0; picture < kConsolePictures; ++picture)
+	const int first = qBound(0, of, kConsolePictures - 1) / 4 * 4;
+	for(int picture = first; picture < first + 4; ++picture)
 		for(ConsolePicture which : { CONSOLEPIC_Panel, CONSOLEPIC_Deck })
 		{
 			const QRect r = PictureRect(picture, which);

@@ -226,6 +226,14 @@ QStringList BuildingRoomTypesFor(const QString& templateKey)
 {
 	if(templateKey == "office_block")
 		return QStringList() << "Lobby" << "Office" << "Conference Room" << "Utility" << "Hall";
+	if(templateKey == "shop" || templateKey == "grocery")
+		return QStringList() << "Shop" << "Store" << "Office" << "Utility" << "Hall";
+	if(templateKey == "cantina")
+		return QStringList() << "Lounge" << "Galley" << "Store" << "Office" << "Utility" << "Hall";
+	if(templateKey == "bank")
+		return QStringList() << "Office" << "Reception" << "Conference Room" << "Utility" << "Hall";
+	if(templateKey == "hotel")
+		return QStringList() << "Lobby" << "Apartment" << "Lounge" << "Galley" << "Utility" << "Hall";
 	if(templateKey == "residential")
 		return QStringList() << "Lobby" << "Apartment" << "Galley" << "Utility" << "Hall";
 	if(templateKey == "barracks")

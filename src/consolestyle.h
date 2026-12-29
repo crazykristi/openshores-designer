@@ -61,7 +61,7 @@ const ConsoleStyle&		FindConsoleStyle(const QString& key);
 // (CONSOLEPIC_Deck).
 enum ConsolePicture { CONSOLEPIC_Panel, CONSOLEPIC_Deck };
 const char*	ConsolePictureImageName();		// "consoles-2.png".
-QImage		MakeConsolePictures();			// 256 by 512.
+QImage		MakeConsolePictures(int of);	// 256 by 256: picture 'of' and three others.
 // A style's picture on that image, in texture coordinates as the game takes
 // them (v up from the bottom row).
 void		ConsolePictureArea(int picture, ConsolePicture which, double& u0, double& v0, double& u1, double& v1);

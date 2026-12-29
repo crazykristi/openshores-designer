@@ -103,6 +103,17 @@ struct HullAnalysis
 QList<QPair<QString, QString> > FtlDriveChoices();
 // The engine module for a key; CID_Invalid for "none" or an unknown key.
 COMMODITYID FtlDriveModule(const QString& key);
+// Where 'crew' desks (and the captain's) go in a room, as the build lays them
+// out: curved rows facing fore round the captain. 'box' is the room from above
+// in feet, fore up (+y) and starboard right (+x); 'keepOut' what they stay clear of.
+struct BridgeSeat { double x = 0, y = 0, yaw = 0; };	// Where they sit; yaw from +x, radians.
+struct BridgeSeats { bool hasCaptain = false; bool captainBehind = false; BridgeSeat captain; QList<BridgeSeat> crew; };
+BridgeSeats			LayOutBridge(const QRectF& box, int crew, bool captain, const QList<QRectF>& keepOut);
+// A ship's hull type (AuScDesign::SetStreamline): its key (TriPlan::streamline)
+// and the game's name for it.
+QList<QPair<QString, QString> >	HullTypeChoices();
+STREAMLINE			HullTypeStreamline(const QString& key);
+QString				HullTypeKey(STREAMLINE streamline);
 
 // The volume the build gives each FTL drive and each weapon bay left on
 // auto, from the hull volume (cubic meters), as AllocateVolumes works it out.
@@ -169,6 +180,7 @@ struct LayoutResult
 	int				doorsPlaced = 0;
 	int				windowsPlaced = 0;
 	int				rampsPlaced = 0;		// Hull doors with a ramp down to the ground.
+	QList<quint16>	gunnerParts;	// The gunners' desks (type "gunner"), each to become the station of a turret.
 	QStringList		warnings;
 	QStringList		errors;		// From the design report.
 	QList<PlacedRoom>	rooms;

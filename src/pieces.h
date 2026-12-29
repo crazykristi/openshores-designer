@@ -65,10 +65,31 @@ bool		SnapArchToDoor(const TriPlan& plan, PlanPiece& arch, double nearX, double 
 struct PieceFaces
 {
 	AuScFaceList	structure;
+	AuScFaceList	trim;		// The parts' second material (PlanPiece::trim).
 	AuScFaceList	glass;
 	AuScFaceList	crystal;
 	AuScFaceList	light;
-	int Count() const { return int(structure.size() + glass.size() + crystal.size() + light.size()); }
+	// A turret that works in the game (PlanPiece::weapon): what turns, and what
+	// is raised with the gun, in the piece's paint and its second material.
+	bool			turret = false;
+	AuScFaceList	base, baseTrim, gun, gunTrim;
+	AuPoint			basePivot, gunPivot, gunAxis, emitLoc, emitVec, sightLoc;
+	// All of it as a plain shape.
+	void Still()
+	{
+		structure.AddFaces(base);
+		structure.AddFaces(gun);
+		trim.AddFaces(baseTrim);
+		trim.AddFaces(gunTrim);
+		for(AuScFaceList* l : { &base, &gun, &baseTrim, &gunTrim })
+			l->clear();
+		turret = false;
+	}
+	int Count() const
+	{
+		return int(structure.size() + trim.size() + glass.size() + crystal.size() + light.size()
+				+ base.size() + baseTrim.size() + gun.size() + gunTrim.size());
+	}
 };
 
 // The faces of one piece standing at 'zBase' (feet, plan space) in plan

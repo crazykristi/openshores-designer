@@ -193,6 +193,13 @@ int main(int argc, char* argv[])
 	}
 	if(parser.isSet(stepOption))
 		window.ShowStep(parser.value(stepOption).toInt() - 1);
+	// "--tool generate --glass ship,saucer,3 --screenshot file": the Generate window.
+	if(parser.value(toolOption) == "generate" && parser.isSet(shotOption))
+	{
+		const QStringList what = parser.value(glassOption).split(',');
+		window.ScriptGenerate(what.value(0), what.value(1), what.value(2).toInt(), parser.value(shotOption), parser.value(glassOption).split(',').mid(3));
+		return 0;
+	}
 	if(parser.isSet(toolOption))
 	{
 		const QStringList at = parser.value(hoverOption).split(',');

@@ -83,6 +83,7 @@ public:
 
 	// Shows a second mesh over the top of the first one, see through. It is
 	// used to show the model that was there before it was thinned out.
+	// Over a design too (the designer's fields of fire); no triangles: gone.
 	void	SetOverlay(const AuScTriList& tris, const QColor& colour);
 
 	// Frames the view on the whole model.
@@ -91,6 +92,8 @@ public:
 	// Turns the camera: degrees round and up, and how much closer than the
 	// framed view (2 is twice as close). For screenshots from the command line.
 	void	SetViewAngles(float yaw, float pitch, float zoom = 1.f);
+	// Looks round from a point in the ship (free flight), 'fov' degrees up and down.
+	void	SetEye(const QVector3D& eye, float yaw, float pitch, float fov = 45.f);
 
 	// While on, a click (without dragging) on the hull sends HullPicked
 	// instead of only turning the view. The cursor becomes a cross.
@@ -285,6 +288,7 @@ private:
 	// Free flight.
 	bool			m_fly = false;
 	QVector3D		m_eye;
+	float			m_fov = 45.f;
 	float			m_flySpeed = 20.f;		// Feet a second.
 	QSet<int>		m_keys;				// Held down.
 	class QTimer*	m_flyTimer = 0;

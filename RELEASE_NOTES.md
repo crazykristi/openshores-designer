@@ -37,6 +37,183 @@ plan file (`.json`) and what you expected help most.
 * **A model of more than a million faces** goes to the grid at once, instead
   of spending minutes and gigabytes trying it as the hull first.
 
+## Experimental, after 0.4.1 (in development)
+
+* **Generated ships have one roomy bridge.** Every station is on it: helm,
+  navigator, sensors, shields, fire control for each weapon bay, an engineer
+  for each FTL drive, and the captain behind them. Only the transporter (in
+  its room, with the pads) and the medic (at the sick bay's surgery unit) are
+  elsewhere, and there are no separate weapon bay rooms any more. The bridge
+  is one open floor instead of a ring round the hall, sized for its desks,
+  with a table each for the star map and the sensors where the hull has room.
+  All of it can be moved, changed or taken away on the Crew page.
+* **Hologram tables and pads can be placed by hand**, on the Crew page
+  ("Place hologram tables and pads"): star map, sensors or damage control, on a
+  table, on the floor or floating, in any room and as big as the ceiling allows.
+  The plan tool is `add_hologram`.
+* **A damage control display**: the sixth holographic display on a bridge with
+  many, and a hologram of the ship itself. The hook in the game's client can
+  draw the ship's real damage on both; without it they show a still picture.
+* **Seven more bridge layouts**, each with a structure of its own, for generated
+  ships ("Bridge" in the Generate window) and for any bridge ("Bridge layout"
+  on the Rooms page):
+  * **in the round**: the star map on a braced, lit table in a ring of pillars
+    with rails under a lit ceiling ring, and the crew in a circle round it,
+    facing consoles and screens along a curved wall;
+  * **captain's platform**: the captain sits raised, up steps with handrails,
+    with a big hologram floating before them and the crew round both under
+    slanted ribs;
+  * **command walkway**: a raised, dark walkway down the middle with the captain
+    at its fore end, and the crew on both sides below it, facing walls of small
+    lights;
+  * **oval with a viewscreen**: the captain in the middle, two desks before
+    them, a curved rail and desk behind, a viewscreen fore and a lit dome;
+  * **throne on a dais**: a round, white and gold dais with a high chair, a
+    great hologram before it and the crew lower down;
+  * **rising rows**: desks on steps, the captain highest and aft, with lattice
+    frames and an instrument bar overhead;
+  * **round table, crew at the windows**: a round hologram table under a lit
+    ceiling ring, and the crew along the windows.
+
+  The last five are two decks high in a generated ship, the throne's three,
+  where the hull has the room and the bridge keeps its view ahead; with "Tall
+  even without a view ahead" (`bridgeTall`) wherever there is room. Where there
+  is no window behind a window frame it shows a screen with stars. A ship of
+  more than 600 ft has a larger bridge, up to 1.3 times. The colours
+  follow the room's interior style. Stations can be moved afterwards; a bridge
+  that is too small keeps its rows. The plan tools take
+  `bridge` (`generate_plan`) and `bridgeLayout` (`edit_room`).
+* **Turrets that work in the game.** A turret on the hull can be given a
+  weapon ("Weapon" with the turret's settings): energy, ballistic or a missile
+  launcher. It then becomes the game's own turret, with a gunner's seat and
+  screen in a room and a troop berth for the gunner. A ship takes up to 30.
+  * **Generated ships have a few of their own**, by the ship's size: where the
+    hull hides the least, on top and, where a landed ship does not stand on
+    them, underneath. "Working turrets" in the Generate window turns them off
+    (`--no-turrets`, `turrets` in `generate_plan`).
+  * A turret can **hang under the hull** ("Stands on": hangs under this deck).
+  * **Fields of fire**: the ship's own hull stops a turret's shots. "Fields of
+    fire" (Show, or Ctrl+Shift+T) draws a disc round each working turret of
+    the deck, also before it is placed: the middle is straight up (straight
+    down for one that hangs), the white ring is level; green it can fire, red
+    the ship is in the way. The 3D view shows the blocked ways as red patches,
+    and the build tells the share for each turret.
+* **The generator's ships and buildings have real silhouettes and detail**
+  (#11, #12). Every ship style was drawn again:
+  * the **cruiser** is long and slender, with engine pods on pylons;
+  * the **wedge** has terraces, a trench of small machinery, side batteries
+    and three great drives;
+  * the **saucer** has warp nacelles with lit collectors, a deflector and a
+    bridge dome;
+  * the **land battleship** has a ship's bow, triple turrets, funnels and a
+    fighting top;
+  * the **carrier** has marked runways and an island;
+  * the **long-gun hull** carries its gun between two armoured prongs;
+  * the **spaceplane** has thin delta wings, the **ring station** docking
+    pylons and a spire, the **rocket** a smooth nose and swept fins.
+
+  Power plants have proper cooling towers, a containment, a torus with its
+  magnets, three-bladed wind turbines and tilted mirrors. Other buildings get
+  cornices, pilasters, thin neon tubes, stepped spires and plant on the roofs.
+  Each ship style has its own quiet paint scheme instead of the red stripe.
+  The same seed gives another design than in 0.4.1.
+* **A new ship style, the assault corvette**: a long, flat-topped hull with a
+  blunt prow, armour skirts hanging from its sides, a vehicle bay with a ramp
+  in its belly, the bridge amidships with a spine behind it, and a hood over
+  two drives. In dark grey and orange, or blue and grey.
+* **The Generate window shows what you will get**: a simplified preview of the
+  seed's shape beside the settings, with its size and its paint colours. It is
+  drawn again at once when the style, look, seed or size changes; drag to turn
+  it, roll the wheel to zoom. *Previous* and *Next seed* step through designs,
+  and *Generate this one* makes just the one shown. Windows, textures and
+  sloped sides come with the build. `shipgen generate-plan --sketch` and
+  `shipgen plan-sketch` save such a picture.
+* **Signs, deck plans, holographic displays and console controls are sharp.** The
+  game's client makes any picture over 256 pixels smaller when it loads a
+  design, and these shared pictures of up to 1,024 pixels, so they came out
+  blurred. They are now spread over several pictures of 256 pixels, each in a
+  texture slot of its own. A plan that leaves few slots free (many textured
+  colours or decals, five displays) has them drawn somewhat smaller; the
+  build's notes say so. Build a design again to get them.
+* **Small ships with many windows**: their rooms no longer count as outside the
+  hull, so the false warnings are gone and more status displays and
+  maintenance consoles find a wall.
+* **Ships of every size**: the Generate window has a *Size* list: one that can be
+  built on a planet, one of about 200 m, and the biggest the game takes. A
+  bigger ship gets more decks, bigger parts, more guns and detail, not the
+  same three decks stretched. Also `generate-plan --size planet|medium|biggest`.
+* **The rooms of a generated ship are laid out as a crew uses them**: one bridge
+  at the front of the highest deck, the cabins, sick bay and transporter room
+  together one deck down on the same hall, and the ladders and turbolift from
+  there to the engine room and the vehicle bays. Every hall and bay is joined
+  to them at any size.
+* **Decks of 10 ft at every size**: big generated ships got fewer, higher decks
+  (up to 24 ft), with signs and displays far overhead. They now get more decks.
+  In ships over 1,000 ft tall, where the decks are further apart, the rooms
+  have a 9 ft ceiling. Signs and displays hang at reading height in high decks.
+* **The ladder goes straight up**: one ladder on the same spot of every deck, with
+  its landing beside it. It used to change sides on each deck.
+* **Lift stops with names**: a generated ship's turbolift stops only on decks with
+  something to visit, and each stop is called after the room its door leads to.
+  The halls are named for what is on their deck, such as *Bridge Deck* or *Crew
+  and Medical Deck*. The decks in between have only the ladder's shaft, no
+  empty halls, and one lift now runs the whole height.
+* **Clearer direction signs**: arrows with a stem are ways to walk, a U-turn means
+  behind you, and double chevrons with a number mean another deck, up or down.
+  Signs also carry the deck's name and list other decks under their own
+  heading, the bridge and engineering always among them.
+* **No turret looks back at its own bridge**: those before it aim ahead, those
+  behind it and in line with it aim astern.
+* **A hangar for whole ships**: a generated ship of about 550 ft or more gets a
+  vehicle bay several decks high with a door to match, where its hull has
+  room (*Hangar for ships*; `--hangar`, `--no-hangar`).
+* **Weapon bays and FTL drives to choose**: up to ten weapon bays, each with a
+  fire control station and an emitter where the hull hides the least of the
+  sky; none, one or two FTL drives, each with an engineer of its own. The game
+  takes one wormhole drive and one warp drive, so the second is of the other
+  kind.
+* **Berths go in the quarters**: they went to the biggest room of a plan, even a
+  vehicle bay. Now each kind goes to its own cabins first.
+* **Parts on a roof stop above the rooms**: a turret's base or the foot of a
+  superstructure block hung through the ceiling of the hall below it.
+* **Fewer false "reaches out of the hull" warnings** on ships with engines,
+  turrets, broad windows or a great bay door.
+* **Displays ready for live data**: every holographic display on a bridge
+  carries a mark in its part's name (`Holo 3 #osd1-status`), one each for
+  navigation, the ship, tactical, status and FTL. A hook in the game's client
+  can find them by it and draw the ship's real state there; without one the
+  picture stays. The mark also names the console style (`#osd1-status-4h`).
+  `shipgen displays <design.SoH>` lists them with their size and corners.
+* **Hologram pads** on the bridge floor, for the navigator's star map, the sensor
+  console or both (`holoMap`, and next to the holographic displays in the
+  designer). A client hook can show a hologram above them. Each one stands on
+  the floor, on a table or floats halfway up to the ceiling (`holoNavPlace`,
+  `holoSensorPlace`).
+* **Media screens on buildings**: a new building piece, any size, on an outside
+  wall, on posts, on the roof (tilted if you like) or in a room. They are dark in
+  the game; with the OpenShores Linux hook they can show the pictures, GIFs and
+  videos of a folder of your own. Each is marked `#osd1-media` in its part's name.
+* **City buildings in the generator**: a skyscraper (one or two towers of 20
+  floors and more, each with a lift), a retail block (three or four floors of
+  shops, with an arcade or awnings) and a small business (one to three floors).
+  They come with media screens on their walls, a roof and in the hall: none, a
+  few or many, for any building style (`--screens`). The look sets their colours
+  and details, and every paint can be changed on the Paint page.
+* **More purposes for a building**: shop, grocery, cantina, bank and hotel.
+* **Hull type**: Unstreamlined, Atmospheric, Sea Surface or Submersible, on the
+  Ship page (`hullType`).
+* **A type for each FTL drive and weapon bay**: the Crew page lists those whose
+  station is placed by hand, each with its own type to change (plan tool
+  `edit_station`). Opening a blueprint keeps its hull type, FTL drive and weapon
+  bay type.
+* **Parts among the building pieces**: engine, turret, fin or wing, upright
+  fin, superstructure, mast or dish, surface detail, stack or tower, wind
+  turbine, mirror or solar panel, pipe, barrel or truss, ring, wall detail and
+  battlements. The generator uses them; they can also be placed by hand (Rooms
+  page, "Place building pieces") and with the plan tool `add_piece`, which
+  takes `trim` (a second paint), `lift` (feet up), `lean` (degrees) and `base`
+  (what it stands on: `stand`, `roof` or `deck`).
+
 ## New in 0.4.1
 
 * **Interior styles** (#25): Alliance (pale grey-green, tall and practical),

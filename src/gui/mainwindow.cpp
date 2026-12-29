@@ -690,6 +690,12 @@ void MainWindow::SetLook(int look)
 		m_preview->SetLook(DesignPreview::Look(look));
 }
 
+void MainWindow::SetPreviewEye(float x, float y, float z, float yaw, float pitch, float fov)
+{
+	if(m_preview)
+		m_preview->SetEye(QVector3D(x, y, z), yaw, pitch, fov);
+}
+
 void MainWindow::SetPreviewView(float yaw, float pitch, float zoom)
 {
 	if(m_preview)

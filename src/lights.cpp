@@ -130,7 +130,6 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 	auto toDesign = [&](int deck, double x, double y, double up) {
 		return turn.Project(AuPoint(x, y, plan.DeckFloor(deck) + plan.floorFeet / 2 + up)) + shift;
 	};
-	const double clear = plan.deckFeet - plan.floorFeet;
 	QList<Obstacle> obstacles = RoomObstacles(design);
 	// The cells whose ceiling opens (a hatch, a ladder up, a flight's opening
 	// in the floor above, a ceiling window), deck by deck: a fitting there
@@ -223,7 +222,7 @@ CeilingLightsResult AddCeilingLights(AuDesign& design, const TriPlan& plan, cons
 				int up = 0;
 				while(deck + up + 1 < plan.Decks() && plan.CellRoom(deck + up + 1, cx, cy) == room)
 					++up;
-				s.ceiling = clear + up * plan.deckFeet;
+				s.ceiling = plan.ClearFeet(deck + up) + up * plan.deckFeet;
 				s.top = deck + up;
 				const int alongX = int(in(cx - 1, cy)) + int(in(cx + 1, cy));
 				const int alongY = int(in(cx, cy - 1)) + int(in(cx, cy + 1));

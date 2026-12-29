@@ -4,6 +4,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "triplan.h"
+#include "bridgeshape.h"
 #include "texcompress.h"
 #include "interiorstyle.h"
 #include <QCryptographicHash>
@@ -253,6 +254,11 @@ void TriPlan::Resize(int width, int depth)
 		pad.x += ox;
 		pad.y += oy;
 	}
+	for(PlanHolo& pad : holos)
+	{
+		pad.x += ox;
+		pad.y += oy;
+	}
 	for(PlanPath& path : paths)
 	{
 		path.ax += ox;
@@ -308,6 +314,8 @@ void TriPlan::AddDeck(bool below)
 		for(PlanBerth& b : berths)
 			++b.deck;
 		for(PlanPad& pad : pads)
+			++pad.deck;
+		for(PlanHolo& pad : holos)
 			++pad.deck;
 		for(PlanPath& path : paths)
 			++path.deck;
@@ -447,6 +455,7 @@ int TriPlan::CopyDeck(int deck, int times, bool withRooms)
 		InsertDeckCopy(pieces, from, at, withRooms);
 		InsertDeckCopy(berths, from, at, withRooms);
 		InsertDeckCopy(pads, from, at, withRooms);
+		InsertDeckCopy(holos, from, at, withRooms);
 		InsertDeckCopy(paths, from, at, withRooms);
 	}
 	Tidy();
@@ -642,6 +651,7 @@ void TriPlan::RemoveDeck(int deck)
 	DropDeck(pieces, deck);
 	DropDeck(berths, deck);
 	DropDeck(pads, deck);
+	DropDeck(holos, deck);
 	DropDeck(paths, deck);
 }
 
@@ -1083,6 +1093,48 @@ int TriPlan::EmitterOfBay(int bay) const
 	return -1;
 }
 
+double TriPlan::TallFeet(int deck, double x, double y) const
+{
+	double clear = ClearFeet(deck);
+	for(int up = 1; x >= 0 && y >= 0 && deck + up < m_decks; ++up)
+	{
+		const int r = RoomAtPoint(deck + up, x, y);
+		if(r < 0 || !IsOpenToDeckBelowType(rooms.at(r).type))
+			break;
+		clear = up * deckFeet + deckFeet - floorFeet;
+	}
+	return clear;
+}
+
+double TriPlan::HoloMostFeet(int deck, const QString& place, double x, double y) const
+{
+	// .1 ft of pad, the hologram .25 ft over it, .3 ft left under the ceiling.
+	const double clear = TallFeet(deck, x, y);
+	if(place == "floating")
+		return qMin(clear - .1 - .5, clear - .1 - .6);		// Halfway up: half its size either way.
+	return clear - .65 - (place == "table" ? kHoloTableFeet : 0);
+}
+
+double TriPlan::RaisedFeet(const PlanStation& st) const
+{
+	const int room = st.raised > 0 ? RoomAtPoint(st.deck, st.x, st.y) : -1;
+	return room >= 0 && !rooms.at(room).bridgeLayout.isEmpty() ? st.raised : 0;
+}
+
+bool TriPlan::HoloTableAt(const TriRef& t) const
+{
+	const QPointF c = TriCentre(t);
+	for(const PlanHolo& h : holos)
+	{
+		if(h.deck != t.deck || h.place != "table" || h.skip)
+			continue;
+		const QPointF d = c - CellPointToWorld(h.x, h.y);
+		if(qMax(fabs(d.x()), fabs(d.y())) < h.size / 2 + 1.5)
+			return true;
+	}
+	return false;
+}
+
 int TriPlan::NextWeaponBay() const
 {
 	int top = 0;
@@ -1409,6 +1461,15 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 			pc.y = my ? m_depth - pc.y : pc.y;
 			pc.x2 = foreAft ? m_width - pc.x2 : pc.x2;
 			pc.y2 = my ? m_depth - pc.y2 : pc.y2;
+			// What goes to the left of its line stays on the same side of the
+			// ship or wall: a fin leans the other way, wall detail runs back.
+			if(reversed && pc.kind == "fin")
+				pc.lean = -pc.lean;
+			else if(reversed && (pc.kind == "flank" || pc.kind == "merlons" || pc.kind == "screen"))
+			{
+				std::swap(pc.x, pc.x2);
+				std::swap(pc.y, pc.y2);
+			}
 		}
 	for(PlanStation& st : stations)
 		if(flipped(st.deck))
@@ -1427,6 +1488,13 @@ int TriPlan::Flip(bool foreAft, bool portStarboard, bool upsideDown, int deck)
 			b.yaw = flipYaw(b.yaw);
 		}
 	for(PlanPad& pad : pads)
+		if(flipped(pad.deck))
+		{
+			pad.deck = newDeck(pad.deck);
+			pad.x = foreAft ? m_width - pad.x : pad.x;
+			pad.y = my ? m_depth - pad.y : pad.y;
+		}
+	for(PlanHolo& pad : holos)
 		if(flipped(pad.deck))
 		{
 			pad.deck = newDeck(pad.deck);
@@ -1712,6 +1780,13 @@ int TriPlan::Rotate(bool clockwise, int deck, bool* grew)
 			pad.x = q.x();
 			pad.y = q.y();
 		}
+	for(PlanHolo& pad : holos)
+		if(turned(pad.deck))
+		{
+			const QPointF q = point(pad.x, pad.y);
+			pad.x = q.x();
+			pad.y = q.y();
+		}
 	for(PlanPath& path : paths)
 		if(turned(path.deck))
 		{
@@ -1803,7 +1878,7 @@ QList<QPair<QString, QString> > TriPlan::BuildKinds()
 		{ "lines", "Straight edges and slopes of the hull" },
 		{ "ramps", "Ramps and ladders down from hull doors" }, { "parking", "Vehicle parking and landing spots" },
 		{ "contrails", "Contrail emitters" }, { "weapons", "Weapon emitters" }, { "markings", "Flags and names placed on the plan (older plans)" },
-		{ "stations", "Stations" }, { "berths", "Berths" }, { "pads", "Transporter pads" },
+		{ "stations", "Stations" }, { "berths", "Berths" }, { "pads", "Transporter pads" }, { "holograms", "Hologram tables and pads" },
 		{ "systems", "System volumes and service panels" }, { "paths", "Walk paths" }, { "decals", "Decals, flags and names on the hull" },
 		{ "strokes", "Paint brushed in the 3D view" } };
 }
@@ -1964,6 +2039,7 @@ TriPlan TriPlan::ForBuild() const
 	DropSkipped(plan.stations);
 	DropSkipped(plan.berths);
 	DropSkipped(plan.pads);
+	DropSkipped(plan.holos);
 	DropSkipped(plan.paths);
 	DropSkipped(plan.decals);
 	if(out.contains("decals"))
@@ -2024,6 +2100,11 @@ TriPlan TriPlan::ForBuild() const
 	{
 		plan.pads.clear();
 		plan.autoPads = false;
+	}
+	if(out.contains("holograms"))
+	{
+		plan.holos.clear();
+		plan.holoMap = "none";
 	}
 	if(out.contains("paths"))
 	{
@@ -2275,6 +2356,19 @@ int TriPlan::CellRoom(int deck, int cx, int cy) const
 	return room;
 }
 
+double TriPlan::ClearFeet(int deck) const
+{
+	const double full = deckFeet - floorFeet;
+	if(ceilingFeet <= 0 || ceilingFeet >= full)
+		return full;
+	for(int r = 0; r < rooms.size(); ++r)
+		if(IsOpenToDeckBelowType(rooms.at(r).type))
+			for(int d = qMax(0, deck); d <= deck + 1 && d < m_decks; ++d)
+				if(m_room.at(d).contains(qint16(r)))
+					return full;
+	return ceilingFeet;
+}
+
 void TriPlan::Tidy()
 {
 	for(int d = 0; d < m_decks; ++d)
@@ -2392,6 +2486,9 @@ void TriPlan::Tidy()
 	for(int k = pads.size() - 1; k >= 0; --k)
 		if(RoomAtPoint(pads.at(k).deck, pads.at(k).x, pads.at(k).y) < 0)
 			pads.removeAt(k);
+	for(int k = holos.size() - 1; k >= 0; --k)
+		if(RoomAtPoint(holos.at(k).deck, holos.at(k).x, holos.at(k).y) < 0)
+			holos.removeAt(k);
 	for(int k = paths.size() - 1; k >= 0; --k)
 	{
 		const PlanPath& path = paths.at(k);
@@ -2412,6 +2509,7 @@ QJsonObject TriPlan::ToJson() const
 	// Every setting is written, also when it has its usual value: the plan
 	// then builds the same in a later version whose defaults have changed.
 	root["maneuverDrive"] = maneuverDrive;
+	root["streamline"] = streamline;
 	root["station"] = station;
 	if(!mode.isEmpty())
 		root["mode"] = mode;
@@ -2452,6 +2550,8 @@ QJsonObject TriPlan::ToJson() const
 		root["model"] = m;
 	}
 	root["maxFaces"] = maxFaces;
+	if(ceilingFeet > 0)
+		root["ceilingFeet"] = ceilingFeet;
 	root["windowSill"] = windowSillFeet;
 	root["windowTop"] = windowTopFeet;
 	root["joinWindows"] = joinWindows;
@@ -2477,6 +2577,9 @@ QJsonObject TriPlan::ToJson() const
 	root["directionSigns"] = directionSigns;
 	root["deckPlans"] = deckPlans;
 	root["holoDisplays"] = holoDisplays;
+	root["holoMap"] = holoMap;
+	root["holoNavPlace"] = holoNavPlace;
+	root["holoSensorPlace"] = holoSensorPlace;
 	root["volumeGrid"] = volumeGrid;
 	root["panelLines"] = panelLines;
 	root["ceilingLights"] = ceilingLights;
@@ -2523,6 +2626,12 @@ QJsonObject TriPlan::ToJson() const
 			o["interiorStyle"] = r.interiorStyle;
 		if(!r.shapes.isEmpty())
 			o["shapes"] = r.shapes;
+		if(!r.bridgeLayout.isEmpty())
+		{
+			o["bridgeLayout"] = r.bridgeLayout;
+			o["bridgeFore"] = r.bridgeRx;
+			o["bridgeAcross"] = r.bridgeRy;
+		}
 		if((r.access & 15) != 15)
 		{
 			QJsonArray who;
@@ -2764,6 +2873,16 @@ QJsonObject TriPlan::ToJson() const
 				o["paint"] = pc.paint;
 			if(pc.tint >= 0)
 				o["tint"] = pc.tint;
+			if(pc.trim >= 0)
+				o["trim"] = pc.trim;
+			if(pc.lift != 0)
+				o["lift"] = round3(pc.lift);
+			if(pc.lean != 0)
+				o["lean"] = round3(pc.lean);
+			if(!pc.base.isEmpty())
+				o["base"] = pc.base;
+			if(!pc.weapon.isEmpty())
+				o["weapon"] = pc.weapon;
 			if(pc.split)
 				o["split"] = true;
 			if(pc.skip)
@@ -2836,6 +2955,8 @@ QJsonObject TriPlan::ToJson() const
 			o["bay"] = st.bay;
 		if(st.volume > 0)
 			o["volume"] = double(st.volume);
+		if(st.raised > 0)
+			o["raised"] = qRound(st.raised * 1000) / 1000.0;
 		if(st.skip)
 			o["skip"] = true;
 		stationArray.append(o);
@@ -2868,6 +2989,21 @@ QJsonObject TriPlan::ToJson() const
 	}
 	if(!padArray.isEmpty())
 		root["pads"] = padArray;
+	QJsonArray holoArray;
+	for(const PlanHolo& h : holos)
+	{
+		QJsonObject o;
+		o["deck"] = h.deck;
+		xy(o, h.x, h.y);
+		o["kind"] = h.kind;
+		o["place"] = h.place;
+		o["size"] = h.size;
+		if(h.skip)
+			o["skip"] = true;
+		holoArray.append(o);
+	}
+	if(!holoArray.isEmpty())
+		root["holograms"] = holoArray;
 	QJsonArray pathArray;
 	for(const PlanPath& path : paths)
 	{
@@ -3064,6 +3200,9 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 	plan.templateKey = root["template"].toString(plan.templateKey);
 	plan.ftlDrive = root["ftl"].toString(plan.ftlDrive);
 	plan.maneuverDrive = root["maneuverDrive"].toString() == "rocket" ? "rocket" : "gravity";
+	plan.streamline = root["streamline"].toString("none");
+	if(plan.streamline != "atmospheric" && plan.streamline != "seasurface" && plan.streamline != "submersible")
+		plan.streamline = "none";
 	plan.station = root["station"].toBool(false);
 	plan.mode = root["mode"].toString();
 	if(plan.mode != "fighter" && plan.mode != "building")
@@ -3106,6 +3245,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.model.quarterTurns = ((m["quarterTurns"].toInt(0) % 4) + 4) % 4;
 	}
 	plan.maxFaces = root["maxFaces"].toInt(plan.maxFaces);
+	plan.ceilingFeet = qMax(0.0, root["ceilingFeet"].toDouble(0));
 	plan.windowSillFeet = root["windowSill"].toDouble(plan.windowSillFeet);
 	plan.windowTopFeet = root["windowTop"].toDouble(plan.windowTopFeet);
 	plan.joinWindows = root["joinWindows"].toBool(plan.joinWindows);
@@ -3152,6 +3292,14 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		plan.panelLines = "none";
 	if(plan.holoDisplays != "few" && plan.holoDisplays != "many")
 		plan.holoDisplays = "none";
+	plan.holoMap = root["holoMap"].toString("none");
+	if(plan.holoMap != "nav" && plan.holoMap != "sensors" && plan.holoMap != "both")
+		plan.holoMap = "none";
+	plan.holoNavPlace = root["holoNavPlace"].toString("floor");
+	plan.holoSensorPlace = root["holoSensorPlace"].toString("floor");
+	for(QString* place : { &plan.holoNavPlace, &plan.holoSensorPlace })
+		if(*place != "table" && *place != "floating")
+			*place = "floor";
 	plan.textureCompression = root["textureCompression"].toString("auto");
 	if(!IsTexCompressionKey(plan.textureCompression, true))
 		plan.textureCompression = "auto";
@@ -3199,6 +3347,14 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		r.shapes = o["shapes"].toString();
 		if(r.shapes != "on" && r.shapes != "off")
 			r.shapes.clear();
+		r.bridgeLayout = o["bridgeLayout"].toString();
+		if(!IsBridgeLayout(r.bridgeLayout))
+			r.bridgeLayout.clear();
+		else
+		{
+			r.bridgeRx = qBound(6.0, o["bridgeFore"].toDouble(10), 60.0);
+			r.bridgeRy = qBound(6.0, o["bridgeAcross"].toDouble(10), 60.0);
+		}
 		if(o.contains("access"))
 		{
 			r.access = 0;
@@ -3404,6 +3560,13 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		pc.thick = o["thick"].toDouble();
 		pc.paint = o["paint"].toInt();
 		pc.tint = o.contains("tint") ? o["tint"].toInt() : -1;
+		pc.trim = o.contains("trim") ? o["trim"].toInt() : -1;
+		pc.lift = o["lift"].toDouble();
+		pc.lean = o["lean"].toDouble();
+		pc.base = o["base"].toString();
+		pc.weapon = o["weapon"].toString();
+		if(pc.weapon != "energy" && pc.weapon != "ballistic" && pc.weapon != "launcher")
+			pc.weapon.clear();
 		pc.split = o["split"].toBool();
 		pc.skip = o["skip"].toBool();
 		if(!pc.kind.isEmpty())
@@ -3460,6 +3623,7 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		st.bay = st.type == "firecontrol" ? qMax(0, o["bay"].toInt()) : 0;
 		if(st.type == "firecontrol" || st.type == "engineer")
 			st.volume = quint32(qBound(0.0, o["volume"].toDouble(0), 10000000.0));
+		st.raised = qBound(0.0, o["raised"].toDouble(0), kMostRaised);
 		st.skip = o["skip"].toBool();
 		plan.stations << st;
 	}
@@ -3485,6 +3649,23 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 		pad.y = o["y"].toDouble();
 		pad.skip = o["skip"].toBool();
 		plan.pads << pad;
+	}
+	for(const QJsonValue& v : root["holograms"].toArray())
+	{
+		const QJsonObject o = v.toObject();
+		PlanHolo h;
+		h.deck = o["deck"].toInt();
+		h.x = o["x"].toDouble();
+		h.y = o["y"].toDouble();
+		h.kind = o["kind"].toString("nav");
+		if(h.kind != "sensors" && h.kind != "damage")
+			h.kind = "nav";
+		h.place = o["place"].toString("table");
+		if(h.place != "floor" && h.place != "floating")
+			h.place = "table";
+		h.size = qBound(double(kHoloLeastFeet), o["size"].toDouble(4), 40.0);
+		h.skip = o["skip"].toBool();
+		plan.holos << h;
 	}
 	for(const QJsonValue& v : root["paths"].toArray())
 	{

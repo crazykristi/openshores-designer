@@ -16,6 +16,7 @@
 
 #include "aether.h"
 #include "interior.h"
+#include "pieceparts.h"
 
 namespace {
 
@@ -541,7 +542,7 @@ QPointF Feet(const TriPlan& plan, double x, double y)
 
 const QList<PieceKindInfo>& PieceKinds()
 {
-	static const QList<PieceKindInfo> kinds = {
+	static const QList<PieceKindInfo> kinds = QList<PieceKindInfo>{
 		{ "dome", "Dome (glass)", "full,half,saucer", "solid,lattice",
 				"Glass over the point: a hemisphere (full), half as high (half) or a flat disc (saucer); solid glass or "
 				"glass with iron ribs (lattice). A shell: hollow, so it can stand over a walkway or a plaza. Drag for "
@@ -563,7 +564,7 @@ const QList<PieceKindInfo>& PieceKinds()
 				"A barrel vault of glass over a rectangle, with iron ribs across it and a ridge beam." },
 		{ "strip", "Light strip", "", "",
 				"A thin strip of soft light from one point to another, on the ground (or higher up, with a height)." },
-	};
+	} + PartKinds();
 	return kinds;
 }
 
@@ -589,6 +590,8 @@ QStringList PieceStyles(const QString& kind)
 
 PiecePick PiecePickOf(const PlanPiece& piece)
 {
+	if(IsPartKind(piece.kind))
+		return PartPick(piece);
 	if(piece.kind == "dome" || piece.kind == "spire" || piece.kind == "crystal")
 		return PickRadius;
 	if(piece.kind == "colonnade")
@@ -613,7 +616,9 @@ PlanPiece PieceFilled(const TriPlan& plan, PlanPiece p)
 	if(styles.isEmpty())
 		p.style.clear();
 	const double lenCells = QLineF(p.x, p.y, p.x2, p.y2).length();
-	if(p.kind == "dome")
+	if(IsPartKind(p.kind))
+		FillPart(plan, p);
+	else if(p.kind == "dome")
 	{
 		p.size = Or(p.size, 4);
 		p.thick = Or(p.thick, .35);
@@ -805,6 +810,8 @@ QString PieceProblem(const TriPlan& plan, const PlanPiece& raw)
 		return QString("a %1 has no shape '%2' (%3)").arg(raw.kind).arg(raw.shape).arg(PieceShapes(raw.kind).join(", "));
 	if(!raw.style.isEmpty() && !PieceStyles(raw.kind).contains(raw.style))
 		return QString("a %1 has no style '%2' (%3)").arg(raw.kind).arg(raw.style).arg(PieceStyles(raw.kind).join(", "));
+	if(raw.kind == "screen" && !plan.IsBuilding())
+		return "a media screen is for buildings";
 	const PlanPiece p = PieceFilled(plan, raw);
 	const double len = QLineF(p.x, p.y, p.x2, p.y2).length();
 	switch(PiecePickOf(p))
@@ -814,7 +821,7 @@ QString PieceProblem(const TriPlan& plan, const PlanPiece& raw)
 			return QString("a %1 needs a line of at least half a cell (x,y to x2,y2)").arg(p.kind);
 		break;
 	case PickRect:
-		if(qAbs(p.x2 - p.x) < 1 || qAbs(p.y2 - p.y) < 1)
+		if(qMin(qAbs(p.x2 - p.x), qAbs(p.y2 - p.y)) < (IsPartKind(p.kind) ? .1 : 1))
 			return QString("a %1 needs a rectangle at least a cell each way (x,y to x2,y2)").arg(p.kind);
 		break;
 	default:
@@ -835,7 +842,9 @@ PieceFaces MakePiece(const TriPlan& plan, const PlanPiece& raw, double zBase, in
 	const double cf = plan.cellFeet;
 	const QPointF a = Feet(plan, p.x, p.y), b = Feet(plan, p.x2, p.y2);
 	const AuPoint c(a.x(), a.y(), zBase);
-	if(p.kind == "dome")
+	if(IsPartKind(p.kind))
+		MakePart(pf, plan, p, zBase, lod);
+	else if(p.kind == "dome")
 		MakeDome(pf, p, c, p.size * cf, lod);
 	else if(p.kind == "spire")
 		MakeSpire(pf, c, p.size * cf, p.height, lod);

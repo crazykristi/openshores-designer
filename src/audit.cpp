@@ -286,7 +286,7 @@ SolidMesh::SolidMesh(const AuScTriList& triangles)
 	m_solidity = AuditSolidity(triangles);
 	if(!m_triangles.isEmpty())
 		BuildNode(0, m_triangles.size());
-	if(m_solidity.Closed())
+	if(!m_triangles.isEmpty())
 		FindShells();
 }
 
@@ -329,13 +329,73 @@ void SolidMesh::FindShells()
 	}
 	if(shellOf.size() < 2)
 		return;			// One surface: counted as it always was.
+	if(!m_solidity.Closed())
+	{
+		// A hull with doors and windows cut into it, and closed parts that
+		// stand on it (engines, turrets, blocks), sunk into it a little: each
+		// closed one counts by itself. Counted together, everything under a
+		// block came out as outside the hull (2026-12-27). What is open is one
+		// surface, number 0: a window's glass belongs to the hull round it.
+		QHash<QString, int> edges;
+		for(const Triangle& t : m_triangles)
+		{
+			const QString k[3] = { key(t.a), key(t.b), key(t.c) };
+			for(int e = 0; e < 3; ++e)
+			{
+				const QString& a = k[e];
+				const QString& b = k[(e + 1) % 3];
+				++edges[a < b ? a + "|" + b : b + "|" + a];
+			}
+		}
+		QVector<bool> open(shellOf.size(), false);
+		for(const Triangle& t : m_triangles)
+		{
+			const QString k[3] = { key(t.a), key(t.b), key(t.c) };
+			for(int e = 0; e < 3 && !open[t.shell]; ++e)
+			{
+				const QString& a = k[e];
+				const QString& b = k[(e + 1) % 3];
+				open[t.shell] = edges.value(a < b ? a + "|" + b : b + "|" + a) % 2 != 0;
+			}
+		}
+		QVector<int> number(shellOf.size(), 0);
+		int count = 1;
+		for(int s = 0; s < open.size(); ++s)
+			if(!open[s])
+				number[s] = count++;
+		if(count < 2)
+			return;
+		QVector<double> volume(count, 0.0);
+		for(Triangle& t : m_triangles)
+		{
+			t.shell = number[t.shell];
+			volume[t.shell] += t.a.Dot(t.b.Cross(t.c));
+		}
+		// The biggest is no hollow: the others are if they face the other way.
+		int biggest = 0;
+		for(int s = 1; s < count; ++s)
+			if(qAbs(volume[s]) > qAbs(volume[biggest]))
+				biggest = s;
+		const bool outward = volume[biggest] >= 0;
+		m_facing = outward ? 1 : -1;
+		m_shellSign.resize(count);
+		for(int s = 0; s < count; ++s)
+			m_shellSign[s] = s == 0 || (volume[s] >= 0) == outward ? 1 : -1;
+		return;
+	}
 	// Which way each faces: out (its volume above nothing) or in (a hollow).
 	QVector<double> volume(shellOf.size(), 0.0);
 	for(const Triangle& t : m_triangles)
 		volume[t.shell] += t.a.Dot(t.b.Cross(t.c));
+	// The biggest is never the hollow, whichever way round its faces go.
+	int biggest = 0;
+	for(int s = 1; s < volume.size(); ++s)
+		if(qAbs(volume[s]) > qAbs(volume[biggest]))
+			biggest = s;
+	const bool outward = volume[biggest] >= 0;
 	m_shellSign.resize(shellOf.size());
 	for(int s = 0; s < volume.size(); ++s)
-		m_shellSign[s] = volume[s] >= 0 ? 1 : -1;
+		m_shellSign[s] = (volume[s] >= 0) == outward ? 1 : -1;
 	// A triangle inside another surface is not on the outside of the whole:
 	// a room may reach through it (a part added round a room that pokes out
 	// of the model). Tested a little off it, on its outer side.
@@ -347,7 +407,7 @@ void SolidMesh::FindShells()
 			continue;
 		normal /= len;
 		bool surface = false;
-		t.buried = ShellsContain(t.centroid + normal * (1e-3 * m_shellSign[t.shell]), t.shell, surface) && !surface;
+		t.buried = ShellsContain(t.centroid + normal * (1e-3 * m_shellSign[t.shell] * (outward ? 1 : -1)), t.shell, surface) && !surface;
 	}
 }
 
@@ -472,6 +532,68 @@ int SolidMesh::CountCrossings(const AuPoint& origin, const AuPoint& direction, b
 	return crossings;
 }
 
+// A second opinion for a hull with openings: from inside, the nearest surface
+// in nearly every direction is seen from its back. Counting crossings alone
+// goes wrong in a small ship, where many of the rays leave by the windows
+// (2026-12-27: whole cabins came out as outside the hull).
+bool SolidMesh::FacesOut(const AuPoint& point) const
+{
+	const int count = 48, least = 32;
+	int back = 0, seen = 0;
+	for(int d = 0; d < count; ++d)
+	{
+		// Evenly round the sphere, along no axis.
+		const double z = 1 - (2 * d + 1.0) / count, r = std::sqrt(1 - z * z), a = d * 2.399963 + .37;
+		const AuPoint direction(r * std::cos(a), r * std::sin(a), z);
+		double nearest = 1e30, side = 0;
+		int shell = 0;
+		int stack[64];
+		int top = 0;
+		stack[top++] = 0;
+		while(top > 0)
+		{
+			const Node& node = m_nodes.at(stack[--top]);
+			if(!RayHitsBox(point, direction, node.mn - AuPoint(1e-6, 1e-6, 1e-6), node.mx + AuPoint(1e-6, 1e-6, 1e-6)))
+				continue;
+			if(node.left >= 0 || node.right >= 0)
+			{
+				if(top + 2 <= 64)
+				{
+					stack[top++] = node.left;
+					stack[top++] = node.right;
+				}
+				continue;
+			}
+			for(int i = node.start; i < node.start + node.count; ++i)
+			{
+				const Triangle& t = m_triangles.at(i);
+				const AuPoint e1 = t.b - t.a, e2 = t.c - t.a, h = direction.Cross(e2);
+				const double det = e1.Dot(h);
+				if(std::fabs(det) < 1e-12)
+					continue;
+				const AuPoint from = point - t.a, q = from.Cross(e1);
+				const double u = from.Dot(h) / det, v = direction.Dot(q) / det, along = e2.Dot(q) / det;
+				if(u < 0 || v < 0 || u + v > 1 || along < 1e-6 || along >= nearest)
+					continue;
+				nearest = along;
+				side = e1.Cross(e2).Dot(direction);
+				shell = t.shell;
+			}
+		}
+		if(nearest < 1e29)
+		{
+			// The front of a part that stands on the hull (an engine, a gun),
+			// seen through a window, tells nothing.
+			const bool out = side * m_facing > 0;
+			seen += out || shell == 0 ? 1 : 0;
+			back += out ? 1 : 0;
+		}
+		if(back + count - d - 1 < least)
+			return false;
+	}
+	return back >= least && back >= .8 * seen;
+}
+
 bool SolidMesh::Contains(const AuPoint& point, bool* onSurface) const
 {
 	if(onSurface)
@@ -479,6 +601,29 @@ bool SolidMesh::Contains(const AuPoint& point, bool* onSurface) const
 	if(!HasInside())
 		return false;
 	const bool closed = IsClosed();
+	if(!m_shellSign.isEmpty() && !closed)
+	{
+		// The hull and the closed parts on it; through the hull's openings a
+		// ray may leave, so all seven vote.
+		int votes = 0;
+		bool touched = false;
+		QVector<int> perShell(m_shellSign.size());
+		for(int d = 0; d < 7; ++d)
+		{
+			AuPoint direction(kDirections[d][0], kDirections[d][1], kDirections[d][2]);
+			direction /= direction.Length();
+			perShell.fill(0);
+			bool surface = false;
+			CountCrossings(point, direction, surface, perShell.data());
+			touched = touched || surface;
+			int winding = 0;
+			for(int s = 0; s < perShell.size(); ++s)
+				if(perShell[s] % 2)
+					winding += m_shellSign[s];
+			votes += winding > 0 ? 1 : 0;
+		}
+		return !touched && (votes >= 5 || FacesOut(point));
+	}
 	if(!m_shellSign.isEmpty())
 	{
 		// Several surfaces (overlapping parts): inside any of them, and not in
@@ -978,9 +1123,45 @@ static bool InAnyBox(const QList<QPair<AuPoint, AuPoint> >& boxes, const AuPoint
 	return false;
 }
 
+// A window's pane as one surface: a pane with a thickness has two, and a ray
+// out through both counted as if it had left by a hole (a small ship with
+// broad windows had every room "out of the hull", 2026-12-27).
+static void PaneSurface(const AuScPart* window, AuScTriList& out)
+{
+	AuScFaceList faces;
+	window->Faces(faces);
+	AuScTriList all;
+	faces.Triangles(all);
+	auto at = [](const AuScTri& t, int i) { const AuScPoint& v = t.Vertex(i); return AuPoint(v.x, v.y, v.z); };
+	if(!AuditSolidity(all).Closed())
+	{
+		for(const AuScTri& t : all)
+			out.append(t);
+		return;
+	}
+	AuPoint across;
+	double most = 0;
+	for(const AuScTri& t : all)
+	{
+		const AuPoint n = (at(t, 1) - at(t, 0)).Cross(at(t, 2) - at(t, 0));
+		if(n.Length() > most)
+		{
+			most = n.Length();
+			across = n / most;
+		}
+	}
+	for(const AuScTri& t : all)
+	{
+		const AuPoint n = (at(t, 1) - at(t, 0)).Cross(at(t, 2) - at(t, 0));
+		if(n.Length() > 1e-9 && n.Dot(across) > .5 * n.Length())
+			out.append(t);
+	}
+}
+
 SolidMesh HullSolidOf(const AuScParts& parts)
 {
 	AuScFaceList hullFaces;
+	AuScTriList panes, wholePanes;
 	int openings = 0;
 	for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
 	{
@@ -989,7 +1170,17 @@ SolidMesh HullSolidOf(const AuScParts& parts)
 			continue;
 		if(part->IsDoor() || part->IsWindow())
 			++openings;
-		if((part->IsHullMesh() && part->GroupName() != "Frame") || part->IsWindow())
+		if(part->IsWindow())
+		{
+			PaneSurface(part, panes);
+			AuScFaceList faces;
+			part->Faces(faces);
+			AuScTriList pane;
+			faces.Triangles(pane);
+			for(const AuScTri& t : pane)
+				wholePanes.append(t);
+		}
+		else if(part->IsHullMesh() && part->GroupName() != "Frame")
 		{
 			AuScFaceList faces;
 			part->Faces(faces);
@@ -998,7 +1189,32 @@ SolidMesh HullSolidOf(const AuScParts& parts)
 	}
 	AuScTriList triangles;
 	hullFaces.Triangles(triangles);
+	// Closed or not goes by the whole panes: a single surface has an edge all
+	// round, and by those every point came out as outside (screens then found
+	// no wall on the bridge, 2026-12-27).
+	AuScTriList whole(triangles);
+	for(const AuScTri& t : wholePanes)
+		whole.append(t);
+	for(const AuScTri& t : panes)
+		triangles.append(t);
+	// A great door (a hangar's) shut: most rays from the room behind it would
+	// leave by it, and the room counted as outside the hull. A small door's
+	// are outvoted by the others.
+	for(const QPair<AuPoint, AuPoint>& box : HullDoorBoxes(parts, 0))
+	{
+		const AuPoint lo = box.first, hi = box.second;
+		const bool acrossX = hi.x - lo.x < hi.y - lo.y;
+		const double wide = acrossX ? hi.y - lo.y : hi.x - lo.x, high = hi.z - lo.z;
+		if(wide * high < 600 || high < 5)
+			continue;
+		const double mx = (lo.x + hi.x) / 2, my = (lo.y + hi.y) / 2;
+		const AuPoint a = acrossX ? AuPoint(mx, lo.y, lo.z) : AuPoint(lo.x, my, lo.z), b = acrossX ? AuPoint(mx, hi.y, lo.z) : AuPoint(hi.x, my, lo.z);
+		const AuPoint c(b.x, b.y, hi.z), d(a.x, a.y, hi.z), n = acrossX ? AuPoint(1, 0, 0) : AuPoint(0, 1, 0);
+		triangles.append(AuScTri(AuScPoint(a, 0.f, 0.f, n), AuScPoint(b, 0.f, 0.f, n), AuScPoint(c, 0.f, 0.f, n)));
+		triangles.append(AuScTri(AuScPoint(a, 0.f, 0.f, n), AuScPoint(c, 0.f, 0.f, n), AuScPoint(d, 0.f, 0.f, n)));
+	}
 	SolidMesh hull(triangles);
+	hull.SetSolidity(AuditSolidity(whole));
 	hull.SetOpenings(openings);
 	return hull;
 }

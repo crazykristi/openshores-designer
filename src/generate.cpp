@@ -902,6 +902,9 @@ static const StationTypeEntry kStations[] = {
 	{ "shield",			AuScPart::Part_ConsoleShield,			CID_EnergyShieldModule },
 	{ "transporter",	AuScPart::Part_ConsoleTransporter,		CID_PersonnelTransporterModule },
 	{ "powerrelay",		AuScPart::Part_ConsolePowerRelay,		CID_LifeSupportModule },
+	// A turret's gunner: a desk whose screen and seat the build hands to the
+	// turret (LayoutResult::gunnerParts), so what it is meanwhile does not matter.
+	{ "gunner",			AuScPart::Part_ConsoleSensor,			CID_Invalid },
 };
 
 QList<QPair<QString, QString> > FtlDriveChoices()
@@ -914,6 +917,27 @@ QList<QPair<QString, QString> > FtlDriveChoices()
 		<< qMakePair(QString("wormhole-pn"), QString("Wormhole PN (positive, negative)"))
 		<< qMakePair(QString("wormhole-pnn"), QString("Wormhole PNN (intergalactic)"));
 	return out;
+}
+
+QList<QPair<QString, QString> > HullTypeChoices()
+{
+	// As the game's designer offers them (it leaves out Subterranean).
+	return { qMakePair(QString("none"), QString("Unstreamlined")), qMakePair(QString("atmospheric"), QString("Atmospheric")),
+			qMakePair(QString("seasurface"), QString("Sea Surface")), qMakePair(QString("submersible"), QString("Submersible")) };
+}
+
+STREAMLINE HullTypeStreamline(const QString& key)
+{
+	return key == "atmospheric" ? SLINE_Atmospheric : key == "seasurface" ? SLINE_SeaSurface
+			: key == "submersible" ? SLINE_Submersible : SLINE_None;
+}
+
+QString HullTypeKey(STREAMLINE streamline)
+{
+	for(const QPair<QString, QString>& c : HullTypeChoices())
+		if(HullTypeStreamline(c.first) == streamline)
+			return c.first;
+	return "none";
 }
 
 COMMODITYID FtlDriveModule(const QString& key)
@@ -1421,6 +1445,9 @@ static void AllocateVolumes(AuScDesign& design, const Brief& brief, const QList<
 			{ &modules.capacitor,		qMax(1u, capacitorVolume) },
 			{ &modules.fuel,			qMax(1u, hullVolume / 20) },
 			{ &modules.lifeSupport,	qMax(1u, lifeSupportMin) },
+			// A sensor station on a ship whose template has no sensors (one with
+			// weapon bays asked for): enough to aim them.
+			{ &modules.sensors,		brief.modules.sensors <= 0 && placedStationTypes.contains("sensor") ? qMax(1u, hullVolume / 100) : 0u },
 			// Some cargo space on every ship, whatever its template (the user,
 			// 2026-11-07): 2 percent of the hull.
 			{ &modules.hold,			qMax(1u, hullVolume / SHIPGEN_HOLD_MIN_SHARE) },
@@ -1849,6 +1876,34 @@ static DeskLayout MakeDeskLayout(const PlacedRoom& room, int crewCount, bool wan
 		layout.hasCaptain = true;
 	}
 	return layout;
+}
+
+BridgeSeats LayOutBridge(const QRectF& box, int crew, bool captain, const QList<QRectF>& keepOut)
+{
+	PlacedRoom room;
+	room.min = AuPoint(box.left(), box.top(), 0);
+	room.max = AuPoint(box.right(), box.bottom(), 8);
+	LayoutOptions opts;
+	for(const QRectF& r : keepOut)
+		opts.stationKeepOut << qMakePair(AuPoint(r.left(), r.top(), 0), AuPoint(r.right(), r.bottom(), 8));
+	const DeskLayout desks = MakeDeskLayout(room, crew, captain, opts);
+	auto seat = [](const DeskSpot& d) {
+		BridgeSeat s;
+		s.x = d.x;
+		s.y = d.y;
+		s.yaw = d.yaw;
+		return s;
+	};
+	BridgeSeats out;
+	out.hasCaptain = desks.hasCaptain;
+	out.captain = seat(desks.captain);
+	out.captainBehind = desks.hasCaptain;
+	for(const DeskSpot& d : desks.crew)
+	{
+		out.crew << seat(d);
+		out.captainBehind = out.captainBehind && desks.captain.y < d.y;
+	}
+	return out;
 }
 
 // Pads for each transporter: 3 x 3 ft slabs on the floor of its room, drawn
@@ -2391,7 +2446,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				module = drive;
 		}
 		const AuScPart::PART_TYPE deskType = DeskStationType(partType);
-		const bool desk = deskType != partType && (f.seat == "desk" || (f.seat.isEmpty() && IsDeskBridgeStyle(opts.bridgeStyle)));
+		const bool desk = deskType != partType && (f.type == "gunner" || f.seat == "desk" || (f.seat.isEmpty() && IsDeskBridgeStyle(opts.bridgeStyle)));
 		quint16 partId = 0;
 		if(desk)
 		{
@@ -2435,6 +2490,14 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 			result.warnings << QString("the '%1' station placed in '%2' was not taken by the engine.").arg(f.type, f.room);
 			continue;
 		}
+		if(f.type == "gunner")
+		{
+			result.gunnerParts << partId;
+			for(const PlacedRoom& r : result.rooms)
+				if(r.label == f.room)
+					chairSpots[QString("%1,%2,%3").arg(r.min.x).arg(r.min.y).arg(r.min.z)] << QRectF(f.floor.x - 3, f.floor.y - 3, 6, 6);
+			continue;		// The turret's, not a crew station.
+		}
 		const AuScPart* added = design.Parts().value(partId);
 		if(added && added->ModuleSystem() == SYS_FTLDrive && added->Module() != CID_Invalid)
 			ftlParts << partId;
@@ -2449,7 +2512,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				|| (added->ModuleSystem() == SYS_FTLDrive && added->Module() != CID_Invalid)))
 			result.partVolumes.insert(partId, f.volume);
 		placedStationTypes.insert(f.type);
-		if(partType != AuScPart::Part_ConsoleCommand)
+		if(partType != AuScPart::Part_ConsoleCommand && f.type != "gunner")		// (A gunner's is a troop's berth.)
 			++crewStations;
 		++result.stationsPlaced;
 		fixedLeft[f.type] += 1;
@@ -2877,12 +2940,13 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 	if(opts.placeBerths)
 	{
 		struct BerthGroup { const char* key; int count; };
-		// The crew berths come first so that there is always a berth for
+		// The captain and the officers first, in their own cabins, or the crew
+		// would fill those; then the crew, so that there is always a berth for
 		// every crew station. Those placed by hand count.
 		BerthGroup groups[] = {
-			{ "crew", qMax(brief.berths.crew, crewStations) - fixedBerths.value("crew") },
 			{ "capt", brief.berths.capt - fixedBerths.value("capt") },
 			{ "officer", brief.berths.officer - fixedBerths.value("officer") },
+			{ "crew", qMax(brief.berths.crew, crewStations) - fixedBerths.value("crew") },
 			{ "passenger", brief.berths.passenger - fixedBerths.value("passenger") },
 			{ "troop", brief.berths.troop - fixedBerths.value("troop") },
 		};
@@ -2890,6 +2954,30 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 		QMap<int, int> berthCount;
 		QStringList preferTypes;
 		preferTypes << "crew" << "passenger" << "bridge" << "lab" << "cargo" << "holds";
+		// How well a room suits a kind of berth, 0 the best. A plan's rooms go
+		// by the game's names (Crew Cabin, Stateroom): none of them was ever
+		// taken for quarters, and the berths went to the biggest room there
+		// was, a vehicle bay (2026-12-27).
+		auto suits = [&preferTypes](const QString& kind, const QString& type) {
+			auto has = [&type](std::initializer_list<const char*> words) {
+				for(const char* w : words)
+					if(type.contains(QLatin1String(w), Qt::CaseInsensitive))
+						return true;
+				return false;
+			};
+			if((kind == "capt" && has({ "Stateroom", "Captain" })) || (kind == "officer" && has({ "Officer" }))
+					|| (kind == "crew" && has({ "Crew" })) || (kind == "passenger" && has({ "Passenger" }))
+					|| (kind == "troop" && has({ "Barracks", "Troop" })))
+				return 0;
+			if(preferTypes.contains(type))
+				return 1;
+			if(has({ "Cabin", "Quarters", "Stateroom", "Barracks", "Suite", "Dorm", "Bedroom", "Berth" }))
+				return 1;
+			if(has({ "Bay", "Hall", "Hangar", "Hold", "Engine", "Corridor", "Lobby", "Bridge", "Transporter", "Airlock" }) && !has({ "Sick" }))
+				return 3;
+			return 2;
+		};
+		QSet<int> oneMore;
 		for(const BerthGroup& g : groups)
 		{
 			if(g.count <= 0)
@@ -2903,8 +2991,25 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				// are preferred, but any room will do.
 				int targetIndex = -1;
 				int bestFree = 0;
-				for(int pass = 0; pass < 2 && bestFree <= 0; ++pass)
+				bool between = false;
+				for(int pass = 0; pass < 4 && bestFree <= 0; ++pass)
 				{
+					// With the quarters full, a gunner's in the middle of the
+					// others of a cabin, one a cabin, before one in a hall, in a
+					// bay or on the bridge.
+					if(pass == 2 && QString(g.key) == "troop")
+						for(int ri = 0; ri < result.rooms.size() && targetIndex < 0; ++ri)
+						{
+							const PlacedRoom& r = result.rooms[ri];
+							if(suits(g.key, r.type) <= 1 && !oneMore.contains(ri) && r.max.x - r.min.x >= 10 && r.max.y - r.min.y >= 10
+									&& !r.type.contains("Bridge", Qt::CaseInsensitive))
+							{
+								targetIndex = ri;
+								between = true;
+							}
+						}
+					if(between)
+						break;
 					for(int ri = 0; ri < result.rooms.size(); ++ri)
 					{
 						const PlacedRoom& r = result.rooms[ri];
@@ -2913,7 +3018,7 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 						const int free = columns * rows - berthCount.value(ri);
 						if(free <= 0)
 							continue;
-						if(pass == 0 && !preferTypes.contains(r.type))
+						if(suits(g.key, r.type) != pass)
 							continue;
 						if(free > bestFree)
 						{
@@ -2943,13 +3048,20 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				const int index = berthCount.value(targetIndex);
 				double bx = target.min.x + 3 + (index % columns) * 4;
 				double by = target.max.y - 3 - (index / columns) * 4;
+				if(between)
+				{
+					oneMore.insert(targetIndex);
+					bx = target.min.x + 5;
+					by = target.max.y - 5;
+				}
 				// Not on a berth placed by hand.
 				bool onFixed = false;
 				for(const LayoutOptions::FixedBerth& f : opts.fixedBerths)
 					onFixed = onFixed || (fabs(f.floor.x - bx) < 3 && fabs(f.floor.y - by) < 3 && fabs(f.floor.z - target.min.z) < 3);
 				if(onFixed)
 				{
-					berthCount[targetIndex] = index + 1;
+					if(!between)
+						berthCount[targetIndex] = index + 1;
 					--i;
 					delete berth;
 					continue;
@@ -2959,7 +3071,8 @@ static void FurnishLayout(AuScDesign& design, const Brief& brief, const HullAnal
 				{
 					design.Parts().AddPart(*berth);
 					++result.berthsPlaced;
-					berthCount[targetIndex] = index + 1;
+					if(!between)
+						berthCount[targetIndex] = index + 1;
 				}
 				delete berth;
 			}

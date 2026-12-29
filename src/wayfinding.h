@@ -10,9 +10,9 @@
 //   a plan of the deck turned so that the way the reader faces is up, with
 //     a glowing marker where they stand.
 // The lettering is our own pixel font (no system fonts, so the command line
-// and Windows builds draw the same). Every picture is one atlas image in one
-// free texture slot, as the console pictures are; identical deck plans share
-// one picture.
+// and Windows builds draw the same). The pictures are on pages of at most 256
+// pixels, the most client 2.0.9.1 keeps sharp, one free texture slot each;
+// identical pictures and parts of them are kept once.
 //
 // Holographic displays (#28, TriPlan::holoDisplays): see-through, glowing
 // planes high on the bridge walls, the fore wall first, each over a glowing
@@ -24,6 +24,7 @@
 #define SHIPGEN_WAYFINDING_H
 
 #include <QImage>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <functional>
@@ -38,20 +39,22 @@ struct WayfindingResult
 	int			plans = 0;			// Deck plans placed.
 	int			pictures = 0;		// Distinct deck plan pictures.
 	int			holoPlanes = 0;		// Holographic displays on the bridges (#28).
+	int			holoPads = 0;		// Hologram pads on the bridges' floors (TriPlan::holoMap).
 	int			labels = 0;			// Signs with words of the plan's own (TriPlan::labels).
-	QImage		atlas;				// For the slot; null when nothing was placed.
+	QList<QImage> pages;			// The pictures, one page a slot, in the slots' order; none when nothing was placed.
+	double		scale = 1;			// The pictures' size against full, less when the slots were too few.
 	QStringList	notes;
 };
 
 // Adds the panels as interior meshes. Plan space (feet, the plan's own
 // axes) goes to the design by turn.Project(p) + shift, as the build's other
-// interior parts do. 'slot' is the free texture slot the faces use; the
-// caller puts the atlas there. 'standAt' gives the plan-space height where
+// interior parts do. 'slotsFree' are the texture slots the faces may
+// use, 'side' a page's size; the caller puts the pages there. 'standAt' gives the plan-space height where
 // people stand outdoors on a deck at plan point x, y (feet), for the signs of
 // the plan's own that stand on posts outside every room (PlanLabel::face);
 // without it the deck's floor is taken.
 WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
-		int slot, const std::function<double(int, double, double)>& standAt = nullptr);
+		const QList<int>& slotsFree, int side, const std::function<double(int, double, double)>& standAt = nullptr);
 
 // The atlas name in the palette.
 const char* WayfindingImageName();		// "wayfinding-1.png".

@@ -59,7 +59,7 @@ for f in "$DESIGNS"/*.soh "$DESIGNS"/*.SoH; do
 done
 
 TEMPLATES=(military_frigate cargo_hauler science_lab colony_transport patrol_cutter shuttle)
-BUILDING_TEMPLATES=(office_block residential barracks command_post weapons_base shield_base warehouse factory biodome power_plant farm park street_light sea_platform ground_platform aerial_platform)
+BUILDING_TEMPLATES=(office_block shop grocery cantina bank hotel residential barracks command_post weapons_base shield_base warehouse factory biodome power_plant farm park street_light sea_platform ground_platform aerial_platform)
 
 pass=0
 fail=0
@@ -865,9 +865,9 @@ if "$SHIPGEN" plan-example "$WORK/plan/example.json" > /dev/null 2>&1 &&
 	missing=$(python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-keys = ("maneuverDrive station fireControlModule maxFaces windowSill windowTop joinWindows wallTexture floorTexture "
+keys = ("maneuverDrive station streamline fireControlModule maxFaces windowSill windowTop joinWindows wallTexture floorTexture "
         "ceilingTexture doorTexture flatWindows windowStyle hullWindowGlass windowLining roofsWalkable bridgeStyle "
-        "deskStanding consoleHolo statusDisplays directionSigns deckPlans holoDisplays volumeGrid panelLines "
+        "deskStanding consoleHolo statusDisplays directionSigns deckPlans holoDisplays holoMap holoNavPlace holoSensorPlace volumeGrid panelLines "
         "ceilingLights lightColour lightStrength lightRoomsDim interiorStyle interiorShapes textureCompression textureMaxSide "
         "deskHeight canopyInside pilotEye handModules statsQuality hullDoorExit hullStyle slopedDecks smoothing panels").split()
 print(" ".join(k for k in keys if k not in d))' "$WORK/plan/saved1.json" 2>&1)
@@ -979,11 +979,11 @@ PY
 		"$SHIPGEN" build-plan "$WORK/plan/doorplain.json" --out "$WORK/plan/doorplain.SoH" > "$WORK/plan/doorplain.txt" 2>&1
 		if [ -n "$doorSlot" ] && [ -n "$roomDoor" ] &&
 				grep -q 'Door pictures (texture slot [0-9]*): .*between rooms, .*through the hull, .*round hatches' "$WORK/plan/walk-up.txt" &&
-				"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 | grep -q "^slot $doorSlot " &&
+				"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 | qgrep  "^slot $doorSlot " &&
 				"$SHIPGEN" tris "$WORK/plan/walk-up.SoH" "$roomDoor" 0 --uv 2>&1 | head -1 |
 					awk '{ n = split($0, a, "|"); for(i = 2; i <= n; i++){ split(a[i], b, /[ )]+/); if(b[2] > .26 || b[3] < .24) bad = 1 } exit bad }' &&
 				grep -q '"doorTexture": -2' "$WORK/plan/doorplain.json" && ! grep -q 'Door pictures' "$WORK/plan/doorplain.txt" &&
-				! "$SHIPGEN" faces "$WORK/plan/doorplain.SoH" 2>&1 | grep -q 'doors-1.png' && grep -q 'Errors (0)' "$WORK/plan/doorplain.txt"; then
+				! "$SHIPGEN" faces "$WORK/plan/doorplain.SoH" 2>&1 | qgrep  'doors-1.png' && grep -q 'Errors (0)' "$WORK/plan/doorplain.txt"; then
 			pass=$((pass+1))
 			echo "  ok    door pictures: room doors, a hull door and a round hatch from one image; plain doors without"
 			check "door pictures" "$WORK/plan/walk-up.SoH"
@@ -1498,7 +1498,7 @@ MCP
 	done
 	"$SHIPGEN" plan-tool "$SP/raw.json" get_plan > "$SP/raw-plan.txt" 2>&1
 	blue_raw="$(grep '"My blue"' "$SP/raw-plan.txt" | grep -o 'on [0-9]* hull' )"
-	"$SHIPGEN" generate-plan "$SP/ship.json" --kind ship --style cruiser --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
+	"$SHIPGEN" generate-plan "$SP/ship.json" --kind ship --style cruiser --seed 3 --tries 1 --builds 0 --no-turrets > /dev/null 2>&1
 	shipsum="$(sha256sum "$SP/ship.json" | cut -d' ' -f1)"
 	# (Changed only on purpose: the ship's paint is the one tried in the game.)
 	if [ -n "$blue_raw" ] &&
@@ -1510,7 +1510,7 @@ MCP
 			qgrep '"My blue".* on 0 hull' "$SP/all-plan.txt" &&
 			qgrep 'Painted [0-9]* hull triangle(s):' "$SP/unpainted.txt" &&
 			[ "$(grep '"My blue"' "$SP/unpainted-plan.txt" | grep -o 'on [0-9]* hull')" = "$blue_raw" ] &&
-			[ "$shipsum" = "551231fa01c7c016eeb29f77f6f953f14ffd7f85e2d17560847484afc7244678" ]; then
+			[ "$shipsum" = "8ab07092a5db3ccbc0cc12e8d7ed0b9f7fd12d9300a5b8539213ef73038e81e4" ]; then
 		pass=$((pass+1))
 		echo "  ok    apply_style: palette only, all, only the unpainted (hand paint kept), generated ship unchanged"
 	else
@@ -2145,6 +2145,146 @@ sys.exit(0 if b and s[0] < .01 and s[1] <= 12 and s[2] <= 12 else 1)" "$WORK/pla
 		grep -E 'Errors|Warning|Pieces|piece' "$WORK/plan/pieces.txt"; cat "$WORK/plan/pieces-bad.txt"
 		grep -E 'positive|wrong way [1-9]' "$WORK/plan/pieces.facing" | head -5
 	fi
+	# The parts (#11, #12; pieceparts.h): every kind and shape is a hull part
+	# wound the game's way, keeps its lift, lean, base and second paint in the
+	# plan, and stands on a roof or at a deck's level.
+	PP="$WORK/plan/parts.json"
+	"$SHIPGEN" plan-tool "$PP" new_plan '{"kind":"ship","sizeX":60,"sizeY":40,"decks":1}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PP" draw_hull '{"deck":1,"x":2,"y":2,"sizeX":56,"sizeY":36}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PP" add_piece '{"kind":"fin","deck":1,"x":20,"y":30,"x2":12,"y2":30,"height":30,"size":3,"lean":-90,"lift":5,"base":"deck","trim":0,"style":"tipped"}' > "$WORK/plan/parts-add.txt" 2>&1
+	"$SHIPGEN" plan-tool "$PP" add_piece '{"kind":"turret","deck":1,"x":5,"y":5,"base":"nowhere"}' > "$WORK/plan/parts-bad.txt" 2>&1
+	python3 - "$PP" <<'PARTS'
+import json, sys
+p = json.load(open(sys.argv[1]))
+kinds = {"engine": "pod nozzle block warp", "turret": "single twin triple pdc missile", "fin": "", "vane": "swept square",
+	"block": "plain wedge stepped bridge", "mast": "mast dish radome array", "detail": "machinery plates vents",
+	"stack": "chimney cooling silo tank drum reactor dome needle ogive", "rotor": "", "panel": "", "tube": "pipe barrel truss",
+	"hoop": "round flat", "flank": "ribs plates trench windows cornice", "merlons": "square swallow"}
+i = 0
+for kind, shapes in kinds.items():
+	for shape in shapes.split() or [""]:
+		x, y = 5 + i % 9 * 6, 5 + i // 9 * 7
+		o = {"deck": 0, "kind": kind, "x": x, "y": y, "base": "roof", "size": 1, "lift": .5}
+		if shape:
+			o["shape"] = shape
+		if kind not in ("turret", "mast", "stack", "rotor", "panel", "hoop"):
+			o.update(x2=x + 3, y2=y if kind in ("engine", "fin", "vane", "tube", "flank", "merlons") else y + 2)
+		p["pieces"].append(o)
+		i += 1
+p["maxFaces"] = 60000
+json.dump(p, open(sys.argv[1], "w"))
+PARTS
+	"$SHIPGEN" build-plan "$PP" --out "$WORK/plan/parts.SoH" > "$WORK/plan/parts.txt" 2>&1
+	"$SHIPGEN" facing-check "$WORK/plan/parts.SoH" > "$WORK/plan/parts.facing" 2>&1
+	if grep -qE '^Pieces *: 47 ' "$WORK/plan/parts.txt" && ! grep -q 'left out:' "$WORK/plan/parts.txt" &&
+			grep -q 'base is stand, roof or deck' "$WORK/plan/parts-bad.txt" &&
+			[ "$(grep -c 'signed volume.*(negative' "$WORK/plan/parts.facing")" -ge 47 ] && ! grep -q 'signed volume.*(positive' "$WORK/plan/parts.facing" &&
+			! grep -qE 'wound the wrong way [1-9]' "$WORK/plan/parts.facing" &&
+			python3 -c "import json,sys; q=json.load(open(sys.argv[1]))['pieces'][0]; sys.exit(0 if (q['lean'], q['lift'], q['base'], q['trim']) == (-90, 5, 'deck', 0) else 1)" "$PP"; then
+		pass=$((pass+1))
+		echo "  ok    parts: engines, turrets, fins, blocks, masts, stacks, rings and wall detail as hull parts"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  parts (engines, turrets, fins, masts, stacks ...)"
+		grep -E 'Errors|left out|Pieces' "$WORK/plan/parts.txt"; cat "$WORK/plan/parts-bad.txt"
+		grep -E 'positive|wrong way [1-9]' "$WORK/plan/parts.facing" | head -5
+	fi
+	# The generator fits its designs with them: the same ones for a seed, the
+	# same on both sides of a ship, none refused, no error.
+	partsok=1
+	for style in cruiser saucer lance spaceplane; do
+		"$SHIPGEN" generate-plan "$WORK/plan/fit-$style.json" --kind ship --style $style --seed 2 --tries 1 --builds 0 > /dev/null 2>&1
+		"$SHIPGEN" build-plan "$WORK/plan/fit-$style.json" --out "$WORK/plan/fit-$style.SoH" > "$WORK/plan/fit-$style.txt" 2>&1
+		grep -q '^Errors (0):' "$WORK/plan/fit-$style.txt" && ! grep -q 'left out:' "$WORK/plan/fit-$style.txt" &&
+			python3 -c "
+import json, sys
+q = json.load(open(sys.argv[1]))['pieces']
+kinds = {x['kind'] for x in q}
+e = [x for x in q if x['kind'] == 'engine']
+ys = [x['y'] for x in e]
+mid = (min(ys) + max(ys)) / 2
+sys.exit(0 if 'engine' in kinds and len(q) > 8 and all(any(abs(2 * mid - y - z) < .01 for z in ys) for y in ys) else 1)" "$WORK/plan/fit-$style.json" ||
+			{ partsok=0; echo "        $style"; }
+	done
+	"$SHIPGEN" generate-plan "$WORK/plan/fit-again.json" --kind ship --style cruiser --seed 2 --tries 1 --builds 0 > /dev/null 2>&1
+	python3 -c "import json,sys; a,b=[json.load(open(f))['pieces'] for f in sys.argv[1:]]; sys.exit(0 if a==b else 1)" "$WORK/plan/fit-cruiser.json" "$WORK/plan/fit-again.json" || partsok=0
+	if [ "$partsok" = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated ships are fitted with parts: the same for a seed, engines alike on both sides"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated ships' parts"
+	fi
+	# Mirrored, a leaning fin still leans away from the ship and wall detail
+	# still stands out of its wall: each part of the mirrored plan is where
+	# the mirror image of the first one's is.
+	PM="$WORK/plan/mirror"
+	"$SHIPGEN" plan-tool "$PM.json" new_plan '{"kind":"ship","sizeX":60,"sizeY":40,"decks":1}' --new > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PM.json" draw_hull '{"deck":1,"x":10,"y":10,"sizeX":40,"sizeY":20}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PM.json" add_piece '{"kind":"fin","deck":1,"x":30,"y":30,"x2":20,"y2":30,"height":30,"size":3,"lean":-70,"lift":5,"base":"deck"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$PM.json" add_piece '{"kind":"flank","shape":"ribs","deck":1,"x":45,"y":30,"x2":35,"y2":30,"base":"deck"}' > /dev/null 2>&1
+	"$SHIPGEN" build-plan "$PM.json" --out "$PM.SoH" > /dev/null 2>&1
+	mirrored=1
+	for way in mirror fore-aft; do
+		"$SHIPGEN" plan-flip "$PM.json" "$PM-$way.json" --$way > /dev/null 2>&1
+		"$SHIPGEN" build-plan "$PM-$way.json" --out "$PM-$way.SoH" > /dev/null 2>&1
+		python3 - "$way" <("$SHIPGEN" parts "$PM.SoH" 2>/dev/null) <("$SHIPGEN" parts "$PM-$way.SoH" 2>/dev/null) <<'MIRROR' || mirrored=0
+import re, sys
+def boxes(f):
+    r = []
+    for l in open(f):
+        m = re.search(r' Hull .*\[Piece\].* x (-?[\d.]+)\.\.(-?[\d.]+)  y (-?[\d.]+)\.\.(-?[\d.]+)', l)
+        if m:
+            r.append([float(v) for v in m.groups()])
+    return r
+way, a, b = sys.argv[1], boxes(sys.argv[2]), boxes(sys.argv[3])
+i = 0 if way == 'mirror' else 2		# The game's x is across, y along.
+for q in a:
+    q[i], q[i + 1] = -q[i + 1], -q[i]
+assert len(a) == len(b) >= 2, (len(a), len(b))
+for q in a:
+    assert any(all(abs(u - v) < .35 for u, v in zip(q, w)) for w in b), (q, b)
+MIRROR
+	done
+	if [ $mirrored = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    parts of a mirrored plan are the mirror image: fins lean out, wall detail stands out"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  parts of a mirrored plan"
+	fi
+	# The Generate window's simplified preview (sketch.h): the hull, parts and
+	# paint without the rooms, the same size and main colour as the whole
+	# plan's; quick for a very big design; and the window itself opens.
+	SK="$WORK/plan/sketch"
+	mkdir -p "$SK"
+	sketched=1
+	for what in ship:cruiser ship:saucer building:modern; do
+		kind="${what%:*}"; style="${what#*:}"
+		"$SHIPGEN" generate-plan --sketch "$SK/$style.png" --kind $kind --style $style --seed 2 > "$SK/$style.txt" 2>&1 || sketched=0
+		"$SHIPGEN" generate-plan "$SK/$style.json" --kind $kind --style $style --seed 2 --tries 1 --builds 0 > /dev/null 2>&1
+		"$SHIPGEN" plan-sketch "$SK/$style.json" "$SK/$style-plan.png" > "$SK/$style-plan.txt" 2>&1 || sketched=0
+		# (A turret more or less by where the bridge is: its share may differ a little.)
+		[ -s "$SK/$style.png" ] && python3 - "$SK/$style.txt" "$SK/$style-plan.txt" <<'PY' || sketched=0
+import re, sys
+a, b = [re.search(r': (.+), \d+ faces\n\s*(#\w+)\s+(\d+) % (.*)', open(f).read()).groups() for f in sys.argv[1:]]
+assert a[:2] == b[:2] and a[3] == b[3] and abs(int(a[2]) - int(b[2])) <= 2, (a, b)
+PY
+	done
+	timeout 60 "$SHIPGEN" generate-plan --sketch "$SK/big.png" --kind building --style modern --length 3000 > /dev/null 2>&1 || sketched=0
+	"$SHIPGEN" generate-plan --sketch "$SK/none.png" --kind ship --style nosuch > /dev/null 2>&1 && sketched=0
+	if [ -x "$SHIPGEN_DESIGNER" ]; then
+		QT_QPA_PLATFORM=offscreen timeout 60 "$SHIPGEN_DESIGNER" --tool generate --glass ship,saucer,3 --screenshot "$SK/window.png" > /dev/null 2>&1
+		[ -s "$SK/window.png" ] || sketched=0
+	fi
+	if [ $sketched = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    the Generate window's simplified preview has the size and colours of the plan it stands for"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  the simplified preview of a generated design"
+		head -3 "$SK"/*.txt
+	fi
 	# An arch snapped to a door (#24): it spans the doorway, wide doors too, the
 	# plan keeps what it needs; no door near means no arch; a split piece has a
 	# hull part for each solid; a sign on a post outdoors (a hull part, wound as
@@ -2220,7 +2360,8 @@ PY
 	zigParts="$("$SHIPGEN" parts "$WORK/plan/zigzag.SoH" 2>&1 | grep ' Window ' | grep ' 4 tris')"
 	flatCount="$(sed -n 's/^Windows *: //p' "$WORK/plan/zigzag.txt")"
 	teethParts="$(sed -n 's/^Windows *: //p' "$WORK/plan/zigzag-teeth.txt")"
-	zigView="$(python3 - "$SHIPGEN" "$WORK/plan/zigzag.SoH" "$zigParts" <<'PY'
+	# (Not inside the $( ): the Mac's bash 3.2 loses its place at the quotes.)
+	cat > "$WORK/plan/zigview.py" <<'PY'
 import re, subprocess, sys
 m = re.search(r'x (-?[\d.]+)\.\.(-?[\d.]+)\s+y (-?[\d.]+)\.\.(-?[\d.]+)\s+z (-?[\d.]+)\.\.(-?[\d.]+)', sys.argv[3])
 x0, x1, y0, y1, z0, z1 = map(float, m.groups())
@@ -2239,7 +2380,7 @@ for f in (.2, .5, .8):
         ok = False
 print('yes' if ok else 'no')
 PY
-)"
+	zigView="$(python3 "$WORK/plan/zigview.py" "$SHIPGEN" "$WORK/plan/zigzag.SoH" "$zigParts")"
 	if [ "$(echo "$zigParts" | wc -l)" = 1 ] && [ "$teethParts" -gt "$flatCount" ] && [ "$zigView" = yes ] &&
 			! grep -q 'could not be cut' "$WORK/plan/zigzag.txt"; then
 		pass=$((pass+1))
@@ -2334,7 +2475,7 @@ PY
 	fi
 	"$SHIPGEN" plan-flip "$WORK/plan/sky.json" "$WORK/plan/once.json" --upside-down > /dev/null 2>&1
 	"$SHIPGEN" plan-flip "$WORK/plan/once.json" "$WORK/plan/twice.json" --upside-down > /dev/null 2>&1
-	if grep -q '"floor"' "$WORK/plan/once.json" && ! grep -q '"floor"' "$WORK/plan/twice.json" && grep -q '"skylights"' "$WORK/plan/twice.json"; then
+	if grep -q '"floor": true' "$WORK/plan/once.json" && ! grep -q '"floor": true' "$WORK/plan/twice.json" && grep -q '"skylights"' "$WORK/plan/twice.json"; then
 		pass=$((pass+1))
 		echo "  ok    a ceiling window turned upside down is a floor window, and back"
 	else
@@ -3706,7 +3847,8 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	# ship's to places on other decks, and branching halls get hanging ones.
 	"$SHIPGEN" generate-plan "$WORK/way/bld.json" --kind building --seed 4 --tries 1 --builds 0 > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/bld.json" --out "$WORK/way/bld.SoH" > "$WORK/way/bld-build.txt" 2>&1
-	SHIPGEN_SAVE_WAYFINDING="$WORK/way/ship-atlas.png" "$SHIPGEN" build-plan "$WORK/way/ship.json" --out "$WORK/way/ship.SoH" > "$WORK/way/ship-build.txt" 2>&1
+	"$SHIPGEN" generate-plan "$WORK/way/branch.json" --kind ship --seed 9 --tries 1 --builds 0 > /dev/null 2>&1
+	SHIPGEN_SAVE_WAYFINDING="$WORK/way/ship-atlas.png" "$SHIPGEN" build-plan "$WORK/way/branch.json" --out "$WORK/way/ship.SoH" > "$WORK/way/ship-build.txt" 2>&1
 	"$SHIPGEN" faces "$WORK/way/ship.SoH" > "$WORK/way/ship-faces.txt" 2>&1
 	"$SHIPGEN" generate-plan "$WORK/way/none.json" --kind ship --seed 5 --tries 1 --builds 0 --no-signs > /dev/null 2>&1
 	if grep -qE 'Wayfinding \(texture slot [0-9]+\): [1-9][0-9]* direction sign' "$WORK/way/bld-build.txt" &&
@@ -3721,16 +3863,18 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		grep -hE 'Wayfinding|Errors' "$WORK/way/bld-build.txt" "$WORK/way/ship-build.txt" | head -4
 	fi
 	# Holographic displays (#28): a holographic bridge gets them from the
-	# generator; "many" puts five on the bridge walls, see-through and lit,
+	# generator; "many" puts six on the bridge walls, see-through and lit,
 	# each over an emitter bar.
 	"$SHIPGEN" generate-plan "$WORK/way/holo.json" --kind ship --seed 5 --tries 1 --builds 0 --console holographic > /dev/null 2>&1
-	sed -e 's|"holoDisplays": "few"|"holoDisplays": "many"|' "$WORK/way/holo.json" > "$WORK/way/holo-many.json" 2>/dev/null
+	sed -e 's|"holoDisplays": "few"|"holoDisplays": "many"|' -e 's|"holoMap": "none"|"holoMap": "both"|' "$WORK/way/holo.json" > "$WORK/way/holo-many.json" 2>/dev/null
+	# (The generator's own tables away, for the build's pads.)
+	"$SHIPGEN" plan-tool "$WORK/way/holo-many.json" remove_items '{"what":"holograms"}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/holo-many.json" --out "$WORK/way/holo.SoH" > "$WORK/way/holo-build.txt" 2>&1
 	"$SHIPGEN" faces "$WORK/way/holo.SoH" > "$WORK/way/holo-faces.txt" 2>&1
-	if grep -q '"holoDisplays": "few"' "$WORK/way/holo.json" && grep -q 'Holographic displays: 5 on the bridge' "$WORK/way/holo-build.txt" &&
+	if grep -q '"holoDisplays": "few"' "$WORK/way/holo.json" && grep -q 'Holographic displays: 6 on the bridge' "$WORK/way/holo-build.txt" &&
 			grep -q 'Errors (0)' "$WORK/way/holo-build.txt" &&
-			[ "$(grep -c '\[Holo Emitter ' "$WORK/way/holo-faces.txt")" = 5 ] &&
-			grep -A2 '\[Holo Display ' "$WORK/way/holo-faces.txt" | grep -q 'opacity 0.50  self-lit 1.00'; then
+			[ "$(grep -c '\[Holo Emitter ' "$WORK/way/holo-faces.txt")" = 6 ] &&
+			grep -A2 '\[Holo [0-9]' "$WORK/way/holo-faces.txt" | grep -q 'opacity 0.50  self-lit 1.00'; then
 		pass=$((pass+1))
 		echo "  ok    holographic displays on the bridge walls, see-through and lit, over their emitters"
 	else
@@ -3738,17 +3882,415 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 		echo "  FAIL  holographic displays"
 		grep -hE 'Holographic|Errors' "$WORK/way/holo-build.txt" | head -3
 	fi
+	# Live displays (livedisplay.h): each holographic display is marked by name
+	# for a hook in the client, one of each kind, its screen one 4 x 2.67 ft
+	# rectangle, and the two hologram pads level, facing up, at least 3 ft; the
+	# console style (7: holographic) is in the mark. The names are ones the game takes (30 characters, no : and such).
+	"$SHIPGEN" displays "$WORK/way/holo.SoH" > "$WORK/way/displays.txt" 2>&1; displays_ok=$?
+	if [ "$displays_ok" = 0 ] && grep -q '^Live displays: 8$' "$WORK/way/displays.txt" &&
+			[ "$(grep -oE '#osd1-[a-z]+-7\]' "$WORK/way/displays.txt" | LC_ALL=C sort -u | tr -d '\n')" = '#osd1-damage-7]#osd1-ftl-7]#osd1-nav-7]#osd1-navmap-7]#osd1-sensmap-7]#osd1-ship-7]#osd1-status-7]#osd1-tactical-7]' ] &&
+			[ "$(grep -c ' v1  4.00 x 2.67 ft ' "$WORK/way/displays.txt")" = 6 ] &&
+			[ "$(grep -cE 'map  *v1  [34]\.[05]0 x [34]\.[05]0 ft .*facing \(-?0\.00 -?0\.00 1\.00\)' "$WORK/way/displays.txt")" = 2 ] &&
+			! grep -qE '\[([^]]{31,}|[^]]*[:/!|%<>&][^]]*)\]' "$WORK/way/displays.txt"; then
+		pass=$((pass+1))
+		echo "  ok    holographic displays and hologram pads marked for live data: every kind, whole screens, names the game takes"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  live display marks"
+		head -9 "$WORK/way/displays.txt"
+	fi
+	# A pad's hologram on a table (the pad on its top, nobody's walk path
+	# under it) or floating halfway up (the mark's -z, tenths of a foot).
+	sed -e 's|"holoNavPlace": "floor"|"holoNavPlace": "table"|' -e 's|"holoSensorPlace": "floor"|"holoSensorPlace": "floating"|' "$WORK/way/holo-many.json" > "$WORK/way/holo-table.json"
+	"$SHIPGEN" build-plan "$WORK/way/holo-table.json" --out "$WORK/way/holo-table.SoH" > "$WORK/way/holo-table.txt" 2>&1
+	"$SHIPGEN" displays "$WORK/way/holo-table.SoH" > "$WORK/way/holo-table-displays.txt" 2>&1; displays_ok=$?
+	"$SHIPGEN" facing-check "$WORK/way/holo-table.SoH" > "$WORK/way/holo-table-facing.txt" 2>&1
+	if [ "$displays_ok" = 0 ] && grep -q 'Errors (0)' "$WORK/way/holo-table.txt" &&
+			grep -q 'Hologram pads: 2 on the bridge, 1 on a table, 1 with its hologram floating' "$WORK/way/holo-table.txt" &&
+			grep -qE 'floating [0-9.]+ ft up  \[Holo [0-9]+ #osd1-sensmap-7-z[0-9]{2,3}\]' "$WORK/way/holo-table-displays.txt" &&
+			grep -qE '#osd1-navmap-7\]' "$WORK/way/holo-table-displays.txt" &&
+			grep -q 'Other meshes and decals: 0 triangle' "$WORK/way/holo-table-facing.txt" &&
+			python3 - "$WORK/way/holo-table-displays.txt" <<'PY'
+import re, sys
+z = {m[1]: float(m[2]) for m in re.finditer(r'(navmap|sensmap) .*?ll \(\S+ \S+ (\S+)\)', open(sys.argv[1]).read())}
+assert abs(z['navmap'] - z['sensmap'] - 2.7) < .02, z
+PY
+	then
+		pass=$((pass+1))
+		echo "  ok    a hologram pad on a table, and one whose hologram floats"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  hologram pads on a table or floating"
+		grep -hE 'Hologram|Errors' "$WORK/way/holo-table.txt" | head -3; head -9 "$WORK/way/holo-table-displays.txt"
+	fi
+	# The hull type, and a type of its own for each FTL drive and weapon bay
+	# placed by hand (the user, 2026-12-28); read back from the blueprint.
+	MD="$WORK/way/modules"
+	"$SHIPGEN" generate-plan "$MD.json" --kind ship --style cruiser --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
+	python3 - "$MD.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d['stations'] = [s for s in d.get('stations', []) if s['type'] not in ('engineer', 'firecontrol')]
+json.dump(d, open(sys.argv[1], 'w'))
+PY
+	for args in 'set_settings {"hullType":"submersible","ftlDrive":"warp4"}' \
+			'add_station {"type":"engineer","room":"Engine Room 1","count":2}' \
+			'add_station {"type":"firecontrol","room":"Bridge 1","count":2,"module":261}' \
+			'edit_station {"type":"engineer","number":2,"module":"wormhole-p"}' \
+			'edit_station {"type":"firecontrol","number":2,"module":254}' 'get_plan {}'; do
+		"$SHIPGEN" plan-tool "$MD.json" "${args%% *}" "${args#* }" 2>&1
+	done > "$MD.tools.txt"
+	"$SHIPGEN" build-plan "$MD.json" --out "$MD.SoH" > "$MD.txt" 2>&1
+	"$SHIPGEN" parts "$MD.SoH" > "$MD.parts.txt" 2>&1
+	"$SHIPGEN" plan-from-blueprint "$MD.SoH" "$MD.back.json" > "$MD.back.txt" 2>&1
+	"$SHIPGEN" plan-tool "$MD.json" edit_station '{"type":"engineer","number":7,"module":"warp2"}' > "$MD.none.txt" 2>&1
+	if grep -q 'FTL drive 1 (deck [0-9]*): the plan.s own; FTL drive 2 (deck [0-9]*): Wormhole P' "$MD.tools.txt" &&
+			grep -q '^Hull type: Submersible' "$MD.tools.txt" && grep -q 'Errors (0)' "$MD.txt" &&
+			"$SHIPGEN" stats "$MD.SoH" 2>&1 | qgrep -i 'submersible' &&
+			[ "$(sed -n 's/.*Engineer.*module \([^ ]*\).*/\1/p' "$MD.parts.txt" | sort -u | wc -l)" = 2 ] &&
+			[ "$(sed -n 's/.*Fire Control.*module \([^ ]*\).*/\1/p' "$MD.parts.txt" | sort | tr '\n' ' ')" = "Unknown:254 Unknown:261 " ] &&
+			grep -q '"streamline": "submersible"' "$MD.back.json" &&
+			grep -q '"ftl": "warp4"' "$MD.back.json" && grep -qE '"fireControlModule": (254|261)' "$MD.back.json" && grep -q 'No engineer station placed by hand has number 7' "$MD.none.txt"; then
+		pass=$((pass+1))
+		echo "  ok    the hull type, and each FTL drive and weapon bay with a type of its own"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  hull type or module types"
+		tail -20 "$MD.tools.txt"; grep -E 'Engineer|Fire Control' "$MD.parts.txt"; grep '"streamline"\|"ftl"' "$MD.back.json"; cat "$MD.none.txt"
+	fi
+	# Generated ships have one bridge with every station but the medic's and
+	# the transporter's, and room for the hologram tables (the user,
+	# 2026-12-28); each a normal item, clear of the others.
+	oneBridge=1
+	for st in wedge freighter corvette; do
+		"$SHIPGEN" generate-plan "$WORK/way/bridge-$st.json" --kind ship --style $st --seed 1 --tries 1 --builds 0 > "$WORK/way/bridge-$st.gen" 2>&1 || oneBridge=0
+		"$SHIPGEN" build-plan "$WORK/way/bridge-$st.json" --out "$WORK/way/bridge-$st.SoH" > "$WORK/way/bridge-$st.txt" 2>&1
+		"$SHIPGEN" parts "$WORK/way/bridge-$st.SoH" > "$WORK/way/bridge-$st.parts" 2>&1
+		grep -q 'Errors (0)' "$WORK/way/bridge-$st.txt" && grep -q 'Hologram pads: 2, 2 on a table' "$WORK/way/bridge-$st.txt" || oneBridge=0
+		"$SHIPGEN" path-check "$WORK/way/bridge-$st.SoH" 2>&1 | qgrep ' in 1 network(s)' || oneBridge=0
+		python3 - "$WORK/way/bridge-$st.json" "$WORK/way/bridge-$st.parts" <<'PY' || oneBridge=0
+import json, math, re, sys
+d = json.load(open(sys.argv[1]))
+bridge = [i for i, r in enumerate(d['rooms']) if r['type'] == 'Bridge'][0]
+def room(s):
+    cells = []
+    for part in d['layers'][s['deck']]['room'].split(','):
+        if part:
+            n, v = part.split('*'); cells += [int(v)] * int(n)
+    return cells[(int(s['y']) * d['width'] + int(s['x'])) * 4]
+assert all(room(s) == bridge for s in d['stations'])
+built = re.findall(r'^\s*\d+\s+(.+?) Station ', open(sys.argv[2]).read(), re.M)
+# (A gunner's station is of another kind: the turret's own seat.)
+assert len([b for b in built if b not in ('Medic', 'Transporter')]) == len([s for s in d['stations'] if s['type'] != 'gunner']), built
+assert sum(r['type'] == 'Bridge' for r in d['rooms']) == 1
+c, holos, st = d['cellFeet'], d['holograms'], d['stations']
+assert sorted(h['kind'] for h in holos) == ['nav', 'sensors'] and all(h['place'] == 'table' and h['size'] >= 3 for h in holos)
+for h in holos:
+    for s in st:
+        assert s['deck'] != h['deck'] or math.hypot(s['x'] - h['x'], s['y'] - h['y']) * c > h['size'] / 2 + 1, (h, s)
+PY
+	done
+	if [ $oneBridge = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated ships: one bridge with every station but the medic's and the transporter's, and two hologram tables"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  the generated ships' bridge"
+		grep -h 'The bridge' "$WORK"/way/bridge-*.gen; grep -h 'Errors\|Hologram' "$WORK"/way/bridge-*.txt
+	fi
+	# Holograms placed by hand, with a size of their own, in any room: their
+	# size held under the ceiling, the build's own of that kind left out, and
+	# they turn and mirror with the plan and go with their room.
+	HH="$WORK/way/hand-holo"
+	cp "$WORK/way/bridge-freighter.json" "$HH.json"
+	for args in 'remove_items {"what":"holograms"}' 'add_hologram {"room":"Bridge 1","kind":"nav","size":3}' \
+			'add_hologram {"room":"Engine Room 1","kind":"sensors","place":"floor","size":2.5}' 'set_settings {"holoMap":"both"}' 'get_plan {}' \
+			'add_hologram {"room":"Bridge 1","kind":"damage","place":"floating","size":4}' \
+			'add_hologram {"room":"Bridge 1","size":25}' 'add_hologram {"deck":1,"x":-5,"y":-5}'; do
+		"$SHIPGEN" plan-tool "$HH.json" "${args%% *}" "${args#* }" 2>&1
+	done > "$HH.tools.txt"
+	"$SHIPGEN" build-plan "$HH.json" --out "$HH.SoH" > "$HH.txt" 2>&1
+	"$SHIPGEN" displays "$HH.SoH" > "$HH.displays.txt" 2>&1
+	cp "$HH.json" "$HH.less.json"
+	"$SHIPGEN" plan-tool "$HH.less.json" remove_room '{"room":"Engine Room 1"}' > /dev/null 2>&1
+	if grep -q 'Holograms placed by hand (add_hologram): star map 3 ft on a table .*; sensors 2.5 ft on the floor' "$HH.tools.txt" &&
+			grep -q 'leaves room for a hologram of' "$HH.tools.txt" && grep -q 'floor of one room; that place is not' "$HH.tools.txt" &&
+			grep -q 'Errors (0)' "$HH.txt" && grep -q 'Hologram pads: 3, 1 on a table, 1 with' "$HH.txt" && grep -q 'damagemap .*floating' "$HH.displays.txt" &&
+			[ "$(grep -c '"kind": "sensors"' "$HH.json")" = 1 ] && [ "$(grep -c '"kind": "sensors"' "$HH.less.json")" = 0 ]; then
+		pass=$((pass+1))
+		echo "  ok    holograms placed by hand, with their own size, in any room"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  holograms placed by hand"
+		cat "$HH.tools.txt" | grep -i holo; grep 'Errors\|Hologram' "$HH.txt"; head -8 "$HH.displays.txt"
+	fi
+	# Turrets that work in the game (Part_Turret): the shape becomes the game's
+	# own turret at rest looking fore, with a gunner's seat and screen in a room
+	# and a troop berth; without a crew it is a plain shape again.
+	TU="$WORK/way/turret"
+	"$SHIPGEN" generate-plan "$TU.json" --kind ship --style cruiser --length 200 --seed 5 --tries 1 --builds 0 --no-turrets > /dev/null 2>&1
+	{
+		"$SHIPGEN" plan-tool "$TU.json" add_piece '{"kind":"turret","shape":"pdc","deck":1,"base":"roof","x":20,"y":12,"weapon":"energy"}'
+		"$SHIPGEN" plan-tool "$TU.json" add_piece '{"kind":"turret","shape":"missile","deck":1,"base":"roof","x":14,"y":12,"weapon":"launcher"}'
+		"$SHIPGEN" plan-tool "$TU.json" add_piece '{"kind":"mast","deck":1,"x":14,"y":12,"weapon":"energy"}'
+	} > "$TU.tools.txt" 2>&1
+	"$SHIPGEN" build-plan "$TU.json" --out "$TU.SoH" > "$TU.txt" 2>&1
+	"$SHIPGEN" build-plan "$TU.json" --out "$TU.bare.SoH" --no-furnish > "$TU.bare.txt" 2>&1
+	"$SHIPGEN" parts "$TU.SoH" > "$TU.parts.txt" 2>&1
+	"$SHIPGEN" parts "$TU.bare.SoH" > "$TU.bare.parts.txt" 2>&1
+	if [ "$(grep -c 'Added 1 gunner station' "$TU.tools.txt")" = 2 ] && grep -q 'Only a turret has a weapon' "$TU.tools.txt" &&
+			grep -q 'Errors (0)' "$TU.txt" && [ "$(grep -c ' Turret .*states 3 .*axis (0.00 0.00 1.00) .*axis (1.00 -*0.00 0.00) .*toward (-*0.00 1.00 0.00) .*in room void [1-9]' "$TU.parts.txt")" = 2 ] &&
+			[ "$(grep -c '  Troop Berth' "$TU.parts.txt")" -ge 2 ] && ! grep -q '  Turret ' "$TU.bare.parts.txt" &&
+			grep -q '2 turret(s) that should work have no gunner' "$TU.bare.txt"; then
+		pass=$((pass+1))
+		echo "  ok    working turrets: at rest looking fore, each with a gunner in a room and a troop berth"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  working turrets"
+		cat "$TU.tools.txt"; grep 'Turret' "$TU.parts.txt"; grep -i 'Errors\|turret' "$TU.txt" "$TU.bare.txt"
+	fi
+	# The bridge layouts (bridgeshape.h): in the round and with the captain on
+	# a platform, each with its structure; back to rows leaves none of it.
+	BR="$WORK/way/bridge"; brOk=1
+	for b in round platform; do
+		"$SHIPGEN" generate-plan "$BR.$b.json" --kind ship --style corvette --length 200 --seed 2 --tries 1 --builds 0 --bridge $b > "$BR.$b.gen.txt" 2>&1
+		"$SHIPGEN" build-plan "$BR.$b.json" --out "$BR.$b.SoH" > "$BR.$b.txt" 2>&1
+		"$SHIPGEN" crew-check "$BR.$b.SoH" > "$BR.$b.crew.txt" 2>&1
+		grep -q 'The bridge: 7 of 7 stations' "$BR.$b.gen.txt" && grep -q 'Errors (0)' "$BR.$b.txt" && grep -q 'Bridge layout: .* structure in 1 room' "$BR.$b.txt" &&
+			awk '/^Crew routes/ { if($4 == $6 && $4 > 0) ok = 1 } END { exit !ok }' "$BR.$b.crew.txt" || brOk=0
+	done
+	cp "$BR.platform.json" "$BR.rows.json"
+	"$SHIPGEN" plan-tool "$BR.rows.json" edit_room '{"room":"Bridge 1","bridgeLayout":"round"}' > "$BR.tools.txt" 2>&1
+	grep -q '"bridgeLayout": "round"' "$BR.rows.json" && ! grep -q '"raised"' "$BR.rows.json" || brOk=0
+	"$SHIPGEN" plan-tool "$BR.rows.json" edit_room '{"room":"Bridge 1","bridgeLayout":"rows"}' >> "$BR.tools.txt" 2>&1
+	"$SHIPGEN" build-plan "$BR.rows.json" --out "$BR.rows.SoH" > "$BR.rows.txt" 2>&1
+	if [ "$brOk" = 1 ] && grep -q '"raised": 2' "$BR.platform.json" && ! grep -q 'bridgeLayout' "$BR.rows.json" &&
+			grep -q 'Errors (0)' "$BR.rows.txt" && ! grep -q 'Bridge layout' "$BR.rows.txt"; then
+		pass=$((pass+1))
+		echo "  ok    bridges in the round and with a captain's platform, and back to rows"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  bridge layouts"
+		cat "$BR.tools.txt"; grep -h 'The bridge' "$BR".*.gen.txt; grep -H 'Errors\|Bridge layout' "$BR".*.txt; grep -H 'Crew routes' "$BR".*.crew.txt
+	fi
+	# The five layouts for tall bridges: all stations placed and reached, a
+	# structure, and on this hull a bridge of more decks than one that opens
+	# up over the same cells; the choice in edit_room as well.
+	BT="$WORK/way/tall"; tallOk=1
+	for lay in walkway oval throne tiers lookout; do
+		( "$SHIPGEN" generate-plan "$BT.$lay.json" --kind ship --style corvette --seed 4 --tries 1 --builds 0 --bridge $lay > "$BT.$lay.gen.txt" 2>&1
+		"$SHIPGEN" build-plan "$BT.$lay.json" --out "$BT.$lay.SoH" > "$BT.$lay.txt" 2>&1
+		"$SHIPGEN" crew-check "$BT.$lay.SoH" > "$BT.$lay.crew.txt" 2>&1 ) &
+	done
+	wait
+	for lay in walkway oval throne tiers lookout; do
+		qgrep 'Errors (0)' "$BT.$lay.txt" && qgrep 'Bridge layout: .*faces of structure' "$BT.$lay.txt" || tallOk=0
+		qgrep 'The bridge: 7 of 7 stations' "$BT.$lay.gen.txt" && qgrep 'decks high' "$BT.$lay.gen.txt" || tallOk=0
+		grep 'Crew routes' "$BT.$lay.crew.txt" | awk '{ n = split($0, w, " "); for(i = 1; i < n - 1; ++i) if(w[i + 1] == "of" && w[i] == w[i + 2] && w[i] > 0) ok = 1 } END { exit !ok }' || tallOk=0
+	done
+	# The view ahead comes first on this hull, unless the choice says tall.
+	for more in "" --bridge-tall; do
+		"$SHIPGEN" generate-plan "$BT.wedge$more.json" --kind ship --style wedge --seed 4 --tries 1 --builds 0 --bridge walkway $more > "$BT.wedge$more.gen.txt" 2>&1
+	done
+	! qgrep 'decks high' "$BT.wedge.gen.txt" && qgrep '2 decks high' "$BT.wedge--bridge-tall.gen.txt" || tallOk=0
+	if [ $tallOk = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    tall bridges: walkway, oval, throne, rows that rise and round table"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  tall bridges"
+		grep -H 'The bridge' "$BT".*.gen.txt; grep -H 'Errors\|Bridge layout' "$BT".*.txt; grep -H 'Crew routes' "$BT".*.crew.txt
+	fi
+	# Generated ships have a few turrets that work, or none by choice; one
+	# may hang under the hull; the build tells where each can fire.
+	TG="$WORK/way/genturret"; turOk=1
+	"$SHIPGEN" generate-plan "$TG.json" --kind ship --style corvette --seed 4 --tries 1 --builds 0 > "$TG.gen.txt" 2>&1 &
+	"$SHIPGEN" generate-plan "$TG.none.json" --kind ship --style corvette --seed 4 --tries 1 --builds 0 --no-turrets > "$TG.none.txt" 2>&1 &
+	wait
+	"$SHIPGEN" build-plan "$TG.json" --out "$TG.SoH" > "$TG.txt" 2>&1
+	"$SHIPGEN" parts "$TG.SoH" > "$TG.parts.txt" 2>&1
+	guns=$(grep -c '"weapon": "energy"' "$TG.json"); under=$(grep -c '"base": "under"' "$TG.json")
+	[ "$guns" -ge 2 ] && [ "$under" -ge 1 ] && qgrep "$guns working turret(s): .*% of the sky" "$TG.gen.txt" || turOk=0
+	qgrep 'Errors (0)' "$TG.txt" && [ "$(grep -c '^ *[0-9]* *Turret .*states 3 .*in room void [1-9]' "$TG.parts.txt")" = "$guns" ] || turOk=0
+	[ "$(grep -c 'Turret [0-9]* (deck [0-9]*, .*) fires at ' "$TG.txt")" = "$guns" ] && ! qgrep 'have no gunner' "$TG.txt" || turOk=0
+	# The one underneath: free below, the hull above it; its gun below its base.
+	grep ', underneath) fires at' "$TG.txt" | awk '{ for(i = 1; i < NF; ++i) if($i == "at") { up = $(i + 1); down = $(i + 9) } if(!(down > 80 && up < 60)) bad = 1 } END { exit bad || !NR }' || turOk=0
+	grep ' Turret .*turns about' "$TG.parts.txt" | sed 's/.*turns about (\([^)]*\)).*gun about (\([^)]*\)).*/\1 \2/' | awk '$6 < $3 { ++n } END { exit n != '"$under"' }' || turOk=0
+	! qgrep '"weapon": \|gunner' "$TG.none.json" || turOk=0
+	"$SHIPGEN" plan-tool "$TG.none.json" add_piece '{"kind":"mast","deck":1,"x":20,"y":20,"base":"under"}' > "$TG.bad.txt" 2>&1
+	qgrep 'under for a turret' "$TG.bad.txt" || turOk=0
+	if [ $turOk = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated ships with working turrets, on top and underneath, or none; where each can fire"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  working turrets of generated ships"
+		grep 'turret' "$TG.gen.txt"; grep 'Errors\|Turret' "$TG.txt"; grep ' Turret ' "$TG.parts.txt"; cat "$TG.bad.txt"
+	fi
+	# A great ship's bridge is larger, and rising rows put no screen of stars
+	# before its real windows, some feet out in the hull.
+	GB="$WORK/way/grand"; grandOk=1
+	"$SHIPGEN" generate-plan "$GB.json" --kind ship --style corvette --length 900 --seed 5 --tries 1 --builds 0 --bridge tiers > "$GB.gen.txt" 2>&1 || grandOk=0
+	python3 - "$GB.json" <<'PY' || grandOk=0
+import json, sys
+d = json.load(open(sys.argv[1]))
+b = [i for i, r in enumerate(d['rooms']) if r['type'] == 'Bridge'][0]
+cells = set()
+for n, l in enumerate(d['layers']):
+    c = []
+    for p in l['room'].split(','):
+        if p:
+            a, v = p.split('*'); c += [int(v)] * int(a)
+    cells |= {(n, i // 4 % d['width'], i // 4 // d['width']) for i, v in enumerate(c) if v == b}
+floor = min(n for n, x, y in cells)
+area = sum(n == floor for n, x, y in cells) * d['cellFeet'] ** 2
+ahead = sum((w['deck'], w['x'], w['y']) in cells for w in d['windows'])
+print('bridge of', round(area), 'sq ft,', ahead, 'windows')
+assert area >= 2000 and ahead >= 4
+PY
+	"$SHIPGEN" build-plan "$GB.json" --out "$GB.SoH" > "$GB.txt" 2>&1
+	qgrep 'Errors (0)' "$GB.txt" && ! qgrep 'screens of stars.* [1-9][0-9]* of them ahead' "$GB.txt" || grandOk=0
+	if [ $grandOk = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    a great ship's bridge is larger, its windows not behind a screen"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a great ship's bridge or its windows"
+		grep 'The bridge' "$GB.gen.txt"; grep 'Errors\|Bridge layout' "$GB.txt"
+	fi
+	# Media screens on a building (piece "screen"): on a wall in front of its
+	# cornice, on posts, tilted on the roof and in a room. Each is one whole
+	# marked rectangle, a hull part outdoors and a mesh in the room; a ship
+	# takes none.
+	MS="$WORK/way/media"; mediaOk=1
+	"$SHIPGEN" generate-plan "$MS.json" --kind building --style modern --purpose office_block --length 80 --width 60 --decks 2 \
+			--towers 1 --seed 4 --tries 1 --builds 0 > "$MS.gen.txt" 2>&1 || mediaOk=0
+	for piece in '"shape":"wall","style":"16:9","deck":2,"x":8,"y":4,"x2":12,"y2":4,"lift":1' \
+			'"shape":"posts","style":"9:16","deck":1,"x":5,"y":0.6,"x2":3,"y2":0.6,"lift":4' \
+			'"shape":"inside","style":"16:9","deck":1,"x":11.2,"y":7,"x2":13.7,"y2":7' \
+			'"shape":"posts","style":"4:3","base":"roof","lean":-15,"deck":1,"x":3,"y":8,"x2":3,"y2":11,"lift":2'; do
+		"$SHIPGEN" plan-tool "$MS.json" add_piece "{\"kind\":\"screen\",$piece}" >> "$MS.gen.txt" 2>&1 || mediaOk=0
+	done
+	"$SHIPGEN" build-plan "$MS.json" --out "$MS.SoH" > "$MS.txt" 2>&1
+	"$SHIPGEN" displays "$MS.SoH" > "$MS.displays.txt" 2>&1 || mediaOk=0
+	"$SHIPGEN" parts "$MS.SoH" > "$MS.parts.txt" 2>&1
+	"$SHIPGEN" plan-tool "$WORK/plan/example.json" add_piece '{"kind":"screen","shape":"posts","deck":1,"x":2,"y":2,"x2":5,"y2":2}' > "$MS.ship.txt" 2>&1
+	if [ $mediaOk = 1 ] && qgrep 'Errors (0)' "$MS.txt" && qgrep '^Live displays: 4$' "$MS.displays.txt" &&
+			[ "$(grep -c 'Screen [1-4] #osd1-media\]' "$MS.displays.txt")" = 4 ] &&
+			qgrep '20.00 x 11.25 ft .*facing (-*0.00 -1.00 -*0.00)' "$MS.displays.txt" && qgrep '10.00 x 17.78 ft' "$MS.displays.txt" &&
+			qgrep 'facing (-0.97 -*0.00 0.26)' "$MS.displays.txt" &&
+			[ "$(grep '#osd1-media' "$MS.parts.txt" | grep -c 'Hull')" = 3 ] && qgrep 'for buildings' "$MS.ship.txt"; then
+		pass=$((pass+1))
+		echo "  ok    media screens on a building: on a wall, on posts, on the roof and inside, marked for the hook"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  media screens on a building"
+		cat "$MS.displays.txt" "$MS.ship.txt"; grep 'Errors\|creen' "$MS.txt"; grep '#osd1' "$MS.parts.txt"
+	fi
+	# Small ships with windows all round: their rooms are in the hull, by the
+	# audit too (rays that left by the windows made whole cabins count as
+	# outside, and then no screen went up on their walls); what is really out,
+	# a bay door's frame, still counts.
+	smallOut=0; smallSeen=0
+	for st in carrier hauler landship; do
+		"$SHIPGEN" generate-plan "$WORK/way/small-$st.json" --kind ship --style $st --length 120 --seed 1 --tries 1 --builds 0 > /dev/null 2>&1
+		"$SHIPGEN" build-plan "$WORK/way/small-$st.json" --out "$WORK/way/small-$st.SoH" > "$WORK/way/small-$st.txt" 2>&1
+		"$SHIPGEN" audit "$WORK/way/small-$st.SoH" > "$WORK/way/small-$st.audit" 2>&1
+		grep -q 'Errors (0)' "$WORK/way/small-$st.txt" && grep -q '^Parts sticking out' "$WORK/way/small-$st.audit" && smallSeen=$((smallSeen+1))
+		smallOut=$((smallOut + $(sed -n '/^Parts sticking out/,$p' "$WORK/way/small-$st.audit" | grep -cE '  Room \[')))
+	done
+	if [ "$smallSeen" = 3 ] && [ "$smallOut" = 0 ] && grep -q 'Hull \[Frame\].*corners out' "$WORK/way/small-carrier.audit"; then
+		pass=$((pass+1))
+		echo "  ok    the rooms of small ships with many windows are in the hull"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  small ships: $smallOut room(s) out of the hull, $smallSeen of 3 audited"
+	fi
+	# The user's notes on a generated ship (28 December 2026): decks no higher
+	# than rooms are, one ladder straight up, the lift stopping only where
+	# there is something to visit and at every such deck, the halls and so the
+	# stops named for what is there, no empty hall in between, no turret
+	# before the bridge that looks back at it. Laid out only: quick.
+	decksOk=1
+	for one in "cruiser 1500" "wedge 656" "landship 656" "saucer 656"; do
+		set -- $one
+		"$SHIPGEN" generate-plan "$WORK/way/decks-$1.json" --kind ship --style $1 --length $2 --seed 1 --tries 1 --builds 0 > "$WORK/way/decks-$1.txt" 2>&1 || decksOk=0
+		python3 - "$WORK/way/decks-$1.json" <<'PY' || decksOk=0
+import json, sys
+d = json.load(open(sys.argv[1]))
+W, rooms = d['width'], d['rooms']
+def cells(text):
+    out = []
+    for t in text.split(','):
+        n, _, v = t.rpartition('*')
+        out += [int(v)] * int(n or 1)
+    return out
+decks = [cells(l['room']) for l in d['layers']]
+at = lambda k, x, y: decks[k][(y * W + x) * 4]
+assert d['deckFeet'] < 12, d['deckFeet']
+assert len({(l['x'], l['y']) for l in d['ladders']}) == 1, 'ladders to and fro'
+on = [{rooms[v]['label'] for v in set(k) if v >= 0 and rooms[v]['type'] not in ('Turbo Lift', 'Open to Deck Below')} for k in decks]
+visit = {i for i, names in enumerate(on) if names - {'Ladder Shaft'}}
+stops = {}
+for door in d['doors']:
+    dx, dy = ((0, -1), (1, 0), (0, 1), (-1, 0))[door['side']]
+    a, b = at(door['deck'], door['x'], door['y']), at(door['deck'], door['x'] + dx, door['y'] + dy)
+    for p, q in ((a, b), (b, a)):
+        if p >= 0 and rooms[p]['type'] == 'Turbo Lift':
+            stops[door['deck']] = rooms[q]['label']
+assert set(stops) == visit, (sorted(stops), sorted(visit))
+names = list(stops.values())
+assert len(set(names)) == len(names) and all('Deck' in n for n in names), names
+assert any(n.startswith('Bridge') for n in names) and any('Engineering' in n for n in names), names
+bridge = [(i // 4) % W for k in decks for i, v in enumerate(k) if v >= 0 and rooms[v]['type'] == 'Bridge']
+mid = sum(bridge) / len(bridge)
+for p in d.get('pieces', []):
+    if p['kind'] == 'turret' and p.get('x2') and abs(p['x2'] - p['x']) >= abs(p['y2'] - p['y']) and p['x'] > mid + 1:
+        assert p['x2'] > p['x'], 'a turret looks at the bridge'
+PY
+	done
+	# The stops in the blueprint carry those names, and rooms in decks far
+	# apart keep a ceiling of their own (a hall's walls go on up its ladder).
+	sed -e 's/"deckFeet": [0-9.]*/"deckFeet": 24/; s/"decks":/"ceilingFeet": 9, "decks":/' "$WORK/way/small-landship.json" > "$WORK/way/high.json"
+	"$SHIPGEN" build-plan "$WORK/way/high.json" --out "$WORK/way/high.SoH" > "$WORK/way/high.txt" 2>&1
+	highest=$("$SHIPGEN" parts "$WORK/way/high.SoH" 2>/dev/null | grep -E '  Room  \[' | grep -v ' Deck\]' | sed -nE 's/.* z (-?[0-9.]+)\.\.(-?[0-9.]+).*/\1 \2/p' | awk '{ h = $2 - $1; if(h > m) m = h } END { print m + 0 }')
+	grep -q 'Errors (0)' "$WORK/way/high.txt" && awk -v h="$highest" 'BEGIN { exit !(h > 6 && h < 9.6) }' || decksOk=0
+	if [ $decksOk = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated decks: 10 ft, one straight ladder, a named lift stop on each deck worth a visit, no turret aimed at the bridge"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated decks, ladders, lift stops or turrets (rooms up to $highest ft high)"
+	fi
+	# No picture of the design is bigger than the 256 pixels client 2.0.9.1
+	# keeps (it shrinks the rest, and signs, deck plans and displays came out
+	# blurred), and with two displays on the bridge none is drawn smaller.
+	"$SHIPGEN" generate-plan "$WORK/way/sharp.json" --kind ship --style cruiser --length 656 --seed 2 --console lcars --tries 1 --builds 0 > /dev/null 2>&1
+	sed -i -E 's/"holoDisplays": "[a-z]*"/"holoDisplays": "few"/' "$WORK/way/sharp.json"
+	"$SHIPGEN" build-plan "$WORK/way/sharp.json" --out "$WORK/way/sharp.SoH" > "$WORK/way/sharp.txt" 2>&1
+	"$SHIPGEN" faces "$WORK/way/sharp.SoH" > "$WORK/way/sharp-faces.txt" 2>&1
+	big=$(cat "$WORK/way/sharp-faces.txt" "$WORK/way/holo-faces.txt" | grep -oE 'image [0-9]+x[0-9]+' | tr 'x' ' ' | awk '$2 > 256 || $3 > 256' | wc -l)
+	if [ "$big" = 0 ] && grep -q 'wayfinding-2\.png' "$WORK/way/sharp-faces.txt" && grep -q 'consoles-2\.png' "$WORK/way/sharp-faces.txt" &&
+			grep -q 'Holographic displays: 2 on the bridge' "$WORK/way/sharp.txt" && grep -q 'Errors (0)' "$WORK/way/sharp.txt" &&
+			! grep -q 'drawn at' "$WORK/way/sharp.txt"; then
+		pass=$((pass+1))
+		echo "  ok    signs, deck plans, displays and consoles in pictures the game keeps sharp"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  pictures the game would shrink ($big too big)"
+		grep -E 'Wayfinding|Holographic|Errors' "$WORK/way/sharp.txt" | head -4
+	fi
 	# Signs to read from a distance: a hanging sign is as wide as its hall
 	# leaves room for (5 ft cells: 3.8 ft, clear of the walls) and no
 	# narrower than 2.4 ft; a holographic display is 4 ft across.
 	"$SHIPGEN" parts "$WORK/way/ship.SoH" > "$WORK/way/ship-parts.txt" 2>&1
-	"$SHIPGEN" parts "$WORK/way/holo.SoH" > "$WORK/way/holo-parts.txt" 2>&1
+	"$SHIPGEN" parts "$WORK/way/holo.SoH" 2>&1 | grep -v 'map-7\]' > "$WORK/way/holo-parts.txt"	# Not its hologram pads.
 	span_of() {
 		grep "\[$1 " "$2" | sed -E 's/.* x (-?[0-9.]+)\.\.(-?[0-9.]+)  y (-?[0-9.]+)\.\.(-?[0-9.]+) .*/\1 \2 \3 \4/' |
 			awk '{ a = $2 - $1; b = $4 - $3; print (a > b ? a : b) }'
 	}
 	hall_spans=$(span_of "Hall Sign" "$WORK/way/ship-parts.txt")
-	holo_spans=$(span_of "Holo Display" "$WORK/way/holo-parts.txt")
+	holo_spans=$(span_of "Holo [0-9]" "$WORK/way/holo-parts.txt")
 	if [ -n "$hall_spans" ] && [ -n "$holo_spans" ] &&
 			echo "$hall_spans" | awk '$1 < 2.4 || $1 > 3.85 { bad = 1 } END { exit bad }' &&
 			echo "$holo_spans" | awk '$1 < 3.95 || $1 > 4.05 { bad = 1 } END { exit bad }'; then
@@ -3786,7 +4328,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	"$SHIPGEN" generate-plan "$WORK/way/ring.json" --kind ship --style ring --seed 3 --tries 1 --builds 0 > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/ring.json" --out "$WORK/way/ring.SoH" > "$WORK/way/ring-build.txt" 2>&1
 	"$SHIPGEN" path-check "$WORK/way/ring.SoH" > "$WORK/way/ring-paths.txt" 2>&1
-	ring_halls=$("$SHIPGEN" parts "$WORK/way/ring.SoH" 2>/dev/null | grep -c 'Room Void  \[Hall 1\]')
+	ring_halls=$("$SHIPGEN" parts "$WORK/way/ring.SoH" 2>/dev/null | grep -oE 'Room Void  \[[^]]* Deck( [0-9]+)?\]' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $1 }')
 	if grep -qE 'hall\(s\) have their void in [0-9]+ pieces' "$WORK/way/ring-build.txt" && grep -q 'Errors (0)' "$WORK/way/ring-build.txt" &&
 			grep -q 'in 1 network(s)' "$WORK/way/ring-paths.txt" && [ "${ring_halls:-0}" -gt 1 ]; then
 		pass=$((pass+1))
@@ -3820,7 +4362,7 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	"$SHIPGEN" facing-check "$WORK/way/holo.SoH" > "$WORK/way/holo-facing.txt" 2>&1
 	"$SHIPGEN" facing-check "$WORK/way/lines.SoH" > "$WORK/way/lines-facing.txt" 2>&1
 	if grep -q '^Other meshes and decals' "$WORK/way/holo-facing.txt" && grep -q '^Other meshes and decals' "$WORK/way/lines-facing.txt" &&
-			! grep -qE '\[(Deck Sign|Hall Sign|Deck Plan|Holo Display|Holo Emitter|Panel Line)[^]]*\]: [0-9]+ triangle\(s\) seen from the back' \
+			! grep -qE '\[(Deck Sign|Hall Sign|Deck Plan|Holo [0-9]|Holo Emitter|Panel Line)[^]]*\]: [0-9]+ triangle\(s\) seen from the back' \
 				"$WORK/way/holo-facing.txt" "$WORK/way/lines-facing.txt"; then
 		pass=$((pass+1))
 		echo "  ok    signs, deck plans, holographic displays and panel lines face the way the game shows them"
@@ -3858,10 +4400,29 @@ sys.exit(0 if ok else 1)" "$1" "$2"
 	cp "$WORK/way/vg.json" "$WORK/way/hatchlights.json"
 	"$SHIPGEN" plan-tool "$WORK/way/hatchlights.json" set_settings '{"ceilingLights":"strips"}' > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/hatchlights.json" --out "$WORK/way/hatchlights0.SoH" > /dev/null 2>&1
-	"$SHIPGEN" plan-tool "$WORK/way/hatchlights.json" add_hatch '{"deck":2,"x":7,"y":13,"sizeX":22,"sizeY":2,"through":"ceiling"}' > /dev/null 2>&1
+	"$SHIPGEN" plan-tool "$WORK/way/hatchlights.json" add_hatch "$(python3 - "$WORK/way/hatchlights.json" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1])); W = d['width']
+flat = []
+for t in d['layers'][1]['room'].split(','):
+    a, _, b = t.partition('*')
+    flat += [int(b)] * int(a) if b else [int(a)]
+halls = [i for i, r in enumerate(d['rooms']) if r['type'] == 'Hall']
+cells = {(q // 4 % W, q // 4 // W) for q, v in enumerate(flat) if v in halls}
+x, y = min(c[0] for c in cells), min(c[1] for c in cells)
+print(json.dumps({'deck': 2, 'x': x, 'y': y, 'sizeX': max(c[0] for c in cells) - x + 1, 'sizeY': max(c[1] for c in cells) - y + 1, 'through': 'ceiling'}))
+EOF
+)" > /dev/null 2>&1
 	"$SHIPGEN" build-plan "$WORK/way/hatchlights.json" --out "$WORK/way/hatchlights.SoH" > "$WORK/way/hatchlights.txt" 2>&1
-	before=$("$SHIPGEN" parts "$WORK/way/hatchlights0.SoH" 2>/dev/null | grep -c 'Light Lens  \[Hall 2\]')
-	after=$("$SHIPGEN" parts "$WORK/way/hatchlights.SoH" 2>/dev/null | grep -c 'Light Lens  \[Hall 2\]')
+	hallName=$(python3 - "$WORK/way/hatchlights.json" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+on = {int(t.split('*')[-1]) for t in d['layers'][1]['room'].split(',')}
+print(next(r['label'] for i, r in enumerate(d['rooms']) if i in on and r['type'] == 'Hall'))
+EOF
+)
+	before=$("$SHIPGEN" parts "$WORK/way/hatchlights0.SoH" 2>/dev/null | grep -cF "Light Lens  [$hallName]")
+	after=$("$SHIPGEN" parts "$WORK/way/hatchlights.SoH" 2>/dev/null | grep -cF "Light Lens  [$hallName]")
 	if [ "${before:-0}" -gt 0 ] && [ "${after:-1}" = 0 ] && grep -q 'Errors (0)' "$WORK/way/hatchlights.txt"; then
 		pass=$((pass+1))
 		echo "  ok    no ceiling lights on hatches: a hall's $before fittings gone under hatches over its ceiling"
@@ -3923,7 +4484,7 @@ EOF
 	python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d.update(windowStyle="hull", hullWindowGlass="pane", maxFaces=1000); json.dump(d, open(sys.argv[1], "w"))' "$WORK/way/recess.json" 2>/dev/null
 	"$SHIPGEN" build-plan "$WORK/way/recess.json" --out "$WORK/way/recess.SoH" > "$WORK/way/recess.txt" 2>&1
 	recessed=$(sed -n 's/.*Hull windows: \([0-9]*\) pane(s) in a recess.*/\1/p' "$WORK/way/recess.txt")
-	recessOut=$("$SHIPGEN" audit "$WORK/way/recess.SoH" 2>/dev/null | sed -n 's/^Rooms outside the hull: \([0-9]*\).*/\1/p')
+	recessOut=$("$SHIPGEN" audit "$WORK/way/recess.SoH" 2>/dev/null | sed -n 's/^Rooms outside the hull: none/Rooms outside the hull: 0/; s/^Rooms outside the hull: \([0-9]*\).*/\1/p')
 	if [ "${recessed:-0}" -ge 4 ] && grep -q 'Errors (0)' "$WORK/way/recess.txt" && [ "${recessOut:-99}" -le 2 ]; then
 		pass=$((pass+1))
 		echo "  ok    hull windows as panes in a recess ($recessed), the hull round them closed (rooms outside: $recessOut)"
@@ -3956,15 +4517,15 @@ EOF
 	python3 - "$WORK/way/indecal.json" "$HERE/packaging/shipgen-designer.png" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
-one = {"image": sys.argv[2], "projection": "flat", "from": [0, 1, 0], "aim": [2.5, -67.5, 5], "width": 4}
+one = {"image": sys.argv[2], "projection": "flat", "from": [0, 1, 0], "aim": [2.5, -90, 5], "width": 4}
 d['decals'] = [dict(one, inside=True), one]
 json.dump(d, open(sys.argv[1], 'w'), indent=1)
 EOF
 	"$SHIPGEN" build-plan "$WORK/way/indecal.json" --out "$WORK/way/indecal.SoH" > "$WORK/way/indecal.txt" 2>&1
 	"$SHIPGEN" facing-check "$WORK/way/indecal.SoH" > "$WORK/way/indecal-facing.txt" 2>&1
-	if grep -q 'Errors (0)' "$WORK/way/indecal.txt" && grep -q 'centre 2.5, -67.5, 5.0 ft' "$WORK/way/indecal.txt" &&
-			grep -qE 'centre 2.5, (8|9)[0-9]\.[0-9], 5.0 ft' "$WORK/way/indecal.txt" &&
-			grep -q "Other meshes and decals: 0 triangle" "$WORK/way/indecal-facing.txt"; then
+	if grep -q 'Errors (0)' "$WORK/way/indecal.txt" && grep -q 'centre 2.5, -90.0, 5.0 ft' "$WORK/way/indecal.txt" &&
+			grep -qE 'centre 2.5, 1[01][0-9]\.[0-9], 5.0 ft' "$WORK/way/indecal.txt" &&
+			! grep -qi "decal .*\[.*seen from the back" "$WORK/way/indecal-facing.txt"; then
 		pass=$((pass+1))
 		echo "  ok    a decal inside on the wall aimed at, facing into the room; outside it stays on the hull"
 	else
@@ -4076,7 +4637,7 @@ EOF
 		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || genok=0
 		grep -qE '^Stairs +: [1-9]' "$WORK/gen/$st-build.txt" || genok=0
 		grep -q 'wide through the hull' "$WORK/gen/$st-build.txt" || genok=0
-		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || genok=0
+		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | qgrep ' in 1 network(s)' || genok=0
 	done
 	if [ $genok = 1 ]; then
 		pass=$((pass+1))
@@ -4117,6 +4678,76 @@ PY
 		echo "  FAIL  generated flats, factories and power plants"
 		head -1 "$WORK"/gen/{residential,factory,combustion,fission,fusion,wind,solar,hydro}.txt; grep -hE 'Errors|Battery|Generator' "$WORK/gen/wind-build.txt" | head -3
 	fi
+	# A big saucer's pylons end inside its nacelles, not at their edge, where
+	# the game called them separate from the hull (starwreck3, 2026-12-29).
+	if "$SHIPGEN" generate-plan "$WORK/gen/bigsaucer.json" --kind ship --style saucer --length 1200 --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 \
+			&& python3 - "$WORK/gen/bigsaucer.json" <<'PY'
+import json, math, sys
+d = json.load(open(sys.argv[1])); c = d['cellFeet']; D = d['deckFeet']; mid = d['depth'] / 2; seen = 0
+for e in d['pieces']:
+    if e['kind'] != 'engine' or e.get('shape') != 'warp': continue
+    s = 1 if e['y'] > mid else -1
+    for q in d['pieces']:
+        if q['kind'] != 'fin' or (q['y'] - mid) * s <= 0: continue
+        a = math.radians(abs(q['lean'])); H = q['height']
+        up = e['deck'] * D + e.get('lift', 0) - q['deck'] * D - q.get('lift', 0) - H * math.cos(a)
+        out = (e['y'] - q['y']) * s * c - H * math.sin(a)
+        assert math.hypot(up, out) < .5 * e['size'] * c, (up, out, e['size'] * c)
+        seen += 1
+assert seen == 2
+PY
+	then
+		pass=$((pass+1))
+		echo "  ok    a big saucer's pylons reach into its nacelles"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a big saucer's pylons reach into its nacelles"
+	fi
+	# City buildings with media screens (the user, 2026-12-29): a skyscraper
+	# with a lift in each tower, a retail block and a small business; screens
+	# in their places by themselves, many or none when asked, each one whole
+	# rectangle marked for the hook; another look keeps the building.
+	cityok=1
+	"$SHIPGEN" generate-plan "$WORK/gen/sky.json" --style skyscraper --towers 2 --decks 14 --length 200 --seed 7 --tries 1 --builds 0 > "$WORK/gen/sky.txt" 2>&1 || cityok=0
+	"$SHIPGEN" generate-plan "$WORK/gen/retail.json" --style retail --seed 2 --tries 1 --builds 0 --screens many --look Chrome_High-tech > "$WORK/gen/retail.txt" 2>&1 || cityok=0
+	"$SHIPGEN" generate-plan "$WORK/gen/shop.json" --style shop --purpose cantina --decks 1 --seed 4 --tries 1 --builds 0 > "$WORK/gen/shop.txt" 2>&1 || cityok=0
+	"$SHIPGEN" generate-plan "$WORK/gen/shop-dark.json" --style shop --seed 4 --tries 1 --builds 0 --screens none > "$WORK/gen/shop-dark.txt" 2>&1 || cityok=0
+	"$SHIPGEN" generate-plan "$WORK/gen/shop-bad.json" --style shop --screens lots > /dev/null 2>&1 && cityok=0
+	for st in sky retail shop; do
+		(
+			"$SHIPGEN" build-plan "$WORK/gen/$st.json" --out "$WORK/gen/$st.SoH" > "$WORK/gen/$st-build.txt" 2>&1
+			"$SHIPGEN" displays "$WORK/gen/$st.SoH" > "$WORK/gen/$st-displays.txt" 2>&1; echo "exit $?" >> "$WORK/gen/$st-displays.txt"
+		) &
+	done
+	wait
+	for st in sky retail shop; do
+		grep -q '100 % of the floor in rooms' "$WORK/gen/$st.txt" || cityok=0
+		grep -q 'do not fit\|no way in' "$WORK/gen/$st.txt" && cityok=0
+		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || cityok=0
+		grep -q 'separate parts' "$WORK/gen/$st-build.txt" && cityok=0
+		grep -q '^exit 0$' "$WORK/gen/$st-displays.txt" || cityok=0
+	done
+	python3 - "$WORK/gen" <<'PY' || cityok=0
+import json, sys
+def plan(n): return json.load(open(sys.argv[1] + '/' + n + '.json'))
+def screens(d): return [p['shape'] for p in d['pieces'] if p['kind'] == 'screen']
+sky, retail, shop, dark = map(plan, ('sky', 'retail', 'shop', 'shop-dark'))
+print(screens(sky), screens(retail), screens(shop), screens(dark))
+assert sum(r['type'] == 'Turbo Lift' for r in sky['rooms']) == 2
+assert screens(sky).count('wall') >= 2 and 'inside' in screens(sky)
+assert screens(retail).count('wall') >= 3 and 'posts' in screens(retail)
+assert sorted(screens(shop)) == ['inside', 'posts']
+assert not screens(dark)
+assert shop['building']['industry'] == 'cantina'
+PY
+	if [ $cityok = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated skyscrapers, retail blocks and small businesses, with lifts and media screens"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  generated skyscrapers, retail blocks and small businesses"
+		grep -h 'Errors\|separate' "$WORK"/gen/{sky,retail,shop}-build.txt; grep -h 'Media' "$WORK"/gen/{sky,retail,shop}.txt
+	fi
 	# The ship generator (#12): each style makes a ship of its template with a
 	# bridge on the top deck, ladders and a turbolift between the decks, and
 	# most of its hull left as volume for the systems; the cruiser built has
@@ -4137,7 +4768,7 @@ PY
 	done
 	"$SHIPGEN" build-plan "$WORK/gen/cruiser.json" --out "$WORK/gen/cruiser.SoH" > "$WORK/gen/cruiser-build.txt" 2>&1
 	grep -q 'Errors (0)' "$WORK/gen/cruiser-build.txt" || shipok=0
-	"$SHIPGEN" path-check "$WORK/gen/cruiser.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || shipok=0
+	"$SHIPGEN" path-check "$WORK/gen/cruiser.SoH" 2>&1 | qgrep ' in 1 network(s)' || shipok=0
 	cp "$WORK/gen/modern.json" "$WORK/gen/tool.json"
 	"$SHIPGEN" plan-tool "$WORK/gen/tool.json" generate_plan '{"kind":"ship","style":"freighter","seed":5,"tries":2,"builds":0}' > "$WORK/gen/tool.txt" 2>&1
 	grep -q '^Generated a plan' "$WORK/gen/tool.txt" && grep -q 'Template: cargo_hauler' "$WORK/gen/tool.txt" || shipok=0
@@ -4155,7 +4786,7 @@ PY
 	# the carrier and the ring station built have no errors and one network
 	# of walk paths.
 	moreships=1
-	for st in saucer tailsitter expanse carrier lance twin hauler ring dropship spaceplane earthalliance landship; do
+	for st in saucer tailsitter expanse corvette carrier lance twin hauler ring dropship spaceplane earthalliance landship; do
 		"$SHIPGEN" generate-plan "$WORK/gen/$st.json" --kind ship --style $st --seed 2 --tries 1 --builds 0 > "$WORK/gen/$st.txt" 2>&1 || moreships=0
 		grep -qE ', [4-9][0-9] % volume\.$' "$WORK/gen/$st.txt" || moreships=0
 		grep -q 'No ladder\|no way in\|Not placed\|no corridor beside\|no outside wall' "$WORK/gen/$st.txt" && moreships=0
@@ -4170,14 +4801,16 @@ exits = [x.get('exit') for x in d['doors'] if x.get('exit')]
 if st == 'carrier':
     assert len(bays) >= 1 and len(spots) == len(bays) and all(s['kind'] == 'space' for s in spots)
     assert exits.count('none') >= 6 * len(bays)
+if st == 'corvette':
+    assert len(bays) == 1 and any(s['kind'] == 'ground' for s in spots) and exits.count('ramp') >= 4
 if st == 'dropship':
     assert len(bays) == 1 and len(spots) == 1 and spots[0]['kind'] == 'ground' and exits.count('ramp') >= 4
 PY
 	done
-	for st in carrier ring earthalliance landship; do
+	for st in carrier ring earthalliance landship corvette; do
 		"$SHIPGEN" build-plan "$WORK/gen/$st.json" --out "$WORK/gen/$st.SoH" > "$WORK/gen/$st-build.txt" 2>&1
 		grep -q 'Errors (0)' "$WORK/gen/$st-build.txt" || moreships=0
-		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || moreships=0
+		"$SHIPGEN" path-check "$WORK/gen/$st.SoH" 2>&1 | qgrep ' in 1 network(s)' || moreships=0
 	done
 	# A look shapes a generated building: Art Deco steps the towers in and
 	# puts a spire up, Solarpunk terraces it with gardens, Gothic puts up
@@ -4191,10 +4824,10 @@ PY
 	grep -q 'for the look: pinnacles' "$WORK/gen/gothic.txt" || moreships=0
 	grep -q 'do not fit\|No ladder\|no way in' "$WORK"/gen/{deco,solarpunk,gothic}.txt && moreships=0
 	grep -q 'Consoles: lcars\.' "$WORK/gen/saucer.txt" && grep -q 'Consoles: starwars\.' "$WORK/gen/spaceplane.txt" && grep -q 'Consoles: upright\.' "$WORK/gen/lance.txt" || moreships=0
-	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | grep -q 'Consoles: holographic\.' || moreships=0
-	"$SHIPGEN" generate-plan "$WORK/gen/chairs.json" --kind ship --style wedge --console hazeron --tries 1 --builds 0 2>&1 | grep -q 'Consoles: hazeron\.' || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/chrome.json" --kind ship --style wedge --look Chrome_High-tech --tries 1 --builds 0 2>&1 | qgrep 'Consoles: holographic\.' || moreships=0
+	"$SHIPGEN" generate-plan "$WORK/gen/chairs.json" --kind ship --style wedge --console hazeron --tries 1 --builds 0 2>&1 | qgrep 'Consoles: hazeron\.' || moreships=0
 	# Ships get only rooms the game does something with; a length in meters
-	# is taken as meters (60 m: 39 cells of 5 ft, and the 2 cells round).
+	# is taken as meters (60 m: 197 ft, drives and all, within 5 %).
 	for st in saucer carrier hauler; do
 		python3 - "$WORK/gen/$st.json" <<'PY' || moreships=0
 import json, sys
@@ -4205,14 +4838,16 @@ assert {r['type'] for r in d['rooms']} <= useful, {r['type'] for r in d['rooms']
 PY
 	done
 	"$SHIPGEN" generate-plan "$WORK/gen/metric.json" --kind ship --style cruiser --length 60m --tries 1 --builds 0 > /dev/null 2>&1 || moreships=0
-	python3 -c "import json,sys; sys.exit(0 if json.load(open('$WORK/gen/metric.json'))['width'] == 43 else 1)" || moreships=0
+	"$SHIPGEN" build-plan "$WORK/gen/metric.json" --out "$WORK/gen/metric.SoH" > /dev/null 2>&1 || moreships=0
+	"$SHIPGEN" parts "$WORK/gen/metric.SoH" 2>/dev/null | grep -E ' Hull ' | sed -nE 's/.* y (-?[0-9.]+)\.\.(-?[0-9.]+) .*/\1 \2/p' |
+		awk 'NR == 1 || $1 < a { a = $1 } NR == 1 || $2 > b { b = $2 } END { exit !(NR && b - a > 187 && b - a < 207) }' || moreships=0
 	if [ $moreships = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated saucer, rocket, Expanse tower, carrier, long-gun, twin hull, hauler, ring station, dropship and spaceplane; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles, only the rooms they need and the rest as volume; lengths in meters"
+		echo "  ok    generated saucer, rocket, Expanse tower, corvette, carrier, long-gun, twin hull, hauler, ring station, dropship and spaceplane; hangars with bay doors and vehicle spots; looks shape buildings, ships get consoles, only the rooms they need and the rest as volume; lengths in meters"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated ships of the further layouts"
-		head -1 "$WORK"/gen/{saucer,tailsitter,expanse,carrier,lance,twin,hauler,ring,dropship,spaceplane}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring}-build.txt
+		head -1 "$WORK"/gen/{saucer,tailsitter,expanse,corvette,carrier,lance,twin,hauler,ring,dropship,spaceplane}.txt; grep -h 'Errors' "$WORK"/gen/{carrier,ring,corvette}-build.txt
 	fi
 	# Vehicle bays asked for: a ground bay with a ramp and a fighter bay
 	# with a door on a cruiser (with the halls still one network), the
@@ -4222,7 +4857,7 @@ PY
 	"$SHIPGEN" generate-plan "$WORK/gen/bays.json" --kind ship --style cruiser --seed 1 --tries 6 --builds 0 --bays both > "$WORK/gen/bays.txt" 2>&1 || bays=0
 	"$SHIPGEN" build-plan "$WORK/gen/bays.json" --out "$WORK/gen/bays.SoH" > "$WORK/gen/bays-build.txt" 2>&1
 	grep -q 'Errors (0)' "$WORK/gen/bays-build.txt" || bays=0
-	"$SHIPGEN" path-check "$WORK/gen/bays.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || bays=0
+	"$SHIPGEN" path-check "$WORK/gen/bays.SoH" 2>&1 | qgrep ' in 1 network(s)' || bays=0
 	"$SHIPGEN" generate-plan "$WORK/gen/launch.json" --kind ship --style carrier --seed 1 --tries 1 --builds 0 --launchers > /dev/null 2>&1 || bays=0
 	"$SHIPGEN" generate-plan "$WORK/gen/plane.json" --kind ship --style spaceplane --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 || bays=0
 	"$SHIPGEN" generate-plan "$WORK/gen/notr.json" --kind ship --style cruiser --seed 1 --tries 1 --builds 0 --no-transporter > /dev/null 2>&1 || bays=0
@@ -4245,11 +4880,12 @@ assert not any(r['type'] == 'Transporter Room' for r in n['rooms']) and 'transpo
 o = load('noall')
 assert not any(r['type'] in ('Sick Bay', 'Weapon Bay') for r in o['rooms']), [r['type'] for r in o['rooms']]
 assert {'medic', 'firecontrol', 'shield'} <= set(o.get('leaveOut', []))
-assert any(r['type'] == 'Weapon Bay' for r in d['rooms']) and any(r['type'] == 'Sick Bay' for r in d['rooms'])
+assert any(r['type'] == 'Sick Bay' for r in d['rooms']) and not any(r['type'] == 'Weapon Bay' for r in d['rooms'])
+assert any(s['type'] == 'firecontrol' for s in d['stations']) and not any(s['type'] == 'firecontrol' for s in o.get('stations', []))
 PY
 	if [ $bays = 1 ]; then
 		pass=$((pass+1))
-		echo "  ok    generated vehicle bays (ground with a ramp, fighters with a door, launchers and recovery runways); a transporter room, sick bay and weapon bay on every ship unless left out"
+		echo "  ok    generated vehicle bays (ground with a ramp, fighters with a door, launchers and recovery runways); a transporter room, a sick bay and fire control on every ship unless left out"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  generated vehicle bays or transporter rooms"
@@ -4257,35 +4893,123 @@ PY
 	fi
 	# Styles scaled to a size asked for (the user, 2026-12-02): a cruiser at
 	# twice its length has twice the decks, still builds and walks as one;
-	# --no-scale keeps the style's three decks. Holographic panels: the desks
+	# --no-scale keeps the parts' size, with one deck more for the length. Holographic panels: the desks
 	# see-through and glowing, an emitter pad under them.
 	scaled=1
-	"$SHIPGEN" generate-plan "$WORK/gen/big.json" --kind ship --style cruiser --seed 1 --length 420 --tries 1 --builds 0 > "$WORK/gen/big.txt" 2>&1 || scaled=0
+	"$SHIPGEN" generate-plan "$WORK/gen/big.json" --kind ship --style cruiser --seed 1 --length 540 --tries 1 --builds 0 > "$WORK/gen/big.txt" 2>&1 || scaled=0
 	grep -q 'The style scaled to the size asked for' "$WORK/gen/big.txt" || scaled=0
 	"$SHIPGEN" build-plan "$WORK/gen/big.json" --out "$WORK/gen/big.SoH" > "$WORK/gen/big-build.txt" 2>&1
 	grep -q 'Errors (0)' "$WORK/gen/big-build.txt" || scaled=0
-	"$SHIPGEN" path-check "$WORK/gen/big.SoH" 2>&1 | head -1 | grep -q ' in 1 network(s)' || scaled=0
-	"$SHIPGEN" generate-plan "$WORK/gen/bigoff.json" --kind ship --style cruiser --seed 1 --length 420 --no-scale --tries 1 --builds 0 > /dev/null 2>&1 || scaled=0
+	"$SHIPGEN" path-check "$WORK/gen/big.SoH" 2>&1 | qgrep ' in 1 network(s)' || scaled=0
+	"$SHIPGEN" generate-plan "$WORK/gen/bigoff.json" --kind ship --style cruiser --seed 1 --length 540 --no-scale --tries 1 --builds 0 > /dev/null 2>&1 || scaled=0
 	"$SHIPGEN" generate-plan "$WORK/gen/holo.json" --kind ship --style wedge --console lcars --seed 1 --tries 1 --builds 0 > /dev/null 2>&1 || scaled=0
 	python3 - "$WORK/gen" <<'PY' || scaled=0
 import json, sys
 g = sys.argv[1]
 assert json.load(open(g + '/big.json'))['decks'] == 6
-assert json.load(open(g + '/bigoff.json'))['decks'] == 3
+assert json.load(open(g + '/bigoff.json'))['decks'] == 4
 p = json.load(open(g + '/holo.json')); p['consoleHolo'] = True
 json.dump(p, open(g + '/holo.json', 'w'))
 PY
 	"$SHIPGEN" build-plan "$WORK/gen/holo.json" --out "$WORK/gen/holo.SoH" > "$WORK/gen/holo-build.txt" 2>&1
 	grep -q 'Errors (0)' "$WORK/gen/holo-build.txt" || scaled=0
 	desk=$("$SHIPGEN" parts "$WORK/gen/holo.SoH" 2>&1 | grep -m1 'Mesh  \[Bridge 1\]' | awk '{print $1}')
-	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | grep -q 'slot 4 .*opacity 0.60  self-lit 1.00' || scaled=0
-	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | grep -q 'opacity 0.10  self-lit 1.00' || scaled=0
+	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | qgrep  'slot 4 .*opacity 0.60  self-lit 1.00' || scaled=0
+	"$SHIPGEN" faces "$WORK/gen/holo.SoH" "$desk" 2>&1 | qgrep  'opacity 0.10  self-lit 1.00' || scaled=0
 	if [ $scaled = 1 ]; then
 		pass=$((pass+1))
 		echo "  ok    styles scaled to the length asked for (or not, with --no-scale); holographic desk panels"
 	else
 		fail=$((fail+1))
 		echo "  FAIL  scaled styles or holographic desk panels"
+	fi
+	# Ships of every size (the user, 2026-12-27): one that can be built on a
+	# planet, and a big one with four weapon bays, two FTL drives and a hangar
+	# for ships. One bridge, high up, the crew's rooms round it one deck down,
+	# one transporter room; an emitter for each weapon bay; the beds in the
+	# quarters; nothing on the roofs hanging through a ceiling.
+	sizes=1
+	mkdir -p "$WORK/gen"
+	"$SHIPGEN" generate-plan "$WORK/gen/planet.json" --kind ship --style cruiser --seed 2 --size planet --tries 1 --builds 0 > /dev/null 2>&1 || sizes=0
+	"$SHIPGEN" build-plan "$WORK/gen/planet.json" --out "$WORK/gen/planet.SoH" > "$WORK/gen/planet-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/planet-build.txt" || sizes=0
+	grep -q 'must be built in space' "$WORK/gen/planet-build.txt" && sizes=0
+	"$SHIPGEN" generate-plan "$WORK/gen/crew.json" --kind ship --style cruiser --seed 2 --length 656 --weapon-bays 4 --ftl-drives 2 --tries 1 --builds 0 > /dev/null 2>&1 || sizes=0
+	"$SHIPGEN" build-plan "$WORK/gen/crew.json" --out "$WORK/gen/crew.SoH" > "$WORK/gen/crew-build.txt" 2>&1
+	grep -q 'Errors (0)' "$WORK/gen/crew-build.txt" || sizes=0
+	"$SHIPGEN" path-check "$WORK/gen/crew.SoH" 2>&1 | qgrep ' in 1 network(s)' || sizes=0
+	"$SHIPGEN" generate-plan "$WORK/gen/nohangar.json" --kind ship --style cruiser --seed 2 --length 656 --no-hangar --ftl-drives 0 --tries 1 --builds 0 > /dev/null 2>&1 || sizes=0
+	"$SHIPGEN" parts "$WORK/gen/crew.SoH" > "$WORK/gen/crew-parts.txt" 2>&1
+	# Every style has the rooms a crew needs, small and at about 200 m.
+	for st in $("$SHIPGEN" generate-plan --list 2>&1 | sed -nE 's/^ship ([a-z]+):.*/\1/p'); do
+		for size in planet medium; do
+			"$SHIPGEN" generate-plan "$WORK/gen/rooms-$st-$size.json" --kind ship --style $st --seed 3 --size $size --tries 1 --builds 0 > /dev/null 2>&1 || sizes=0
+		done
+	done
+	python3 - "$WORK/gen" <<'PY' || sizes=0
+import json, re, sys
+g = sys.argv[1]
+def load(n): return json.load(open(g + '/' + n + '.json'))
+def runs(s):
+    out = []
+    for t in s.split(','):
+        a, _, b = t.partition('*')
+        out += [int(b)] * int(a) if b else [int(a)]
+    return out
+import glob
+plans = glob.glob(g + '/rooms-*.json')
+assert len(plans) >= 30, len(plans)
+for f in plans:
+    p = json.load(open(f))
+    used = {int(t.split('*')[-1]) for l in p['layers'] for t in l['room'].split(',')}
+    have = [r['type'] for i, r in enumerate(p['rooms']) if i in used]
+    assert have.count('Bridge') == 1 and have.count('Transporter Room') == 1 and 'Engine Room' in have and 'Crew Cabin' in have, (f, have)
+d = load('crew')
+W = d['width']
+at = {}
+for deck, layer in enumerate(d['layers']):
+    for j, r in enumerate(runs(layer['room'])):
+        if r >= 0:
+            at.setdefault(r, []).append((deck, j // 4 % W))
+types = [r['type'] for r in d['rooms']]
+assert d['decks'] >= 7, d['decks']
+assert types.count('Bridge') == 1 and types.count('Transporter Room') == 1
+bridge = at[types.index('Bridge')]
+bdeck, bx = bridge[0][0], sum(x for _, x in bridge) / len(bridge)
+used = [c[0][0] for r, c in at.items() if types[r] not in ('Hall', 'Turbo Lift')]
+assert bdeck == max(used)
+crew = [r for r, t in enumerate(types) if r in at and t in ('Stateroom', 'Officer Cabin', 'Crew Cabin', 'Sick Bay', 'Transporter Room')]
+assert len(crew) > 10 and all(bdeck - 2 <= at[r][0][0] <= bdeck for r in crew), [(types[r], at[r][0][0]) for r in crew]
+assert sum(at[r][0][0] == bdeck - 1 for r in crew) > len(crew) / 2
+assert types.count('Vehicle Bay') == 1 and types.count('Open to Deck Below') >= 2
+assert any(x.get('decksUp', 0) >= 2 for x in d['doors'])
+assert sum(e['kind'] == 'weapon' for e in d['emitters']) == 4
+assert sum(s['type'] == 'firecontrol' for s in d['stations']) == 4
+assert sum(s['type'] == 'engineer' for s in d['stations']) == 2
+assert 'Open to Deck Below' not in [r['type'] for r in load('nohangar')['rooms']] and load('nohangar')['ftl'] == 'none'
+rooms, berths, pieces = [], [], []
+for l in open(g + '/crew-parts.txt'):
+    m = re.match(r'\s*\d+\s+(.*?)  .*?x (\S+?)\.\.(\S+)\s+y (\S+?)\.\.(\S+)\s+z (\S+?)\.\.(\S+)', l)
+    if not m: continue
+    b = [float(v) for v in m.groups()[1:]]
+    if 'Room Void' in l and 'tied' not in l: rooms.append((re.search(r'\[(.*?)\]', l)[1], b))
+    elif 'Berth' in m[1]: berths.append(b)
+    elif 'Hull  [Piece]' in l: pieces.append(b)
+def inside(b, r): return r[0] <= (b[0] + b[1]) / 2 <= r[1] and r[2] <= (b[2] + b[3]) / 2 <= r[3] and r[4] - 1 <= b[4] <= r[5]
+assert len(berths) > 20
+for b in berths:
+    where = [n for n, r in rooms if inside(b, r)]
+    assert not any(n.startswith('Vehicle Bay') for n in where), where
+hang = [(p, n) for p in pieces for n, r in rooms if min(min(p[i + 1], r[i + 1]) - max(p[i], r[i]) for i in (0, 2, 4)) > .6]
+assert not hang, hang[:3]
+PY
+	if [ $sizes = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    generated ships for a planet and big ones: the crew by the bridge, a hangar, weapon bays with their emitters, two FTL drives, beds in the quarters, no part through a ceiling"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  the sizes and rooms of generated ships"
+		grep -hE 'Error|Warning' "$WORK/gen/planet-build.txt" "$WORK/gen/crew-build.txt" | head -5
 	fi
 	# Paint brushed in the 3D view: a brush over the whole ship from above in
 	# one colour, then from below in another. Only the first faces in view are

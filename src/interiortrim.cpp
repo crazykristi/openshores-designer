@@ -705,7 +705,7 @@ InteriorTrimResult AddInteriorTrim(AuDesign& design, const TriPlan& plan, const 
 			continue;
 		RoomCtx r;
 		r.deck = tr.deck;
-		r.clear = plan.deckFeet - plan.floorFeet;
+		r.clear = plan.ClearFeet(tr.deck);
 		r.group = tr.group;
 		// The lamps' colour as the ceiling lights have it, turned down to the strength.
 		QColor colour = room.lightColour.isValid() ? room.lightColour : plan.lightColour;

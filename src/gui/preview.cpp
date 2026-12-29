@@ -673,7 +673,7 @@ void DesignPreview::SetOverlay(const AuScTriList& tris, const QColor& colour)
 {
 	m_overlay = tris;
 	m_overlayColour = colour;
-	m_hasOverlay = true;
+	m_hasOverlay = !tris.isEmpty();
 	RebuildGeometry();
 	update();
 }
@@ -876,6 +876,14 @@ void DesignPreview::RebuildGeometry()
 			return slot;
 		};
 
+		if(m_hasOverlay)
+			for(const AuScTri& t : m_overlay)
+			{
+				const AuScPoint* v[3] = { &t.V0(), &t.V1(), &t.V2() };
+				for(int i = 0; i < 3; ++i)
+					addVertex(blend[-1], *v[i], m_overlayColour, float(m_overlayColour.alphaF()), -1);
+			}
+
 		QList<const AuScPart*> contrails;
 		for(AuScParts::const_iterator it = parts.constBegin(); it != parts.constEnd(); ++it)
 		{
@@ -895,11 +903,19 @@ void DesignPreview::RebuildGeometry()
 			if(part->IsRoomMesh() && !m_showRooms)
 				continue;
 			if(!part->IsVisibleInFinalModel() && !part->IsHullMesh() && !part->IsRoomMesh() &&
-				!part->IsSite() && !part->IsBuildZone() && !part->IsDoor() && !part->IsWindow())
+				!part->IsSite() && !part->IsBuildZone() && !part->IsDoor() && !part->IsWindow() && !part->IsTurret())
 				continue;
 
 			AuScTriRenderList opaqueTris, transparentTris;
-			part->RenderTriangles(opaqueTris, transparentTris, themeColors);
+			if(const AuScTurret* turret = dynamic_cast<const AuScTurret*>(part))
+			{
+				// In this state it gives all of itself: base, gun and screen.
+				AuScTurret whole(*turret);
+				whole.SetState(AuScTurret::GunnerScreen);
+				whole.RenderTriangles(opaqueTris, transparentTris, themeColors);
+			}
+			else
+				part->RenderTriangles(opaqueTris, transparentTris, themeColors);
 
 			// The hull and the site are drawn see through so that the inside
 			// of the ship or building can be seen.
@@ -1100,7 +1116,7 @@ void DesignPreview::FrameAll()
 
 void DesignPreview::BuildCameraMatrix(QMatrix4x4& projection, QMatrix4x4& view) const
 {
-	const double fov = 45.0;
+	const double fov = m_fly ? m_fov : 45.0;
 	// Inside the ship the near plane has to be close, or walls vanish.
 	const double nearP = m_fly ? 0.2 : 1.0;
 	const double farP = m_distance * 10.0 + 1000.0;
@@ -1115,6 +1131,14 @@ void DesignPreview::BuildCameraMatrix(QMatrix4x4& projection, QMatrix4x4& view) 
 	eye += QVector3D(m_center.x(), m_center.y(), m_centerZ);
 	const QVector3D target(m_center.x(), m_center.y(), m_centerZ);
 	view.lookAt(eye, target, QVector3D(0, 0, 1));
+}
+
+void DesignPreview::SetEye(const QVector3D& eye, float yaw, float pitch, float fov)
+{
+	SetFreeFly(true);
+	m_eye = eye;
+	m_fov = fov;
+	SetViewAngles(yaw, pitch);
 }
 
 QVector3D DesignPreview::OrbitOffset() const

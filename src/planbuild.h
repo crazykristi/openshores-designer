@@ -151,6 +151,25 @@ struct PlanBuildOptions
 	bool	hullClearance = true;	// Hull voids round the outside where the game would stop walkers short of the hull.
 };
 
+// Where a turret that works can fire (PlanPiece::weapon). The game follows a
+// line from its muzzle, and the ship's own hull and what stands on it stops it.
+struct TurretField
+{
+	enum { Round = 36, High = 19 };		// Steps of 10 degrees: round from fore to port; from straight down to straight up.
+	int				piece = -1;			// In TriPlan::pieces.
+	bool			under = false;
+	AuPoint			at;					// What the gun turns about, plan space, feet.
+	double			size = 0;			// Its radius, feet.
+	QVector<bool>	open;				// [high * Round + round].
+	bool	Open(int high, int round) const { return open.value(high * Round + round); }
+	// The share of the ways it can fire, of those above (or below) level.
+	double	Share(bool above) const;
+	QString	Text() const;
+};
+// The turrets of 'plan' that work (or only its piece 'only'), on the shaped
+// hull ('hullTris', plan space).
+QList<TurretField>	TurretFields(const TriPlan& plan, const AuScTriList& hullTris, int only = -1);
+
 struct PlanBuildReport
 {
 	bool			ok = false;
@@ -203,6 +222,9 @@ struct PlanBuildReport
 	// The stations placed by hand: their part in the design, by index in
 	// TriPlan::stations (for setting a weapon bay's or FTL drive's volume
 	// on the built blueprint).
+	QList<quint16>	turretParts;		// Turrets that work in the game (PlanPiece::weapon).
+	int				turrets = 0;		// Those with a gunner's station.
+	QList<TurretField>	turretFields;	// Where each of them can fire.
 	QHash<int, quint16>	stationParts;
 	int				ramps = 0;				// Hull doors with a ramp down to the ground.
 	int				stations = 0;

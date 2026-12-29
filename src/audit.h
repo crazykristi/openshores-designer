@@ -76,6 +76,7 @@ public:
 	// Closed, or closed but for door and window openings: an inside can be told.
 	bool	HasInside() const { return m_solidity.Closed() || m_solidity.ClosedButForOpenings(); }
 	const MeshSolidity& Solidity() const { return m_solidity; }
+	void	SetSolidity(const MeshSolidity& solidity) { m_solidity = solidity; }		// Before SetOpenings.
 	void	SetOpenings(int openings) { m_solidity.openings = openings; }
 
 	// Exact point-in-mesh test. A ray is cast and the crossings counted;
@@ -120,6 +121,7 @@ private:
 
 	int		BuildNode(int start, int count);
 	void	CollectTriangles(int node, const AuPoint& mn, const AuPoint& mx, QVector<int>& out) const;
+	bool	FacesOut(const AuPoint& point) const;
 	int		CountCrossings(const AuPoint& origin, const AuPoint& direction, bool& surface, int* perShell = 0) const;
 	// Several closed surfaces (overlapping hull parts, or a hollow): which
 	// triangle is on which, which way each faces, and which triangles are
@@ -128,6 +130,7 @@ private:
 	// Inside by the shells (all but 'except'): the sum over the shells of
 	// each one's crossings (odd: 1) times its way (out: 1, a hollow: -1).
 	bool	ShellsContain(const AuPoint& point, int except, bool& surface) const;
+	double	m_facing = 1;			// -1: the surface goes round the other way.
 	QVector<int>		m_shellSign;		// Empty: one surface, the plain count.
 
 	QVector<Triangle>	m_triangles;

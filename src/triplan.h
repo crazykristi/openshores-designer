@@ -96,6 +96,10 @@ struct PlanRoom
 	QString	interiorStyle;
 	// Its room shapes (TriPlan::interiorShapes): "" the plan's, "on" or "off".
 	QString	shapes;
+	// A bridge's layout and structure (bridgeshape.h): "" rows facing fore,
+	// "round" or "platform"; and its crew's ellipse, feet fore and across.
+	QString	bridgeLayout;
+	double	bridgeRx = 0, bridgeRy = 0;
 };
 
 // A door on the edge of a cell. The edge is the one triangle 'side' of the
@@ -448,11 +452,28 @@ struct PlanPiece
 	double	thick = 0;			// Feet: the radius of a column, the width of a rib, the eave of a roof.
 	int		paint = 0;
 	int		tint = -1;
+	// The parts (pieceparts.h): 'trim' the palette entry of their second
+	// material (barrels, bells, bands; -1 a dark metal of their own); 'lift'
+	// feet above where they stand; 'lean' degrees (a gun raised, a fin leaning
+	// out, a panel tilted). 'base': "" standing as a prop does, "roof" on top
+	// of the hull of 'deck' (also of the highest deck), "deck" from the level
+	// of the deck's floor, whatever is under it (an engine at a hull's side),
+	// "under" hanging from the underside of the hull of 'deck' (turrets).
+	int		trim = -1;
+	double	lift = 0;
+	double	lean = 0;
+	QString	base;
 	// The build puts each solid of the piece (as SplitSolids takes them apart) in
 	// a hull part of its own, not all of one finish together: for test ships
 	// that tell whether the game takes solids built through each other in one part.
 	bool	split = false;
+	// A turret that works in the game (Part_Turret, ships only): "energy",
+	// "ballistic" or "launcher"; "" is a shape on the hull. It rests looking
+	// fore (the game turns it from there) and needs a gunner: a station of
+	// type "gunner", which the build puts in when there is none.
+	QString	weapon;
 	bool	skip = false;
+	bool Works() const { return kind == "turret" && !weapon.isEmpty(); }
 };
 
 // An emitter on the hull, put in from a hull triangle of a deck (seen from
@@ -646,6 +667,9 @@ struct PlanStation
 	// Fire control: its weapon bay's volume; engineer: its FTL drive's; in
 	// cubic meters, 0 for the build's (or ModuleSpec::weaponBay/ftlDrive).
 	quint32	volume = 0;
+	// Feet its floor is raised: the captain on a bridge's platform
+	// (PlanRoom::bridgeLayout); see TriPlan::RaisedFeet.
+	double	raised = 0;
 	bool	skip = false;
 };
 
@@ -670,6 +694,23 @@ struct PlanPad
 	bool	skip = false;
 };
 
+// A hologram placed by hand: a square pad (livedisplay.h) of its own size, where
+// a hook in the game's client shows the star map, the sensors or the own ship's damage. Of a kind that
+// is placed by hand, the build adds none itself (TriPlan::holoMap).
+struct PlanHolo
+{
+	int		deck = 0;
+	double	x = 0;
+	double	y = 0;
+	QString	kind = "nav";		// "nav" (the star map), "sensors" or "damage".
+	QString	place = "table";	// "floor", "table" (the pad is its top) or "floating".
+	double	size = 4;			// Feet, the pad's side; the hologram is as wide.
+	bool	skip = false;
+
+	int		Kind() const { return kind == "sensors" ? 1 : kind == "damage" ? 2 : 0; }	// Of LiveHologramKinds.
+	const char*	Shows() const { return kind == "sensors" ? "sensors" : kind == "damage" ? "damage control" : "star map"; }
+};
+
 // A walk path drawn by hand: straight from the middle of one triangle to the
 // middle of another, on the floor of one room (the automatic paths run
 // through triangle middles too, so they meet).
@@ -691,6 +732,9 @@ public:
 	QString	templateKey = "military_frigate";	// What the furnishing follows (shipgen.h, AllTemplates()).
 	QString	ftlDrive = "wormhole-p";			// The FTL drive (Brief::ftlDrive).
 	QString	maneuverDrive = "gravity";			// "gravity" or "rocket" (Brief::maneuverDrive).
+	// Ships: the hull type (HullTypeChoices): "none" (unstreamlined),
+	// "atmospheric", "seasurface" or "submersible".
+	QString	streamline = "none";
 	bool	station = false;				// A space station (SC_Station): built in space, no FTL drive.
 	// Stations of the template left out, and what goes with them:
 	// "shield" (and the shields), "firecontrol" (and the weapon bay),
@@ -710,6 +754,10 @@ public:
 	// above, an overhang falls to the bottom of the deck below). Either way
 	// the drawn triangles are the least the hull may be.
 	bool	slopedDecks = false;
+	// Decks further apart than rooms are high (a very tall ship): the rooms'
+	// height, the rest above the ceiling is the ship's structure. 0: up to the
+	// deck above. See ClearFeet.
+	double	ceilingFeet = 0;
 	double	windowSillFeet = 3.0;		// Windows: from this high above the floor
 	double	windowTopFeet = 7.5;		// up to this high (less, in a low room).
 	// How stations look (BridgeStyles in names.h). "auto": the console style
@@ -723,8 +771,16 @@ public:
 	bool	directionSigns = false;
 	bool	deckPlans = false;
 	// Holographic display planes high on the bridge walls (#28): "none",
-	// "few" (two a bridge) or "many" (five).
+	// "few" (two a bridge) or "many" (six).
 	QString	holoDisplays = "none";
+	// Hologram pads on the bridge floor, where a hook in the game's client can
+	// show a hologram (livedisplay.h): "none", "nav" (the navigator's star
+	// map), "sensors" (the sensor console's) or "both".
+	QString	holoMap = "none";
+	// Where each pad's hologram is: "floor" (standing on the pad), "table" (the
+	// pad on a table's top) or "floating" (the pad on the floor, the hologram
+	// halfway up to the ceiling).
+	QString	holoNavPlace = "floor", holoSensorPlace = "floor";
 	// Ships: the hull moved by up to half a meter fore and aft and up and down
 	// (never sideways, so it stays on the centre line) to where the game's
 	// volume measure, which counts whole-meter grid points inside the hull,
@@ -850,6 +906,20 @@ public:
 	QList<PlanStation>	stations;
 	QList<PlanBerth>	berths;
 	QList<PlanPad>		pads;
+	QList<PlanHolo>		holos;
+	// The biggest pad whose hologram stays under the ceiling, in feet.
+	// At a place in the plan (cells): higher where the room is open upwards.
+	double	HoloMostFeet(int deck, const QString& place, double x = -1, double y = -1) const;
+	// How high the room is at a place: up through the "Open to Deck Below"
+	// rooms over it.
+	double	TallFeet(int deck, double x, double y) const;
+	// Whether a hologram table stands on a triangle, or close to it.
+	bool	HoloTableAt(const TriRef& t) const;
+	static constexpr double kPlatformFeet = 3.2, kMostRaised = 6;	// A bridge's captain's platform, at most.
+	// How far a station's floor is raised: only where its platform is.
+	double			RaisedFeet(const PlanStation& st) const;
+	static constexpr double kHoloTableFeet = 2.7;	// How high a table's top is.
+	static constexpr double kHoloLeastFeet = 2;
 	QList<PlanPath>		paths;
 	bool	autoStations = true;		// The template's other stations, wherever the build finds room.
 	bool	autoBerths = true;
@@ -997,6 +1067,9 @@ public:
 	void	TriCorners(const TriRef& t, QPointF out[3]) const;	// Counter-clockwise from above.
 	QPointF	TriCentre(const TriRef& t) const;
 	double	DeckFloor(int deck) const { return deck * deckFeet; }
+	// From a deck's floor to the ceiling of its rooms: 'ceilingFeet', but the
+	// whole height on the decks a room open to the deck below goes through.
+	double	ClearFeet(int deck) const;
 
 	// The triangle across each of the three edges of a triangle, in the same
 	// order as its corners: edge 0 is the cell edge, 1 and 2 the diagonals.

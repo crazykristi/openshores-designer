@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "wayfinding.h"
+#include "livedisplay.h"
 #include "triplan.h"
 #include "names.h"
 #include "audesign.h"
@@ -10,6 +11,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QPolygonF>
 #include <QSet>
 #include <cmath>
@@ -240,18 +242,34 @@ void DrawText(QImage& image, double x, double y, const QString& text, const QCol
 }
 
 const int kRowH = 36;					// A sign row's picture height.
-const int kRowW = 340;					// Room for an arrow and 15 letters ("ENGINEERING D12"), three across the atlas.
+const int kRowW = 340;					// Room for an arrow and 15 letters ("ENGINEERING D12"), in tiles on the atlas.
 const double kRowCap = 22;				// The capitals' height in a row.
-const int kPlanPx = 128;				// A deck plan picture's side.
+const int kPlanPx = 126;				// A deck plan picture's side: four to a page of the atlas.
 const int kMarkerPx = 16;
 
 //-- Pictures --------------------------------------------------------------------------------------------------------------
 
-enum Arrow { ARROW_Left, ARROW_Right, ARROW_Up, ARROW_Down };
+// Which way to walk; or, right at the lift or the ladder, up or down with it.
+enum Arrow { ARROW_Left, ARROW_Right, ARROW_Ahead, ARROW_Back, ARROW_LevelUp, ARROW_LevelDown };
 
 const QColor kPillColours[] = { QColor(255, 153, 0), QColor(204, 153, 204), QColor(153, 153, 255), QColor(255, 204, 102) };
 
-QImage RowPicture(const SignLook& look, const QString& label, Arrow arrow, int colourIndex)
+// Two chevrons one over the other: another level, up or down. Never the sign
+// for a way to walk, which is an arrow with a stem.
+void DrawChevrons(QPainter& p, double x, double y, double r, bool up, const QColor& colour)
+{
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(colour, r * .42, Qt::SolidLine, Qt::RoundCap, Qt::MiterJoin));
+	const double s = up ? 1 : -1;
+	for(double at : { -.75, .15 })
+		p.drawPolyline(QPolygonF() << QPointF(x - r * .85, y + s * r * (at + .75)) << QPointF(x, y + s * r * at)
+				<< QPointF(x + r * .85, y + s * r * (at + .75)));
+	p.setPen(Qt::NoPen);
+}
+
+// An arrow and a name; for a place on another deck a badge at the right end,
+// chevrons up or down and the deck's number ('level' 1 or -1, 'deck' from 1).
+QImage RowPicture(const SignLook& look, const QString& label, Arrow arrow, int colourIndex, int level, int deck)
 {
 	QImage image(kRowW, kRowH, QImage::Format_ARGB32);
 	image.fill(look.holo ? QColor(look.panel.red(), look.panel.green(), look.panel.blue(), 110) : look.panel);
@@ -269,23 +287,54 @@ QImage RowPicture(const SignLook& look, const QString& label, Arrow arrow, int c
 	// The arrow in a square at the left.
 	const double c = kRowH / 2.0, r = kRowH * .34, stem = kRowH * .2;
 	const double ax = 7 + c;
-	QPolygonF head;
-	switch(arrow)
-	{
-	case ARROW_Left:	head << QPointF(ax - r, c) << QPointF(ax + r * .1, c - r) << QPointF(ax + r * .1, c + r); break;
-	case ARROW_Right:	head << QPointF(ax + r, c) << QPointF(ax - r * .1, c - r) << QPointF(ax - r * .1, c + r); break;
-	case ARROW_Up:		head << QPointF(ax, c - r) << QPointF(ax - r, c + r * .1) << QPointF(ax + r, c + r * .1); break;
-	case ARROW_Down:	head << QPointF(ax, c + r) << QPointF(ax - r, c - r * .1) << QPointF(ax + r, c - r * .1); break;
-	}
 	p.setBrush(arrowColour);
-	p.drawPolygon(head);
-	if(arrow == ARROW_Left || arrow == ARROW_Right)
-		p.drawRect(QRectF(arrow == ARROW_Left ? ax : ax - r, c - stem / 2, r, stem));
+	if(arrow == ARROW_LevelUp || arrow == ARROW_LevelDown)
+		DrawChevrons(p, ax, c, r * .95, arrow == ARROW_LevelUp, arrowColour);
+	else if(arrow == ARROW_Back)
+	{
+		// Behind the reader: up, round and back down.
+		QPainterPath turn;
+		turn.moveTo(ax + r * .6, c + r);
+		turn.lineTo(ax + r * .6, c - r * .2);
+		turn.arcTo(QRectF(ax - r * .6, c - r * .8, r * 1.2, r * 1.2), 0, 180);
+		turn.lineTo(ax - r * .6, c + r * .3);
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(arrowColour, stem * .8, Qt::SolidLine, Qt::FlatCap));
+		p.drawPath(turn);
+		p.setPen(Qt::NoPen);
+		p.setBrush(arrowColour);
+		p.drawPolygon(QPolygonF() << QPointF(ax - r * .6, c + r) << QPointF(ax - r * 1.25, c + r * .1) << QPointF(ax + r * .05, c + r * .1));
+	}
 	else
-		p.drawRect(QRectF(ax - stem / 2, arrow == ARROW_Up ? c : c - r, stem, r));
-	p.end();
+	{
+		QPolygonF head;
+		if(arrow == ARROW_Ahead)
+			head << QPointF(ax, c - r) << QPointF(ax - r, c + r * .1) << QPointF(ax + r, c + r * .1);
+		else
+		{
+			const double s = arrow == ARROW_Left ? -1 : 1;
+			head << QPointF(ax + s * r, c) << QPointF(ax - s * r * .1, c - r) << QPointF(ax - s * r * .1, c + r);
+		}
+		p.drawPolygon(head);
+		p.drawRect(arrow == ARROW_Ahead ? QRectF(ax - stem / 2, c, stem, r) : QRectF(arrow == ARROW_Left ? ax : ax - r, c - stem / 2, r, stem));
+	}
+	double end = kRowW - 8;
+	if(level != 0)
+	{
+		const QString number = QString::number(deck);
+		const double w = TextWidth(number, kRowCap), left = kRowW - 12 - w - kRowH * .8;
+		const QColor ink = look.pills ? QColor(0, 0, 0) : look.accent;
+		p.setBrush(ink);
+		p.drawRect(QRectF(left - 5, 7, 2, kRowH - 14));
+		DrawChevrons(p, left + kRowH * .36, c, r * .8, level > 0, ink);
+		end = left - 16;
+		p.end();
+		DrawText(image, left + kRowH * .8, (kRowH - kRowCap) / 2, number, ink, kRowCap);
+	}
+	else
+		p.end();
 	const double x = 7 + kRowH + 7;
-	DrawText(image, x, (kRowH - kRowCap) / 2, label.left(15), look.ink, kRowCap, kRowW - x - 8);
+	DrawText(image, x, (kRowH - kRowCap) / 2, label.left(15), look.ink, kRowCap, end - x);
 	return image;
 }
 
@@ -348,6 +397,7 @@ const QList<Destination>& Destinations()
 		list << Destination{ "CONFERENCE", { "Conference Room", "Council Chamber" } };
 		list << Destination{ "SHOPS", { "Shop", "Store", "Market" } };
 		list << Destination{ "EXIT", {} };
+		list << Destination{ "WEAPONS", { "Weapon Bay" } };
 	}
 	return list;
 }
@@ -619,7 +669,8 @@ QList<Spot> FindWalls(const TriPlan& plan, const ShipWalk& walk, const TriRef& s
 
 //-- Holographic displays (#28) ------------------------------------------------------------------------------------------
 
-const int kHoloW = 384, kHoloH = 256;
+// (Six tiles of 126 pixels: four of those fill a page of the atlas.)
+const int kHoloW = 378, kHoloH = 252;
 
 struct Lcg
 {
@@ -642,11 +693,13 @@ QString DisplayName(const QString& name)
 	return out.isEmpty() ? QString("OWN SHIP") : out.left(22);
 }
 
-// One of five kinds of static picture, laid out as a console screen is: a
+// One of six kinds of static picture, laid out as a console screen is: a
 // title band, labelled readouts, names and numbers (high-fidelity designs'
 // screens are pictures of real-looking data, not abstract shapes). In the
 // look's colours, bright on a faint ground: the game multiplies glow by the
 // texture, so dark content would not show on a see-through plane.
+const int kPlaneKinds = 6;		// As LiveDisplayKinds.
+
 QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed)
 {
 	QImage image(kHoloW, kHoloH, QImage::Format_ARGB32);
@@ -679,16 +732,16 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 	p.setBrush(line);
 	p.drawRect(QRectF(10, 33, kHoloW - 20, 1.5));
 	const QString titles[] = { "STELLAR CARTOGRAPHY", DisplayName(plan.name), "SENSOR PLOT", "SYSTEMS STATUS",
-			"SUBSPACE TELEMETRY" };
+			"SUBSPACE TELEMETRY", "DAMAGE CONTROL" };
 	p.end();
-	text(18, 15, titles[kind % 5], 13, bright, kHoloW - 140);
-	text(kHoloW - 18 - TextWidth(QString("%1 / %2").arg(kind % 5 + 1, 2, 10, QChar('0')).arg(5, 2, 10, QChar('0')), 10), 17,
-			QString("%1 / %2").arg(kind % 5 + 1, 2, 10, QChar('0')).arg(5, 2, 10, QChar('0')), 10, dim);
+	text(18, 15, titles[kind % kPlaneKinds], 13, bright, kHoloW - 140);
+	text(kHoloW - 18 - TextWidth(QString("%1 / %2").arg(kind % kPlaneKinds + 1, 2, 10, QChar('0')).arg(kPlaneKinds, 2, 10, QChar('0')), 10), 17,
+			QString("%1 / %2").arg(kind % kPlaneKinds + 1, 2, 10, QChar('0')).arg(kPlaneKinds, 2, 10, QChar('0')), 10, dim);
 	p.begin(&image);
 	p.setRenderHint(QPainter::Antialiasing, true);
 	const QRectF body(14, 44, kHoloW - 28, kHoloH - 58);
 	QList<QPair<QPointF, QString> > labels;		// Lettered after the painting, at these points.
-	switch(kind % 5)
+	switch(kind % kPlaneKinds)
 	{
 	case 0:		// A star chart: named systems on orbit rings, the routes between them.
 	{
@@ -885,6 +938,62 @@ QImage HoloPicture(const SignLook& look, const TriPlan& plan, int kind, int seed
 		}
 		break;
 	}
+	case 5:		// Damage control: the ship from its side, deck by deck, and its systems, all sound.
+	{
+		int x0 = 1 << 30, x1 = -1, d0 = 1 << 30, d1 = -1;
+		QVector<QSet<int> > hull(plan.Decks());
+		for(int deck = 0; deck < plan.Decks(); ++deck)
+			for(int cx = 0; cx < plan.Width(); ++cx)
+			{
+				bool any = false;
+				for(int cy = 0; cy < plan.Depth() && !any; ++cy)
+					for(int k = 0; k < 4 && !any; ++k)
+						any = plan.Hull(TriRef(deck, cx, cy, k));
+				if(!any)
+					continue;
+				hull[deck] << cx;
+				x0 = qMin(x0, cx); x1 = qMax(x1, cx); d0 = qMin(d0, deck); d1 = qMax(d1, deck);
+			}
+		const QRectF area(body.left() + 4, body.top() + 6, body.width() - 130, body.height() - 40);
+		if(x1 >= 0)
+		{
+			const double sc = qMin(area.width() / ((x1 - x0 + 1) * plan.cellFeet), area.height() / ((d1 - d0 + 1) * plan.deckFeet));
+			const double w = plan.cellFeet * sc, h = plan.deckFeet * sc;
+			const double ox = area.center().x() - (x1 - x0 + 1) * w / 2, oy = area.center().y() + (d1 - d0 + 1) * h / 2;
+			p.setRenderHint(QPainter::Antialiasing, false);
+			for(int deck = d0; deck <= d1; ++deck)
+				for(int cx : hull.at(deck))
+				{
+					const int l = int(std::floor(ox + (cx - x0) * w)), r = int(std::floor(ox + (cx - x0 + 1) * w));
+					const int t = int(std::floor(oy - (deck - d0 + 1) * h)), b = int(std::floor(oy - (deck - d0) * h));
+					p.fillRect(QRect(l, t, qMax(1, r - l), qMax(1, b - t)), dim);
+					p.setPen(QPen(faint, 1));
+					p.drawLine(l, t, r, t);				// The decks,
+					p.setPen(QPen(bright, 1.5));		// and the outline.
+					if(!hull.at(deck).contains(cx + 1))
+						p.drawLine(r, t, r, b);
+					if(!hull.at(deck).contains(cx - 1))
+						p.drawLine(l, t, l, b);
+					if(deck == d1 || !hull.at(deck + 1).contains(cx))
+						p.drawLine(l, t, r, t);
+					if(deck == d0 || !hull.at(deck - 1).contains(cx))
+						p.drawLine(l, b, r, b);
+				}
+			p.setRenderHint(QPainter::Antialiasing, true);
+		}
+		const double rx = body.right() - 112;
+		const char* const systems[] = { "HULL", "DRIVES", "WEAPONS", "SENSORS", "SHIELDS", "LIFE SUP" };
+		p.setPen(Qt::NoPen);
+		p.setBrush(line);
+		for(int i = 0; i < 6; ++i)
+		{
+			const double y = body.top() + 10 + i * 26;
+			p.drawEllipse(QPointF(rx + 4, y + 5), 4, 4);
+			labels << qMakePair(QPointF(rx + 14, y), QString(systems[i]));
+		}
+		labels << qMakePair(QPointF(body.left() + 4, body.bottom() - 14), QString("NO DAMAGE REPORTED"));
+		break;
+	}
 	default:	// Telemetry: named channels with values and traces; channel levels.
 	{
 		const char* const channels[] = { "FLUX", "SUBSPACE", "THERMAL" };
@@ -979,12 +1088,32 @@ QList<QPair<AuPoint, AuPoint> > PartBoxes(const AuDesign& design)
 
 //-- The atlas -------------------------------------------------------------------------------------------------------------
 
+// The pictures on pages, one texture slot each. The game (client 2.0.9.1)
+// shrinks a texture bigger than 256 pixels when it loads the design, so one big
+// sheet came out blurred (the user, 2026-12-27): a page is no bigger than that.
+// A picture wider than a page is cut into tiles, plain stretches of a sign
+// row become one column drawn out, and tiles that are alike (an arrow, a
+// name, a row's end) are kept once. Each has a pixel round it of what is
+// beside it in its picture, so that no seam shows.
 struct Atlas
 {
+	struct Piece
+	{
+		QRectF	at;				// Its place in the picture, 0 to 1, y down.
+		int		tile;
+	};
+	struct Tile
+	{
+		QImage	image;			// With the pixel round it.
+		int		page = 0;
+		QPoint	pos;
+	};
 	QList<QImage>	pictures;
 	QHash<QString, int> byKey;
-	QList<QRect>	rects;
-	QImage			image;
+	QList<QList<Piece> > pieces;		// Of each picture.
+	QList<Tile>		tiles;
+	QList<QImage>	pages;
+	double			scale = 1;			// Less than 1: made smaller, for want of slots.
 
 	int Add(const QString& key, const std::function<QImage()>& make)
 	{
@@ -995,48 +1124,149 @@ struct Atlas
 		byKey.insert(key, pictures.size() - 1);
 		return pictures.size() - 1;
 	}
-	void Pack()
+
+	void Cut(const QImage& p, int side, QHash<QByteArray, int>& known)
 	{
-		// 512 wide, or 1024 when that would make it tall: the game draws a
-		// texture no matter its shape, but a squarer one wastes less.
-		qint64 area = 0;
-		for(const QImage& p : pictures)
-			area += qint64(p.width() + 2) * (p.height() + 2);
-		const int width = area > 512 * 640 ? 1024 : 512, gap = 2;
-		int x = 0, y = 0, rowH = 0;
-		// Tallest first packs the shelves well.
-		QList<int> order;
-		for(int i = 0; i < pictures.size(); ++i)
+		QList<Piece> list;
+		const int w = p.width(), h = p.height();
+		auto add = [&](int x, int y, int tw, int th, int drawnW) {
+			QImage t(tw + 2, th + 2, QImage::Format_ARGB32);
+			for(int ty = 0; ty < th + 2; ++ty)
+			{
+				const QRgb* from = reinterpret_cast<const QRgb*>(p.constScanLine(qBound(0, y + ty - 1, h - 1)));
+				QRgb* to = reinterpret_cast<QRgb*>(t.scanLine(ty));
+				for(int tx = 0; tx < tw + 2; ++tx)
+					to[tx] = from[drawnW > tw ? x : qBound(0, x + tx - 1, w - 1)];
+			}
+			QByteArray bits = QByteArray::number(tw) + ':';
+			bits.append(reinterpret_cast<const char*>(t.constBits()), int(t.sizeInBytes()));
+			int tile = known.value(bits, -1);
+			if(tile < 0)
+			{
+				tile = tiles.size();
+				Tile made;
+				made.image = t;
+				tiles << made;
+				known.insert(bits, tile);
+			}
+			list << Piece{ QRectF(double(x) / w, double(y) / h, double(drawnW) / w, double(th) / h), tile };
+		};
+		// Across a sign row: where its columns are all alike for a while, one of them.
+		QList<QPair<int, int> > plain;
+		if(h <= 64 && w > 64)
+			for(int x = 0; x < w;)
+			{
+				int x1 = x + 1;
+				auto same = [&](int c) {
+					for(int y = 0; y < h; ++y)
+						if(p.pixel(c, y) != p.pixel(x, y))
+							return false;
+					return true;
+				};
+				while(x1 < w && same(x1))
+					++x1;
+				// (And the gap after the arrow, so that each name is kept once
+				// and not once for each way it can lie.)
+				if(x1 - x >= 24 || (x1 - x >= w / 50 && x > w / 12 && x < w / 6 && plain.isEmpty()))
+					plain << qMakePair(x, x1);
+				x = x1;
+			}
+		plain << qMakePair(w, w);
+		const int most = side - 2, tile = w > most || h > most ? (h > 64 ? side / 2 - 2 : most) : most;
+		int x = 0;
+		for(const QPair<int, int>& run : plain)
+		{
+			for(; x < run.first; x += qMin(tile, run.first - x))
+				for(int y = 0; y < h; y += tile)
+					add(x, y, qMin(tile, run.first - x), qMin(tile, h - y), qMin(tile, run.first - x));
+			if(run.second > run.first)
+				add(run.first, 0, 1, h, run.second - run.first);
+			x = run.second;
+		}
+		pieces << list;
+	}
+
+	// On shelves, the tallest first. How many pages that takes.
+	int Place(int side)
+	{
+		struct Shelf { int page, y, h, x; };
+		QList<Shelf> shelves;
+		QList<int> used, order;
+		for(int i = 0; i < tiles.size(); ++i)
 			order << i;
-		std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return pictures.at(a).height() > pictures.at(b).height(); });
-		rects = QVector<QRect>(pictures.size()).toList();
+		std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+			const QSize x = tiles.at(a).image.size(), y = tiles.at(b).image.size();
+			return x.height() != y.height() ? x.height() > y.height() : x.width() > y.width(); });
 		for(int i : order)
 		{
-			const QImage& p = pictures.at(i);
-			if(x + p.width() > width)
+			const QSize z = tiles.at(i).image.size();
+			int on = -1;
+			for(int k = 0; k < shelves.size() && on < 0; ++k)
+				if(z.height() <= shelves.at(k).h && shelves.at(k).x + z.width() <= side)
+					on = k;
+			if(on < 0)
 			{
-				x = 0;
-				y += rowH + gap;
-				rowH = 0;
+				int page = 0;
+				while(page < used.size() && used.at(page) + z.height() > side)
+					++page;
+				if(page == used.size())
+					used << 0;
+				shelves << Shelf{ page, used.at(page), z.height(), 0 };
+				used[page] += z.height();
+				on = shelves.size() - 1;
 			}
-			rects[i] = QRect(x, y, p.width(), p.height());
-			x += p.width() + gap;
-			rowH = qMax(rowH, p.height());
+			tiles[i].page = shelves.at(on).page;
+			tiles[i].pos = QPoint(shelves.at(on).x, shelves.at(on).y);
+			shelves[on].x += z.width();
 		}
-		const int height = (y + rowH + 3) / 4 * 4;
-		image = QImage(width, qMax(4, height), QImage::Format_ARGB32);
-		image.fill(Qt::transparent);
-		QPainter p(&image);
-		p.setCompositionMode(QPainter::CompositionMode_Source);
-		for(int i = 0; i < pictures.size(); ++i)
-			p.drawImage(rects.at(i).topLeft(), pictures.at(i));
+		return used.size();
 	}
-	// Texture coordinates of a pixel point of picture i (v up from the bottom).
-	QPointF Uv(int i, double px, double py) const
+
+	// Onto at most 'most' pages of 'side' pixels; smaller where they do not fit.
+	void Pack(int side, int most)
 	{
-		const QRect& r = rects.at(i);
-		return QPointF((r.x() + px) / image.width(), 1.0 - (r.y() + py) / image.height());
+		int count = 0;
+		for(double s : { 1.0, .9, .8, .7, .6, .5, .42, .35, .28, .22, .16 })
+		{
+			scale = s;
+			tiles.clear();
+			pieces.clear();
+			QHash<QByteArray, int> known;
+			for(const QImage& p : pictures)
+				Cut(s < 1 ? p.scaled(qMax(4, qRound(p.width() * s)), qMax(4, qRound(p.height() * s)), Qt::IgnoreAspectRatio,
+						Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32) : p, side, known);
+			count = Place(side);
+			if(count <= most)
+				break;
+		}
+		pages.clear();
+		for(int i = 0; i < count; ++i)
+		{
+			QImage page(side, side, QImage::Format_ARGB32);
+			page.fill(Qt::transparent);
+			QPainter p(&page);
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+			for(const Tile& t : tiles)
+				if(t.page == i)
+					p.drawImage(t.pos, t.image);
+			p.end();
+			// No taller than what is on it.
+			int bottom = 4;
+			for(const Tile& t : tiles)
+				if(t.page == i)
+					bottom = qMax(bottom, t.pos.y() + t.image.height());
+			pages << page.copy(0, 0, side, qMin(side, (bottom + 3) / 4 * 4));
+		}
 	}
+	// Texture coordinates in a tile, fx and fy 0 to 1 across it, y down (v up from the bottom).
+	QPointF Uv(const Piece& piece, double fx, double fy) const
+	{
+		const Tile& t = tiles.at(piece.tile);
+		const QImage& page = pages.at(t.page);
+		return QPointF((t.pos.x() + 1 + fx * (t.image.width() - 2)) / page.width(),
+				1.0 - (t.pos.y() + 1 + fy * (t.image.height() - 2)) / page.height());
+	}
+	int Page(const Piece& piece) const { return tiles.at(piece.tile).page; }
 };
 
 //-- Geometry --------------------------------------------------------------------------------------------------------------
@@ -1061,7 +1291,59 @@ struct Panel
 	bool	post = false;		// Outdoors: a hull part on a post, 'bottom' over the ground at 'groundZ' (plan space).
 	double	groundZ = 0;
 	int		picture = -1;		// Its picture.
+	int		live = 0;			// What a hook in the client may draw there (livedisplay.h), as the picture's kind.
 };
+
+// A hologram pad on the floor (TriPlan::holoMap): square, its middle in plan space.
+struct HoloPad
+{
+	int		deck;
+	QPointF	at;
+	double	size;			// Feet, the picture's side; the rim is outside it.
+	int		kind;			// Of LiveHologramKinds.
+	int		picture;
+	double	stand;			// Feet: how high the table's top it is on is; 0: on the floor.
+	double	lift;			// Feet: a floating hologram's middle over the pad; 0: it stands on it.
+};
+const double kTableHigh = TriPlan::kHoloTableFeet, kTableTop = .3;
+const double kPadRim = .15, kPadHigh = .1;
+
+// What a pad shows without a hook: rings and a cross, solid and dark.
+QImage PadPicture(const SignLook& look, int kind)
+{
+	const int n = 126;
+	QImage image(n, n, QImage::Format_ARGB32);
+	image.fill(QColor(8, 14, 22));
+	QPainter p(&image);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	const QPointF c(n / 2.0, n / 2.0);
+	p.setPen(QPen(look.accent, 2.5));
+	p.drawEllipse(c, 56, 56);
+	p.setPen(QPen(Mix(look.accent, QColor(8, 14, 22), .5), 1.5));
+	p.drawEllipse(c, 40, 40);
+	p.drawEllipse(c, 22, 22);
+	if(kind == 0)			// The star map: a cross along the ship's axes.
+	{
+		p.drawLine(c - QPointF(56, 0), c + QPointF(56, 0));
+		p.drawLine(c - QPointF(0, 56), c + QPointF(0, 56));
+	}
+	else if(kind == 2)		// Damage: a ship's outline, its nose fore.
+	{
+		p.setPen(QPen(look.ink, 2));
+		p.drawConvexPolygon(QPolygonF() << c + QPointF(0, -34) << c + QPointF(11, -12) << c + QPointF(11, 20)
+				<< c + QPointF(20, 32) << c + QPointF(-20, 32) << c + QPointF(-11, 20) << c + QPointF(-11, -12));
+	}
+	else					// Sensors: ticks all round.
+		for(int i = 0; i < 24; ++i)
+		{
+			const QPointF d(std::cos(i * M_PI / 12), std::sin(i * M_PI / 12));
+			p.drawLine(c + d * 46, c + d * 56);
+		}
+	p.setPen(Qt::NoPen);
+	p.setBrush(look.ink);
+	p.drawEllipse(c, 4, 4);
+	return image;
+}
 
 bool IsHallType(const QString& type)
 {
@@ -1071,12 +1353,14 @@ bool IsHallType(const QString& type)
 
 }	// namespace
 
-WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift, int slot,
+WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
+		const QList<int>& slotsFree, int side,
 		const std::function<double(int, double, double)>& standAt)
 {
 	WayfindingResult result;
 	const bool holo = plan.holoDisplays == "few" || plan.holoDisplays == "many";
-	if(!plan.directionSigns && !plan.deckPlans && !holo && plan.labels.isEmpty())
+	const bool pads = plan.holoMap != "none" || !plan.holos.isEmpty();
+	if(!plan.directionSigns && !plan.deckPlans && !holo && !pads && plan.labels.isEmpty())
 		return result;
 	const SignLook look = LookFor(plan);
 	auto toDesign = [&](int deck, const QPointF& w, double up) {
@@ -1129,7 +1413,25 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		}
 		anchors[t.deck] << Anchor{ t, at, kind };
 	};
+	// (Not where a ladder only passes through: two cells and no door.)
+	QSet<qint64> doored;
+	for(const PlanDoor& door : plan.doors)
+	{
+		const TriRef a(door.deck, door.cx, door.cy, door.side);
+		for(const TriRef& t : { a, plan.Across(a, 0) })
+			if(plan.Valid(t) && plan.Room(t) >= 0)
+				doored << qint64(plan.Room(t)) * 1000 + t.deck;
+	}
+	QHash<qint64, int> roomSize;
+	for(const TriRef& t : walk.nodes)
+		++roomSize[qint64(plan.Room(t)) * 1000 + t.deck];
+	auto passing = [&](int deck, int cx, int cy) {
+		const qint64 key = qint64(plan.CellRoom(deck, cx, cy)) * 1000 + deck;
+		return !doored.contains(key) && roomSize.value(key) <= 8;
+	};
 	auto cellAnchor = [&](int deck, int cx, int cy, int kind) {
+		if(kind == kLadder && passing(deck, cx, cy))
+			return;
 		for(int k = 0; k < 4; ++k)
 			if(walk.Node(TriRef(deck, cx, cy, k)) >= 0)
 			{
@@ -1210,7 +1512,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 				}
 	if(anchors.isEmpty() && junctions.isEmpty())
 	{
-		if(!holo && plan.labels.isEmpty())
+		if(!holo && !pads && plan.labels.isEmpty())
 		{
 			result.notes << "Wayfinding: no lift doors, ladders, stairs or branching halls to put signs by.";
 			return result;
@@ -1264,15 +1566,18 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			fields.insert(ti.key(), walk.Field(ti.value()));
 	}
 
-	// The rows of a sign at node 'from', read by someone facing 'facing'
-	// from 'eye': this deck's places nearest first, then the other decks'
-	// ("BRIDGE D3", pointing to the way up or down).
-	auto signRows = [&](Atlas& atlas, int from, const QPointF& eye, const QPointF& facing, int skipKind, int most) {
+	// The rows of a sign at node 'from', read by someone facing 'facing' from
+	// 'eye': this deck's places, nearest first, then those on other decks, the
+	// highest first, each with its deck and whether that is up or down.
+	// 'wall': on a wall by the lift or the ladder at 'by', so nobody can walk
+	// straight on; there a way that starts with that very lift or ladder is
+	// the way up or down and no arrow to walk along.
+	auto signRows = [&](Atlas& atlas, int from, const QPointF& eye, const QPointF& facing, int skipKind, int most, bool wall, const QPointF& by) {
 		const int deck = walk.nodes.at(from).deck;
 		const QPointF right(facing.y(), -facing.x());
 		const int own = DestinationOfType(plan.rooms.at(plan.Room(walk.nodes.at(from))).type);
-		struct Row { bool otherDeck; double dist; int d; int arrow; int endDeck; };
-		QList<Row> found;
+		struct Row { double dist; int d; int arrow; int endDeck; };
+		QList<Row> here, other;
 		for(auto fi = fields.constBegin(); fi != fields.constEnd(); ++fi)
 		{
 			const int d = fi.key();
@@ -1282,34 +1587,44 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			if(there > 1e29f || there < plan.cellFeet)
 				continue;
 			int endDeck = deck;
-			const QPointF way = walk.Towards(fi.value(), from, plan.cellFeet * 2.5, endDeck) - eye;
+			const QPointF to = walk.Towards(fi.value(), from, plan.cellFeet * 2.5, endDeck), way = to - eye;
 			if(endDeck != deck && (d == kLift || d == kLadder || d == kStairs))
 				continue;		// Those only on their own deck.
 			const double len = std::sqrt(QPointF::dotProduct(way, way));
-			Arrow arrow = ARROW_Up;
-			if(len > 1e-6)
+			Arrow arrow = ARROW_Ahead;
+			const QPointF off = to - by;
+			if(wall && endDeck != deck && QPointF::dotProduct(off, off) < plan.cellFeet * plan.cellFeet * 2.6)
+				arrow = endDeck > deck ? ARROW_LevelUp : ARROW_LevelDown;
+			else if(len > 1e-6)
 			{
 				const double r = QPointF::dotProduct(way, right) / len, back = -QPointF::dotProduct(way, facing) / len;
-				if(std::fabs(r) >= .4)
+				if(std::fabs(r) >= (wall ? .25 : .4))
 					arrow = r > 0 ? ARROW_Right : ARROW_Left;
 				else
-					arrow = back > 0 ? ARROW_Down : ARROW_Up;
+					arrow = back > 0 || wall ? ARROW_Back : ARROW_Ahead;
 			}
-			found << Row{ endDeck != deck, double(there), d, int(arrow), endDeck };
+			(endDeck != deck ? other : here) << Row{ double(there), d, int(arrow), endDeck };
 		}
-		std::sort(found.begin(), found.end(), [](const Row& a, const Row& b) {
-			return a.otherDeck != b.otherDeck ? !a.otherDeck : a.dist < b.dist; });
+		auto nearer = [](const Row& a, const Row& b) { return a.dist < b.dist; };
+		std::sort(here.begin(), here.end(), nearer);
+		// The bridge and engineering are never the ones left out.
+		std::sort(other.begin(), other.end(), [](const Row& a, const Row& b) {
+			return (a.d < 2) != (b.d < 2) ? a.d < 2 : a.dist < b.dist; });
+		// Some of each where there are more than fit.
+		const int others = qMin(other.size(), qMax(most - here.size(), (most + 1) / 2));
+		here = here.mid(0, most - others);
+		other = other.mid(0, others);
+		std::stable_sort(other.begin(), other.end(), [](const Row& a, const Row& b) { return a.endDeck > b.endDeck; });
 		QList<int> rows;
-		for(const Row& f : found)
+		for(const Row& f : here + other)
 		{
-			if(rows.size() >= most)
-				break;
-			const QString name = f.d == kExit && !plan.IsBuilding() ? QString("AIRLOCK") : destinations.at(f.d).label;
-			const QString label = f.otherDeck ? QString("%1 %2%3").arg(name)
-					.arg(plan.IsBuilding() ? "F" : "D").arg(f.endDeck + 1)
-					: name;
-			rows << atlas.Add(QString("row:%1:%2").arg(label).arg(f.arrow), [&] {
-				return RowPicture(look, label, Arrow(f.arrow), f.d); });
+			const QString label = f.d == kExit && !plan.IsBuilding() ? QString("AIRLOCK") : destinations.at(f.d).label;
+			const int level = f.endDeck > deck ? 1 : f.endDeck < deck ? -1 : 0;
+			if(wall && level != 0 && rows.size() == here.size())
+				rows << atlas.Add("other", [&] {
+					return HeadingPicture(look, plan.IsBuilding() ? "OTHER FLOORS" : "OTHER DECKS"); });
+			rows << atlas.Add(QString("row:%1:%2:%3").arg(label).arg(f.arrow).arg(level * (f.endDeck + 1)), [&] {
+				return RowPicture(look, label, Arrow(f.arrow), f.d, level, f.endDeck + 1); });
 		}
 		return rows;
 	};
@@ -1332,7 +1647,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		decks << it.key();
 	// The bridges, for the holographic displays.
 	QMap<int, QList<TriRef> > bridges;		// A triangle of each bridge room on a deck.
-	if(holo)
+	if(holo || pads)
 	{
 		QSet<qint64> seenRooms;
 		for(const TriRef& t : walk.nodes)
@@ -1349,7 +1664,9 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 	std::sort(deckList.begin(), deckList.end());
 	for(const int deck : deckList)
 	{
-		const double clear = plan.deckFeet - plan.floorFeet;
+		// Signs and displays hang where people read them, whatever the ceiling
+		// (the user, 2026-12-28: in 20 ft decks they were far overhead).
+		const double ceiling = plan.ClearFeet(deck), clear = qMin(ceiling, 10.5);
 
 		// The deck's plan picture, the same for every place on the deck.
 		QRectF box;
@@ -1434,16 +1751,21 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			bool haveSign = false;
 			const double reach = plan.cellFeet * 3.5;
 			if(plan.directionSigns && firstClear(FindWalls(plan, walk, anchor.tri, anchor.at, signWidth, taken, reach),
-					qMax(3.6, qMin(4.6, clear - .4 - rowFeet * 8)), rowFeet * 8, .14, signSpot))
+					qMax(3.4, qMin(4.6, clear - .4 - rowFeet * 11)), rowFeet * 11, .14, signSpot))
 			{
 				Panel panel;
 				panel.rows << atlas.Add(QString("deck:%1").arg(deck + 1), [&] {
 					return HeadingPicture(look, QString("%1 %2").arg(plan.IsBuilding() ? "FLOOR" : "DECK").arg(deck + 1)); });
+				// The hall's own name, as the lift's stop there has it.
+				const PlanRoom& hall = plan.rooms.at(plan.Room(anchor.tri));
+				static const QRegularExpression plain("^(Hall|Lobby|Corridor|Hallway)( ?[0-9]+[a-z]?)?$", QRegularExpression::CaseInsensitiveOption);
+				if(IsHallType(hall.type) && !plain.match(hall.label).hasMatch())
+					panel.rows << atlas.Add("hall:" + hall.label, [&] { return HeadingPicture(look, hall.label.toUpper()); });
 				panel.rows << signRows(atlas, walk.Node(anchor.tri), signSpot.mid + signSpot.inward * 1.5, -signSpot.inward,
-						anchor.kind, 7);
+						anchor.kind, 8, true, anchor.at);
 				panel.spot = signSpot;
 				panel.height = rowFeet * panel.rows.size();
-				panel.bottom = qMax(3.6, qMin(4.6, clear - .4 - panel.height));
+				panel.bottom = qMax(3.4, qMin(4.6, clear - .4 - panel.height));
 				panels << panel;
 				taken << signSpot;
 				haveSign = true;
@@ -1494,14 +1816,14 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			for(const QPointF& towardsReader : { axis, -axis })
 			{
 				Panel panel;
-				panel.rows = signRows(atlas, walk.Node(j.tri), j.at, -towardsReader, -1, qMin(4, most));
+				panel.rows = signRows(atlas, walk.Node(j.tri), j.at, -towardsReader, -1, qMin(4, most), false, j.at);
 				if(panel.rows.isEmpty())
 					continue;
 				panel.spot = Spot{ deck, j.at, towardsReader, width };
 				panel.off = 0;
 				panel.height = hallRow * panel.rows.size();
 				panel.bottom = clear - .5 - panel.height;
-				panel.ceiling = clear;
+				panel.ceiling = ceiling;
 				pair << panel;
 			}
 			if(pair.isEmpty())
@@ -1513,7 +1835,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 				panel.height = h;
 				panel.bottom = clear - .5 - h;
 			}
-			pair.first().ceiling = clear;
+			pair.first().ceiling = ceiling;
 			if(pair.size() > 1)
 				pair.last().ceiling = 0;
 			panels << pair;
@@ -1529,7 +1851,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		{
 			if(holoBottom + holoH > clear - .1)
 				break;
-			const int most = plan.holoDisplays == "many" ? 5 : 2;
+			const int most = !holo ? 0 : plan.holoDisplays == "many" ? kPlaneKinds : 2;
 			QPointF centre(0, 0);
 			int count = 0;
 			for(const TriRef& t : walk.nodes)
@@ -1553,7 +1875,8 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 				panel.off = holoOut;
 				panel.height = holoH;
 				panel.bottom = holoBottom;
-				const int kind = (placed + result.holoPlanes) % 5;
+				const int kind = (placed + result.holoPlanes) % kPlaneKinds;
+				panel.live = kind;
 				panel.picture = atlas.Add(QString("holo:%1").arg(kind), [&] { return HoloPicture(look, plan, kind, kind); });
 				panels << panel;
 				taken << spot;
@@ -1636,7 +1959,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			++result.labels;
 			continue;
 		}
-		const double clear = plan.deckFeet - plan.floorFeet;
+		const double clear = plan.ClearFeet(label.deck);
 		const double height = rowFeet * lines.size();
 		const double bottom = qMax(3.6, qMin(5.0, clear - .4 - height));
 		const QPointF centre = plan.CellCentre(label.cx, label.cy);
@@ -1657,12 +1980,158 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		++result.labels;
 	}
 
-	if(panels.isEmpty())
+	// Hologram pads: on free floor of each bridge, as near its middle as they
+	// fit, with room for the hologram above them.
+	QList<HoloPad> holoPads;
+	QList<int> padKinds;
+	// Those placed by hand, where they were put; of their kinds no others.
+	bool byHand[3] = { false, false, false };
+	for(const PlanHolo& h : plan.holos)
+	{
+		if(h.skip)
+			continue;
+		const int kind = h.Kind();
+		const double most = plan.HoloMostFeet(h.deck, h.place, h.x, h.y), size = qMin(h.size, most);
+		byHand[kind] = true;
+		if(size < TriPlan::kHoloLeastFeet)
+		{
+			result.notes << QString("Hologram on deck %1: the ceiling is too low for one %2, so it was left out.").arg(h.deck + 1)
+					.arg(h.place == "table" ? "on a table" : h.place == "floating" ? "floating" : "on the floor");
+			continue;
+		}
+		if(size < h.size)
+			result.notes << QString("Hologram on deck %1: made %2 ft instead of %3, to stay under the ceiling.").arg(h.deck + 1)
+					.arg(size, 0, 'f', 1).arg(h.size, 0, 'f', 1);
+		HoloPad pad{ h.deck, plan.CellPointToWorld(h.x, h.y), size, kind, -1, h.place == "table" ? kTableHigh : 0,
+				h.place == "floating" ? (plan.TallFeet(h.deck, h.x, h.y) - kPadHigh) / 2 : 0 };
+		pad.picture = atlas.Add(QString("pad:%1").arg(kind), [&] { return PadPicture(look, kind); });
+		holoPads << pad;
+	}
+	if(!byHand[0] && (plan.holoMap == "nav" || plan.holoMap == "both"))
+		padKinds << 0;
+	if(!byHand[1] && (plan.holoMap == "sensors" || plan.holoMap == "both"))
+		padKinds << 1;
+	// The crew's walk paths: a table is not put in their way (a mesh stops
+	// nobody: they would walk through it).
+	QList<QPair<AuPoint, AuPoint> > walks;
+	for(AuScParts::const_iterator it = design.Parts().constBegin(); pads && it != design.Parts().constEnd(); ++it)
+		if(it.value() && it.value()->IsPath())
+			walks << qMakePair(it.value()->PathSegment(0).Loc1(), it.value()->PathSegment(0).Loc2());
+	auto onWalk = [&](const AuPoint& mn, const AuPoint& mx) {
+		for(const auto& w : walks)
+		{
+			// The part of the walk that is inside the box.
+			double from = 0, to = 1;
+			for(double AuPoint::* axis : { &AuPoint::x, &AuPoint::y, &AuPoint::z })
+			{
+				const double a = w.first.*axis, d = w.second.*axis - a;
+				if(std::fabs(d) < 1e-9)
+				{
+					if(a < mn.*axis || a > mx.*axis)
+						to = -1;
+					continue;
+				}
+				const double t0 = (mn.*axis - a) / d, t1 = (mx.*axis - a) / d;
+				from = qMax(from, qMin(t0, t1));
+				to = qMin(to, qMax(t0, t1));
+			}
+			if(from <= to)
+				return true;
+		}
+		return false;
+	};
+	for(auto b = bridges.constBegin(); pads && b != bridges.constEnd(); ++b)
+		for(const TriRef& start : b.value())
+			for(const int kind : padKinds)
+			{
+				QPointF centre(0, 0);
+				QList<QPointF> spots;
+				for(const TriRef& t : walk.nodes)
+					if(t.deck == b.key() && plan.Room(t) == plan.Room(start))
+						spots << plan.TriCentre(t);
+				for(const QPointF& p : spots)
+					centre += p / spots.size();
+				QPointF lo = centre, hi = centre;
+				for(const QPointF& p : spots)
+				{
+					lo = QPointF(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()));
+					hi = QPointF(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()));
+				}
+				double best = 1e30;
+				HoloPad pad;
+				const QString place = kind == 0 ? plan.holoNavPlace : plan.holoSensorPlace;
+				const double clear = plan.ClearFeet(b.key()), stand = place == "table" ? kTableHigh : 0;
+				const double lift = place == "floating" ? (clear - kPadHigh) / 2 : 0;
+				for(double size : { 4.0, 3.5, 3.0 })
+				{
+					// How high the hologram's top is over the floor.
+					const double top = lift > 0 ? kPadHigh + lift + size / 2 : stand + kPadHigh + HoloPadGap + size;
+					if(best < 1e30 || top > clear - .3 || (lift > 0 && lift < size / 2 + HoloPadGap))
+						continue;
+					const double half = size / 2 + kPadRim, keep = half + .2;
+					for(double x = lo.x(); x <= hi.x(); x += .5)
+						for(double y = lo.y(); y <= hi.y(); y += .5)
+						{
+							const QPointF at(x, y), d = at - centre;
+							const double far2 = QPointF::dotProduct(d, d);
+							if(far2 >= best)
+								continue;
+							bool fits = true;
+							for(int i = 0; i <= 4 && fits; ++i)
+								for(int k = 0; k <= 4 && fits; ++k)
+								{
+									TriRef in;
+									fits = plan.TriAt(b.key(), at + QPointF((i - 2) * keep / 2, (k - 2) * keep / 2), in)
+											&& walk.Node(in) >= 0 && plan.Room(in) == plan.Room(start);
+								}
+							for(const HoloPad& o : holoPads)
+								fits = fits && (o.deck != b.key() || std::fabs(o.at.x() - x) > (o.size + size) / 2 + .6
+										|| std::fabs(o.at.y() - y) > (o.size + size) / 2 + .6);
+							if(!fits)
+								continue;
+							const AuPoint p0 = toDesign(b.key(), at - QPointF(half, half), .02);
+							const AuPoint p1 = toDesign(b.key(), at + QPointF(half, half), top);
+							const AuPoint mn = p0.Min(p1), mx = p0.Max(p1);
+							for(const auto& box : partBoxes)
+								if(mn.x < box.second.x && mx.x > box.first.x && mn.y < box.second.y && mx.y > box.first.y
+										&& mn.z < box.second.z && mx.z > box.first.z)
+								{
+									fits = false;
+									break;
+								}
+							// A foot and a half from the middle of a walk to the table's edge.
+							if(fits && stand > 0)
+								fits = !onWalk(AuPoint(mn.x - 1.5, mn.y - 1.5, mn.z - 1), AuPoint(mx.x + 1.5, mx.y + 1.5, mx.z));
+							if(!fits)
+								continue;
+							best = far2;
+							pad = HoloPad{ b.key(), at, size, kind, -1, stand, lift };
+						}
+				}
+				if(best == 1e30)
+				{
+					result.notes << QString("Hologram pad (%1): no free floor of 3 ft on the bridge of deck %2%3.")
+							.arg(LiveHologramKinds().at(kind)).arg(b.key() + 1)
+							.arg(stand > 0 ? " for a table clear of the crew's walk paths" : "");
+					continue;
+				}
+				pad.picture = atlas.Add(QString("pad:%1").arg(kind), [&] { return PadPicture(look, kind); });
+				holoPads << pad;
+			}
+	result.holoPads = holoPads.size();
+
+	if(panels.isEmpty() && holoPads.isEmpty())
 	{
 		result.notes << "Wayfinding: no free wall by the lift doors, ladders and stairs for a sign.";
 		return result;
 	}
-	atlas.Pack();
+	atlas.Pack(side, slotsFree.size());
+	if(atlas.pages.size() > slotsFree.size())
+	{
+		result.notes << "Wayfinding: more pictures than the free texture slots take; no signs were added.";
+		return result;
+	}
+	int slot = slotsFree.first();
 
 	// The meshes: a thin panel standing off the wall, its face pictured.
 	const QColor noPaint(0, 0, 0, 0);
@@ -1708,6 +2177,17 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		};
 		const double z0 = panel.bottom, z1 = panel.bottom + panel.height;
 		const double front = off + depth;
+		// A picture over part of the face, tile by tile.
+		auto picture = [&](int pic, double x0, double x1, double low, double high, double out, float opacity, float glow) {
+			for(const Atlas::Piece& piece : atlas.pieces.at(pic))
+			{
+				slot = slotsFree.at(atlas.Page(piece));
+				const double a = x0 + piece.at.left() * (x1 - x0), b = x0 + piece.at.right() * (x1 - x0);
+				const double t = high - piece.at.top() * (high - low), u = high - piece.at.bottom() * (high - low);
+				quad(corner(a, u, out), corner(b, u, out), corner(b, t, out), corner(a, t, out), n,
+						atlas.Uv(piece, 0, 1), atlas.Uv(piece, 1, 1), atlas.Uv(piece, 1, 0), atlas.Uv(piece, 0, 0), true, opacity, glow);
+			}
+		};
 		const QPointF zero(0, 0);
 		// The back and the four edges, plain.
 		quad(corner(hw, z0, off), corner(-hw, z0, off), corner(-hw, z1, off), corner(hw, z1, off), n * -1, zero, zero, zero, zero, false, .25f, 0.f);
@@ -1728,10 +2208,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		}
 		if(panel.holoPlane)
 		{
-			const int pic = panel.picture;
-			quad(corner(-hw, z0, front), corner(hw, z0, front), corner(hw, z1, front), corner(-hw, z1, front), n,
-					atlas.Uv(pic, .5, kHoloH - .5), atlas.Uv(pic, kHoloW - .5, kHoloH - .5), atlas.Uv(pic, kHoloW - .5, .5),
-					atlas.Uv(pic, .5, .5), true, .5f, 1.f);
+			picture(panel.picture, -hw, hw, z0, z1, front, .5f, 1.f);
 			// The emitter on the wall below it: a solid glowing bar.
 			AuScFaceList bar;
 			target = &bar;
@@ -1754,9 +2231,11 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		{
 			// Plan point of a panel corner: the middle plus right and up, as far as half the picture.
 			const double scale = (kPlanPx - 1.0) / (panel.planHalf * 2);
+			const Atlas::Piece& whole = atlas.pieces.at(panel.plan).first();		// One tile: it fits a page.
+			slot = slotsFree.at(atlas.Page(whole));
 			auto uvAt = [&](double sx, double sy) {
 				const QPointF w = (panel.planRight * sx + panel.planUp * sy) * panel.planHalf;
-				return atlas.Uv(panel.plan, kPlanPx / 2.0 + w.x() * scale, kPlanPx / 2.0 - w.y() * scale);
+				return atlas.Uv(whole, .5 + w.x() * scale / kPlanPx, .5 - w.y() * scale / kPlanPx);
 			};
 			quad(corner(-hw, z0, front), corner(hw, z0, front), corner(hw, z1, front), corner(-hw, z1, front), n,
 					uvAt(-1, -1), uvAt(1, -1), uvAt(1, 1), uvAt(-1, 1), true, .6f, .5f);
@@ -1766,10 +2245,7 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			const double sy = qBound(-.92, QPointF::dotProduct(m, panel.planUp) / panel.planHalf, .92);
 			const double mx = sx * hw, mz = (z0 + z1) / 2 + sy * panel.height / 2, mh = .09;
 			const double mf = front + .015;
-			const QPointF m0 = atlas.Uv(marker, .5, kMarkerPx - .5), m1 = atlas.Uv(marker, kMarkerPx - .5, kMarkerPx - .5);
-			const QPointF m2 = atlas.Uv(marker, kMarkerPx - .5, .5), m3 = atlas.Uv(marker, .5, .5);
-			quad(corner(mx - mh, mz - mh, mf), corner(mx + mh, mz - mh, mf), corner(mx + mh, mz + mh, mf), corner(mx - mh, mz + mh, mf), n,
-					m0, m1, m2, m3, true, 1.f, 1.f);
+			picture(marker, mx - mh, mx + mh, mz - mh, mz + mh, mf, 1.f, 1.f);
 		}
 		else
 		{
@@ -1777,11 +2253,8 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			const double each = panel.height / panel.rows.size();
 			for(int i = 0; i < panel.rows.size(); ++i)
 			{
-				const int pic = panel.rows.at(i);
-				const double top = z1 - i * each, bottom = top - each;
-				quad(corner(-hw, bottom, front), corner(hw, bottom, front), corner(hw, top, front), corner(-hw, top, front), n,
-						atlas.Uv(pic, .5, kRowH - .5), atlas.Uv(pic, kRowW - .5, kRowH - .5), atlas.Uv(pic, kRowW - .5, .5),
-						atlas.Uv(pic, .5, .5), true, .6f, .5f);
+				const double top = z1 - i * each;
+				picture(panel.rows.at(i), -hw, hw, top - each, top, front, .6f, .5f);
 			}
 		}
 		if(panel.post)
@@ -1812,22 +2285,112 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		}
 		AuScMesh mesh;
 		mesh.AddFaces(faces);
-		mesh.SetGroupName(panel.holoPlane ? QString("Holo Display %1").arg(s.deck + 1) : panel.plan >= 0
+		mesh.SetGroupName(panel.holoPlane ? QString("Holo %1").arg(s.deck + 1) + LiveDisplayMark(LiveDisplayKinds().at(panel.live), plan) : panel.plan >= 0
 				? QString("Deck Plan %1").arg(s.deck + 1) : panel.off == 0
 				? QString("Hall Sign %1").arg(s.deck + 1) : QString("Deck Sign %1").arg(s.deck + 1));
 		if(mesh.IsValid() && design.Parts().AddPart(mesh))
 			++built;
 	}
+	for(const HoloPad& pad : holoPads)
+	{
+		AuScFaceList faces;
+		bool body = false;		// The table, not the pad.
+		auto quad = [&](const QPointF& a, double za, const QPointF& b, double zb, const QPointF& c, double zc, const QPointF& d,
+				double zd, const AuPoint& normal, const QPointF* uv) {
+			const double up = pad.stand;
+			const AuPoint p[4] = { toDesign(pad.deck, pad.at + a, up + za), toDesign(pad.deck, pad.at + b, up + zb),
+					toDesign(pad.deck, pad.at + c, up + zc), toDesign(pad.deck, pad.at + d, up + zd) };
+			const QPointF none(0, 0);
+			for(int i = 1; i < 3; ++i)
+			{
+				// Wound clockwise from the side it is seen from, as the signs are.
+				const bool swap = (p[i + 1] - p[0]).Cross(p[i] - p[0]).Dot(normal) < 0;
+				const int v1 = swap ? i + 1 : i, v2 = swap ? i : i + 1;
+				AuScFaceTri t(AuScPoint(p[0], uv ? uv[0] : none, normal), AuScPoint(p[v1], uv ? uv[v1] : none, normal),
+						AuScPoint(p[v2], uv ? uv[v2] : none, normal));
+				if(uv)
+				{
+					t.SetTextureIndex(quint8(slot));
+					t.SetPaint(noPaint);
+					t.SetSelfIllumination(.6f);
+				}
+				else
+				{
+					t.SetPaint(body ? QColor(46, 52, 60) : look.accent);
+					t.SetSelfIllumination(body ? .1f : .8f);
+				}
+				faces.AddFace(t);
+			}
+		};
+		const double h = pad.size / 2, r = h + kPadRim, z = kPadHigh;
+		for(const Atlas::Piece& piece : atlas.pieces.at(pad.picture))
+		{
+			slot = slotsFree.at(atlas.Page(piece));
+			const double x0 = -h + piece.at.left() * pad.size, x1 = -h + piece.at.right() * pad.size;
+			const double y1 = h - piece.at.top() * pad.size, y0 = h - piece.at.bottom() * pad.size;
+			const QPointF uv[4] = { atlas.Uv(piece, 0, 1), atlas.Uv(piece, 1, 1), atlas.Uv(piece, 1, 0), atlas.Uv(piece, 0, 0) };
+			quad(QPointF(x0, y0), z, QPointF(x1, y0), z, QPointF(x1, y1), z, QPointF(x0, y1), z, AuPoint(0, 0, 1), uv);
+		}
+		// The rim round it, sloping to the floor, and the underside.
+		const QPointF in[4] = { QPointF(-h, -h), QPointF(h, -h), QPointF(h, h), QPointF(-h, h) };
+		const QPointF out[4] = { QPointF(-r, -r), QPointF(r, -r), QPointF(r, r), QPointF(-r, r) };
+		for(int i = 0; i < 4; ++i)
+		{
+			const int j = (i + 1) % 4;
+			const AuPoint side = dirToDesign((out[i] + out[j]) / (2 * r));
+			const double length = std::sqrt(z * z + kPadRim * kPadRim);
+			quad(out[i], .01, out[j], .01, in[j], z, in[i], z, AuPoint(side.x * z / length, side.y * z / length, kPadRim / length), 0);
+		}
+		if(pad.stand <= 0)
+			quad(out[0], .01, out[1], .01, out[2], .01, out[3], .01, AuPoint(0, 0, -1), 0);
+		else
+		{
+			// The table: the top's edge and underside, and a foot that widens
+			// to the floor.
+			body = true;
+			const double under = -kTableTop, floor = .01 - pad.stand, neck = r * .34, foot = r * .5;
+			quad(out[0], under, out[1], under, out[2], under, out[3], under, AuPoint(0, 0, -1), 0);
+			for(int i = 0; i < 4; ++i)
+			{
+				const int j = (i + 1) % 4;
+				const AuPoint side = dirToDesign((out[i] + out[j]) / (2 * r));
+				quad(out[i], under, out[j], under, out[j], .01, out[i], .01, side, 0);
+				const QPointF a = out[i] / r, b = out[j] / r;
+				const double high = under - floor, in = foot - neck, length = std::sqrt(high * high + in * in);
+				quad(a * foot, floor, b * foot, floor, b * neck, under, a * neck, under,
+						AuPoint(side.x * high / length, side.y * high / length, in / length), 0);
+			}
+		}
+		AuScMesh mesh;
+		mesh.AddFaces(faces);
+		mesh.SetGroupName(QString("Holo %1").arg(pad.deck + 1) + LiveDisplayMark(LiveHologramKinds().at(pad.kind), plan, pad.lift));
+		if(!mesh.IsValid() || !design.Parts().AddPart(mesh))
+			result.notes << "A hologram pad could not be added.";
+	}
 	result.pictures = 0;
 	for(auto it = atlas.byKey.constBegin(); it != atlas.byKey.constEnd(); ++it)
 		if(it.key().startsWith("plan:"))
 			++result.pictures;
+	if(result.holoPads)
+	{
+		int tables = 0, floating = 0;
+		for(const HoloPad& pad : holoPads)
+		{
+			tables += pad.stand > 0;
+			floating += pad.lift > 0;
+		}
+		result.notes << QString("Hologram pads: %1%4%2%3.").arg(result.holoPads)
+				.arg(tables ? QString(", %1 on a table").arg(tables) : QString())
+				.arg(floating ? QString(", %1 with its hologram floating").arg(floating) : QString())
+				.arg(plan.holos.isEmpty() ? " on the bridge" : "");
+	}
 	if(result.holoPlanes)
 		result.notes << QString("Holographic displays: %1 on the bridge.").arg(result.holoPlanes);
 	if(hanging)
 		result.notes << QString("Wayfinding: %1 hanging sign(s) where halls branch.").arg(hanging);
 	if(built < panels.size())
 		result.notes << QString("Wayfinding: %1 of %2 panels could not be added.").arg(panels.size() - built).arg(panels.size());
-	result.atlas = atlas.image;
+	result.pages = atlas.pages;
+	result.scale = atlas.scale;
 	return result;
 }

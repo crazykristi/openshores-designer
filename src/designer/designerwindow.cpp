@@ -6,6 +6,7 @@
 #include <memory>
 #include "mesh.h"
 #include "designerwindow.h"
+#include "../bridgeshape.h"
 #include "interiorstyle.h"
 #include "effects.h"
 #include "folders.h"
@@ -17,6 +18,7 @@
 #include "updater.h"
 #include "interior.h"
 #include "plangen.h"
+#include "pieceparts.h"
 #include "pieces.h"
 #include "auscface.h"
 #include <QStandardItemModel>
@@ -63,6 +65,7 @@
 #include <QLocale>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QDateTime>
 #include <QDir>
@@ -94,6 +97,7 @@
 #include "styleguide.h"
 #include "stylepaint.h"
 #include "planview.h"
+#include "sketchview.h"
 #include "stats.h"
 #include "preview.h"
 #include "shipgen.h"
@@ -390,6 +394,14 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 				return found(pad.skip, pad.deck, QString("pad, deck %1").arg(pad.deck + 1));
 		return 0;
 	}
+	if(key == "holograms")
+	{
+		for(PlanHolo& h : plan.holos)
+			if(n++ == index)
+				return found(h.skip, h.deck, QString("%1, %2 ft, deck %3").arg(h.Shows())
+						.arg(h.size).arg(h.deck + 1));
+		return 0;
+	}
 	if(key == "paths")
 	{
 		for(PlanPath& path : plan.paths)
@@ -467,6 +479,14 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		m_showAbove->setChecked(QSettings().value("designer/showDeckAbove", false).toBool());
 		neighbours->addWidget(m_showBelow);
 		neighbours->addWidget(m_showAbove);
+		m_showFields = new QCheckBox("Fields of fire");
+		m_showFields->setObjectName("showFields");
+		m_showFields->setToolTip("Where the working turrets can fire. On the plan a disc round each turret of this deck: the middle is straight "
+								 "up (straight down for one that hangs under the hull), the white ring is level, the edge the other way. "
+								 "Green: it can fire. Red: the ship itself is in the way. In the 3D view the blocked ways are red patches round "
+								 "each turret. A turret with a weapon chosen shows it before it is placed.");
+		m_showFields->setChecked(QSettings().value("designer/showFieldsOfFire", false).toBool());
+		neighbours->addWidget(m_showFields);
 		neighbours->addStretch();
 		form->addRow("Show", neighbours);
 		sideLayout->addWidget(box);
@@ -481,7 +501,7 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 	m_steps->setTabToolTip(StepShip, "The ship's name, kind, grid and decks; turning or flipping it round.");
 	m_steps->setTabToolTip(StepHull, "Drawing the outside of the ship, and how the hull is shaped.");
 	m_steps->setTabToolTip(StepRooms, "Rooms, doors, windows, ladders, stairs, parking and emitters.");
-	m_steps->setTabToolTip(StepCrew, "Optional: stations, berths, transporter pads and walk paths placed by hand; "
+	m_steps->setTabToolTip(StepCrew, "Optional: stations, berths, transporter pads, holograms and walk paths placed by hand; "
 										"whatever is not placed here is put in automatically.");
 	m_steps->setTabToolTip(StepPaint, "The colours of the hull.");
 	m_steps->setTabToolTip(StepBuild, "Turning the plan into a blueprint the game can use, and saving it.");
@@ -606,6 +626,14 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		a->setShortcut(QKeySequence(box == m_showBelow ? "Ctrl+Shift+B" : "Ctrl+Shift+A"));
 		connect(a, &QAction::toggled, box, &QCheckBox::setChecked);
 		connect(box, &QCheckBox::toggled, a, &QAction::setChecked);
+	}
+	{
+		QAction* a = view->addAction("Show the turrets' &fields of fire");
+		a->setCheckable(true);
+		a->setChecked(m_showFields->isChecked());
+		a->setShortcut(QKeySequence("Ctrl+Shift+T"));
+		connect(a, &QAction::toggled, m_showFields, &QCheckBox::setChecked);
+		connect(m_showFields, &QCheckBox::toggled, a, &QAction::setChecked);
 	}
 	QMenu* help = menuBar()->addMenu("&Help");
 	m_updater = new Updater(this, [this]() { return SaveIfChanged(); });
@@ -792,6 +820,12 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 		m_view->SetBrush(PlanView::Brush(i));
 	});
 	connect(m_mirror, &QCheckBox::toggled, m_view, &PlanView::SetMirror);
+	m_view->SetShowFields(m_showFields->isChecked());
+	connect(m_showFields, &QCheckBox::toggled, this, [this](bool on) {
+		QSettings().setValue("designer/showFieldsOfFire", on);
+		m_view->SetShowFields(on);
+		ShowFieldsIn3D();
+	});
 	{
 		auto neighbours = [this]() {
 			m_view->SetShowNeighbourDecks(m_showBelow->isChecked(), m_showAbove->isChecked());
@@ -1000,6 +1034,14 @@ QWidget* DesignerWindow::MakeShipPage()
 						   "a rocket drive burns fuel and uses no power, so the ship needs more fuel and less power. "
 						   "The Expected stats on the Build page show the difference.");
 	form->addRow("Maneuver drive", m_maneuver);
+	m_hullType = new QComboBox;
+	for(const auto& choice : HullTypeChoices())
+		m_hullType->addItem(choice.second, choice.first);
+	m_hullType->setToolTip("What the hull stands. Unstreamlined: the lightest, but slow in an atmosphere, and it corrodes "
+						   "there. Atmospheric: flies through air. Sea Surface: lands on the sea too. Submersible: goes "
+						   "under water too. Each step is faster in an atmosphere and makes the hull 10 % heavier.");
+	form->addRow("Hull type", m_hullType);
+	connect(m_hullType, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	m_station = new QCheckBox("Space station");
 	m_station->setToolTip("A space station: the game builds it in space, and it gets no FTL drive (experimental).");
 	form->addRow(m_station);
@@ -1020,7 +1062,7 @@ QWidget* DesignerWindow::MakeShipPage()
 	connect(m_fireControl, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
 	m_shipForm = form;
 	// The fire control choice stays for buildings: a weapons base's bays.
-	m_shipOnly = { m_template, m_ftl, m_maneuver, m_noShields, m_noWeapons, m_noTransporter };
+	m_shipOnly = { m_template, m_ftl, m_maneuver, m_hullType, m_noShields, m_noWeapons, m_noTransporter };
 	// Both are in "What is it" now; kept (hidden) for the settings they hold.
 	m_fighter->setVisible(false);
 	m_station->setVisible(false);
@@ -1463,6 +1505,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 		QFormLayout* f = new QFormLayout(m_pieceRow);
 		f->setContentsMargins(0, 0, 0, 0);
 		QComboBox* kind = new QComboBox;
+		kind->setObjectName("pieceKind");	// ScriptRoomTool().
 		for(const PieceKindInfo& k : PieceKinds())
 			kind->addItem(k.label, QString(k.kind));
 		QComboBox* shape = new QComboBox;
@@ -1482,6 +1525,64 @@ QWidget* DesignerWindow::MakeRoomPage()
 		f->addRow("Style", style);
 		f->addRow("Paint entry", paint);
 		f->addRow("Tint entry", tint);
+		// Only the parts have these (engines, turrets, fins, masts ...).
+		QWidget* part = new QWidget;
+		QFormLayout* pf = new QFormLayout(part);
+		pf->setContentsMargins(0, 0, 0, 0);
+		QSpinBox* trim = new QSpinBox;
+		trim->setRange(-1, 99);
+		trim->setSpecialValueText("dark metal");
+		trim->setValue(-1);
+		trim->setToolTip("The palette entry of the part's second material: barrels, exhaust bells, bands.");
+		QComboBox* base = new QComboBox;
+		base->addItem("What is under it", QString());
+		base->addItem("The roof of this deck", QString("roof"));
+		base->addItem("This deck's floor level", QString("deck"));
+		base->addItem("Hangs under this deck (turrets)", QString("under"));
+		base->setToolTip("What the part stands on. The floor level is for what is fixed to the hull's side, such as an engine or "
+						 "a wing: it does not matter what is under it.");
+		QDoubleSpinBox* lift = new QDoubleSpinBox;
+		lift->setRange(-100, 500);
+		lift->setDecimals(1);
+		lift->setSuffix(" ft");
+		lift->setToolTip("How far above that it stands.");
+		QDoubleSpinBox* lean = new QDoubleSpinBox;
+		lean->setRange(-180, 180);
+		lean->setDecimals(0);
+		lean->setSuffix(" deg");
+		lean->setToolTip("A turret's guns raised, a fin leaning to the left of its line (90: a wing), a panel or dish tilted.");
+		pf->addRow("Second paint", trim);
+		pf->addRow("Stands on", base);
+		pf->addRow("Raised", lift);
+		pf->addRow("Lean", lean);
+		f->addRow(part);
+		// Only turrets.
+		QWidget* gun = new QWidget;
+		QFormLayout* gf = new QFormLayout(gun);
+		gf->setContentsMargins(0, 0, 0, 0);
+		QComboBox* weapon = new QComboBox;
+		weapon->setObjectName("turretWeapon");
+		weapon->addItem("None (a shape on the hull)", QString());
+		weapon->addItem("Energy weapon", QString("energy"));
+		weapon->addItem("Ballistic weapon", QString("ballistic"));
+		weapon->addItem("Rocket and missile launcher", QString("launcher"));
+		weapon->setToolTip("Experimental, for ships and stations. With a weapon it is the game's own turret: a gunner inside turns "
+						   "and fires it. It rests looking fore, wherever it is aimed here, and reaches what is above the roof it "
+						   "stands on. A Gunner station is put in for it (move it on the Crew page), and the build adds a troop "
+						   "berth. An energy weapon needs no ammunition; the others take theirs from the hold. The turrets already "
+						   "on the ship are listed on the Crew page.");
+		gf->addRow("Weapon", weapon);
+		f->addRow(gun);
+		connect(weapon, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, weapon](int) {
+			m_view->SetPieceWeapon(weapon->currentData().toString());
+		});
+		auto applyPart = [this, trim, lift, lean, base]() {
+			m_view->SetPiecePart(trim->value(), lift->value(), lean->value(), base->currentData().toString());
+		};
+		connect(trim, QOverload<int>::of(&QSpinBox::valueChanged), this, [applyPart](int) { applyPart(); });
+		connect(lift, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyPart](double) { applyPart(); });
+		connect(lean, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyPart](double) { applyPart(); });
+		connect(base, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [applyPart](int) { applyPart(); });
 		QCheckBox* snap = new QCheckBox("Snap arches to doors");
 		snap->setChecked(true);
 		snap->setToolTip("An arch put by a door is fitted to that doorway: its width, height and place come from the door. "
@@ -1492,7 +1593,7 @@ QWidget* DesignerWindow::MakeRoomPage()
 			m_view->SetPiece(kind->currentData().toString(), shape->currentData().toString(), style->currentData().toString(),
 					paint->value(), tint->value());
 		};
-		connect(kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [kind, shape, style, apply](int) {
+		connect(kind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [kind, shape, style, part, gun, apply](int) {
 			const QString key = kind->currentData().toString();
 			const PieceKindInfo* info = FindPieceKind(key);
 			shape->blockSignals(true);
@@ -1509,6 +1610,8 @@ QWidget* DesignerWindow::MakeRoomPage()
 			style->blockSignals(false);
 			if(info)
 				kind->setToolTip(info->about);
+			part->setVisible(IsPartKind(key));
+			gun->setVisible(key == "turret");
 			apply();
 		});
 		connect(shape, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [apply](int) { apply(); });
@@ -1702,6 +1805,38 @@ QWidget* DesignerWindow::MakeRoomPage()
 	form->addRow("Room shapes", m_roomShapes);
 	for(QComboBox* box : { m_roomWallTex, m_roomFloorTex, m_roomCeilingTex, m_roomInteriorStyle, m_roomShapes })
 		connect(box, QOverload<int>::of(&QComboBox::activated), this, &DesignerWindow::OnRoomEdited);
+	m_bridgeLayout = new QComboBox;
+	m_bridgeLayout->setObjectName("bridgeLayout");
+	m_bridgeLayout->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLength);
+	m_bridgeLayout->setMinimumContentsLength(12);
+	for(const auto& c : BridgeLayoutChoices())
+		m_bridgeLayout->addItem(c.second, c.first);
+	m_bridgeLayout->setToolTip("Lays this bridge out anew: its stations and star map get new places, and the build puts a "
+			"structure to match round them. Stations can be moved afterwards. Undo takes it back.");
+	m_bridgeLayoutLabel = new QLabel("Bridge layout");
+	form->addRow(m_bridgeLayoutLabel, m_bridgeLayout);
+	m_bridgeLayout->setVisible(false);
+	m_bridgeLayoutLabel->setVisible(false);
+	connect(m_bridgeLayout, QOverload<int>::of(&QComboBox::activated), this, [this]() {
+		const int row = m_rooms->currentRow();
+		if(row < 0 || row >= m_plan.rooms.size())
+			return;
+		TriPlan to = m_plan;
+		QString why;
+		const QString text = RearrangeBridge(to, row, m_bridgeLayout->currentData().toString(), &why);
+		if(text.isEmpty())
+		{
+			m_bridgeLayout->setCurrentIndex(qMax(0, m_bridgeLayout->findData(m_plan.rooms.at(row).bridgeLayout)));
+			m_status->setText(QString("That bridge layout does not fit: %1.").arg(why));
+			return;
+		}
+		OnAboutToChange();
+		m_plan = to;
+		OnRoomSelected(row);
+		m_view->update();
+		OnPlanChanged(false);
+		m_status->setText(text);
+	});
 	m_carHeight = new QDoubleSpinBox;
 	m_carHeight->setRange(0, 60);
 	m_carHeight->setDecimals(1);
@@ -2078,12 +2213,15 @@ QWidget* DesignerWindow::MakeCrewPage()
 	m_crewTool->addItem("Place stations", "stations");
 	m_crewTool->addItem("Place berths", "berths");
 	m_crewTool->addItem("Place transporter pads", "pads");
+	m_crewTool->addItem("Place hologram tables and pads", "holograms");
 	m_crewTool->addItem("Draw walk paths", "paths");
 	m_crewTool->setItemData(0, "A station (console) with its seat, facing the way of the arrow.", Qt::ToolTipRole);
 	m_crewTool->setItemData(1, "A bed for one of the crew, officers, captain, passengers or troops.", Qt::ToolTipRole);
 	m_crewTool->setItemData(2, "A 3 ft pad for the transporter station of the same room. A room with pads placed by hand "
 							   "gets no others.", Qt::ToolTipRole);
-	m_crewTool->setItemData(3, "Drag from one triangle of a room to another of the same room: people walk straight "
+	m_crewTool->setItemData(3, "A star map, sensor or damage control hologram, on a table, on the floor or floating, as big as you like, "
+							   "in any room. It takes the place of the automatic ones of its kind on the bridge.", Qt::ToolTipRole);
+	m_crewTool->setItemData(4, "Drag from one triangle of a room to another of the same room: people walk straight "
 							   "between their middles, on the floor. The automatic paths run through triangle middles "
 							   "too, so the two meet.", Qt::ToolTipRole);
 	m_crewTool->setToolTip("What the mouse puts on the plan. Hover over a choice in the list for how it works.");
@@ -2098,7 +2236,7 @@ QWidget* DesignerWindow::MakeCrewPage()
 			{ "helm", "Helm" }, { "navigator", "Navigator" }, { "command", "Command (captain)" },
 			{ "engineer", "Engineer" }, { "firecontrol", "Fire control" }, { "sensor", "Sensors" },
 			{ "shield", "Shields" }, { "medic", "Medic" }, { "transporter", "Transporter" },
-			{ "powerrelay", "Power relay" } };
+			{ "powerrelay", "Power relay" }, { "gunner", "Gunner (a working turret's)" } };
 		for(const QPair<QString, QString>& t : types)
 			m_stationType->addItem(t.second, t.first);
 		m_stationType->setToolTip("Which station. One placed by hand counts towards those the ship needs: the build "
@@ -2143,6 +2281,31 @@ QWidget* DesignerWindow::MakeCrewPage()
 	}
 	m_berthRow->setVisible(false);
 	layout->addWidget(m_berthRow);
+	m_holoRow = new QWidget;
+	{
+		QFormLayout* form = new QFormLayout(m_holoRow);
+		form->setContentsMargins(0, 0, 0, 0);
+		m_holoKind = new QComboBox;
+		m_holoKind->addItem("Star map", "nav");
+		m_holoKind->addItem("Sensors", "sensors");
+		m_holoKind->addItem("Damage control", "damage");
+		m_holoKind->setToolTip("What the hologram shows, live with the Linux hook in the game's client: the stars around, what "
+							   "the sensors see, or the ship itself with its damage in red.");
+		form->addRow("Shows", m_holoKind);
+		m_holoPlace = new QComboBox;
+		m_holoPlace->addItem("On a table", "table");
+		m_holoPlace->addItem("On the floor", "floor");
+		m_holoPlace->addItem("Floating over its pad", "floating");
+		m_holoPlace->setToolTip("A table is about 2.8 ft high, so its hologram has less room under the ceiling.");
+		form->addRow("Stands", m_holoPlace);
+		m_holoSize = new QDoubleSpinBox;
+		m_holoSize->setDecimals(1);		// (Its range and unit: RefreshCrew.)
+		m_holoSize->setToolTip("How wide the table or pad is. The hologram is a ball of the same width, so the ceiling of the "
+							   "deck limits it. To change one already placed, take it away with a click and place it anew.");
+		form->addRow("Size", m_holoSize);
+	}
+	m_holoRow->setVisible(false);
+	layout->addWidget(m_holoRow);
 
 	QGroupBox* autoBox = new QGroupBox("Put in the rest automatically");
 	QVBoxLayout* autoLayout = new QVBoxLayout(autoBox);
@@ -2171,6 +2334,15 @@ QWidget* DesignerWindow::MakeCrewPage()
 		});
 	}
 	layout->addWidget(autoBox);
+	QGroupBox* modules = new QGroupBox("FTL drives and weapon bays");
+	modules->setToolTip("What each engineer and fire control station placed by hand runs. Its size is on the Build page, "
+						"under the system volumes.");
+	m_stationModuleLayout = new QGridLayout(modules);
+	m_stationModuleHelp = new QLabel;
+	m_stationModuleHelp->setWordWrap(true);
+	m_stationModuleLayout->addWidget(m_stationModuleHelp, 0, 0, 1, 2);
+	m_stationModuleLayout->setColumnStretch(1, 1);
+	layout->addWidget(modules);
 	m_crewCounts = new QLabel;
 	m_crewCounts->setWordWrap(true);
 	layout->addWidget(m_crewCounts);
@@ -2185,6 +2357,14 @@ QWidget* DesignerWindow::MakeCrewPage()
 	connect(m_crewTool, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { ApplyDrawMode(); });
 	for(QComboBox* box : { m_stationType, m_stationSeat, m_stationModule, m_stationDrive, m_berthKind })
 		connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { ApplyCrewChoice(); });
+	for(QComboBox* box : { m_holoKind, m_holoPlace })
+		connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { ApplyCrewChoice(); });
+	connect(m_holoSize, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		if(m_updating)
+			return;
+		m_holoFeet = v / Shown(1);
+		ApplyCrewChoice();
+	});
 	ApplyCrewChoice();
 	return page;
 }
@@ -2197,6 +2377,7 @@ void DesignerWindow::ApplyCrewChoice()
 	m_view->SetStationChoice(type, m_stationSeat->currentData().toString(),
 			type == "engineer" ? m_stationDrive->currentData().toInt() : m_stationModule->currentData().toInt());
 	m_view->SetBerthKind(m_berthKind->currentData().toString());
+	m_view->SetHoloChoice(m_holoKind->currentData().toString(), m_holoPlace->currentData().toString(), m_holoFeet);
 }
 
 void DesignerWindow::RefreshCrew()
@@ -2209,10 +2390,119 @@ void DesignerWindow::RefreshCrew()
 	m_autoBerths->setChecked(m_plan.autoBerths);
 	m_autoPads->setChecked(m_plan.autoPads);
 	m_autoPaths->setChecked(m_plan.autoPaths);
+	m_holoSize->setSuffix(m_metric ? " m" : " ft");
+	m_holoSize->setSingleStep(m_metric ? .1 : .5);
+	m_holoSize->setRange(Shown(TriPlan::kHoloLeastFeet), Shown(30));
+	m_holoSize->setValue(Shown(m_holoFeet));
 	m_updating = was;
-	m_crewCounts->setText(QString("Placed by hand: %1 stations, %2 berths, %3 transporter pads, %4 walk paths.")
-			.arg(m_plan.stations.size()).arg(m_plan.berths.size()).arg(m_plan.pads.size()).arg(m_plan.paths.size()));
+	m_crewCounts->setText(QString("Placed by hand: %1 stations, %2 berths, %3 transporter pads, %4 hologram tables and pads, %5 walk paths.")
+			.arg(m_plan.stations.size()).arg(m_plan.berths.size()).arg(m_plan.pads.size()).arg(m_plan.holos.size()).arg(m_plan.paths.size()));
+	RefreshStationModules();
 	RefreshBerthBanners();
+}
+
+// A row for each FTL drive and weapon bay of a station placed by hand, with
+// its type to change, made again when the stations change.
+void DesignerWindow::RefreshStationModules()
+{
+	QStringList labels;
+	QList<int> indices;
+	int engineer = 0;
+	for(int i = 0; i < m_plan.stations.size(); ++i)
+	{
+		const PlanStation& st = m_plan.stations.at(i);
+		if(st.type == "firecontrol")
+			labels << QString("Weapon bay %1 (deck %2)").arg(st.bay).arg(st.deck + 1);
+		else if(st.type == "engineer" && !m_plan.IsBuilding())
+			labels << QString("FTL drive %1 (deck %2)").arg(++engineer).arg(st.deck + 1);
+		else
+			continue;
+		indices << i;
+	}
+	// The turrets, as -1, -2, ... for the pieces 0, 1, ...
+	int turret = 0;
+	if(!m_plan.IsBuilding())
+		for(int i = 0; i < m_plan.pieces.size(); ++i)
+			if(m_plan.pieces.at(i).kind == "turret")
+			{
+				labels << QString("Turret %1 (deck %2)").arg(++turret).arg(m_plan.pieces.at(i).deck + 1);
+				indices << -1 - i;
+			}
+	QString rows = labels.join('|') + "#";
+	for(int i : indices)
+		rows += QString::number(i) + ",";
+	if(rows != m_stationModuleRows)
+	{
+		m_stationModuleRows = rows;
+		qDeleteAll(m_stationModuleWidgets);
+		m_stationModuleWidgets.clear();
+		m_stationModuleBoxes.clear();
+		m_stationModuleIndex = indices;
+		for(int r = 0; r < indices.size(); ++r)
+		{
+			QLabel* label = new QLabel(labels.at(r));
+			QComboBox* box = new QComboBox;
+			box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);	// Not wider than the page.
+			box->setMinimumContentsLength(12);
+			if(indices.at(r) < 0)
+			{
+				box->addItem("Shape only", QString());
+				box->addItem("Energy weapon", QString("energy"));
+				box->addItem("Ballistic weapon", QString("ballistic"));
+				box->addItem("Launcher", QString("launcher"));
+				box->setToolTip("Experimental: with a weapon it is the game's own turret, turned and fired by a gunner inside. A Gunner "
+								"station is put in for it, and the build adds a troop berth.");
+			}
+			else
+				box->addItem(m_plan.IsBuilding() ? "The building's" : "The ship's (Ship page)", 0);
+			if(indices.at(r) < 0)
+				;
+			else if(m_plan.stations.at(indices.at(r)).type == "firecontrol")
+				for(const QPair<int, QString>& choice : FireControlModules())
+					box->addItem(choice.second, choice.first);
+			else
+				for(const auto& choice : FtlDriveChoices())
+					if(FtlDriveModule(choice.first) != CID_Invalid)
+						box->addItem(choice.second, int(FtlDriveModule(choice.first)));
+			m_stationModuleLayout->addWidget(label, r + 1, 0);
+			m_stationModuleLayout->addWidget(box, r + 1, 1);
+			m_stationModuleWidgets << label << box;
+			m_stationModuleBoxes << box;
+			connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, r, box](int) {
+				const int i = m_stationModuleIndex.value(r, -1);
+				const int module = box->currentData().toInt();
+				const int piece = -1 - i;
+				if(!m_updating && r < m_stationModuleIndex.size() && i < 0 && piece < m_plan.pieces.size())
+				{
+					const QString weapon = box->currentData().toString();
+					if(m_plan.pieces.at(piece).weapon == weapon)
+						return;
+					OnAboutToChange();
+					SetTurretWeapon(m_plan, piece, weapon);
+					OnPlanChanged(false);
+					return;
+				}
+				if(m_updating || i < 0 || i >= m_plan.stations.size() || m_plan.stations.at(i).module == module)
+					return;
+				OnAboutToChange();
+				m_plan.stations[i].module = module;
+				OnPlanChanged(false);
+			});
+		}
+	}
+	const bool was = m_updating;
+	m_updating = true;
+	for(int r = 0; r < m_stationModuleBoxes.size(); ++r)
+	{
+		const int i = m_stationModuleIndex.at(r);
+		m_stationModuleBoxes[r]->setCurrentIndex(qMax(0, m_stationModuleBoxes[r]->findData(i < 0
+				? QVariant(m_plan.pieces.at(-1 - i).weapon) : QVariant(m_plan.stations.at(i).module))));
+	}
+	m_updating = was;
+	m_stationModuleHelp->setText(indices.isEmpty()
+			? "Those the build puts in follow the Ship page. To give one a type of its own, place its engineer or fire "
+			  "control station by hand; it is listed here then."
+			: "Each one placed by hand. Those the build puts in follow the Ship page.");
 }
 
 // Before a build: with the automatic berths off, only the berths placed by
@@ -2294,8 +2584,9 @@ void DesignerWindow::RefreshStationVolumes(const AuScDesign* sc)
 	QList<int> indices;
 	QStringList labels;
 	int engineers = 0;
+	auto drives = [&](const PlanStation& st) { return st.type == "engineer" && (ftl || st.module > 0); };
 	for(int i = 0; i < m_plan.stations.size(); ++i)
-		if(m_plan.stations.at(i).type == "engineer" && ftl)
+		if(drives(m_plan.stations.at(i)))
 			++engineers;
 	int engineer = 0;
 	for(int i = 0; i < m_plan.stations.size(); ++i)
@@ -2303,7 +2594,7 @@ void DesignerWindow::RefreshStationVolumes(const AuScDesign* sc)
 		const PlanStation& st = m_plan.stations.at(i);
 		if(st.type == "firecontrol" && !m_plan.leaveOut.contains("firecontrol"))
 			labels << QString("Weapon bay %1 (deck %2)").arg(st.bay).arg(st.deck + 1);
-		else if(st.type == "engineer" && ftl)
+		else if(drives(st))
 			labels << (engineers > 1 ? QString("FTL drive %1 (deck %2)").arg(++engineer).arg(st.deck + 1)
 					: QString("FTL drive (deck %1)").arg(st.deck + 1));
 		else
@@ -3410,7 +3701,7 @@ QWidget* DesignerWindow::MakeBuildPage()
 		m_holoDisplays = new QComboBox;
 		m_holoDisplays->addItem("None", "none");
 		m_holoDisplays->addItem("Few (two)", "few");
-		m_holoDisplays->addItem("Many (five)", "many");
+		m_holoDisplays->addItem("Many (six)", "many");
 		m_holoDisplays->setToolTip("See-through, glowing planes high on the bridge walls over an emitter bar, the fore "
 				"wall first, with static pictures in the console style: a star chart, the ship's outline, a tactical "
 				"plot, dials, graphs. Kept clear of the status displays and anything else on the walls.");
@@ -3418,6 +3709,36 @@ QWidget* DesignerWindow::MakeBuildPage()
 		row->addStretch(1);
 		layout->addLayout(row);
 		connect(m_holoDisplays, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+	}
+	{
+		QHBoxLayout* row = new QHBoxLayout;
+		row->addWidget(new QLabel("Hologram pads on the bridge:"));
+		m_holoMap = new QComboBox;
+		m_holoMap->addItem("None", "none");
+		m_holoMap->addItem("Navigator's star map", "nav");
+		m_holoMap->addItem("Sensor console", "sensors");
+		m_holoMap->addItem("Both", "both");
+		m_holoMap->setToolTip("A flat, glowing pad on free floor of the bridge. A client with the live displays hook can "
+				"show a hologram above it; without the hook it is only a pad. You can walk over it.");
+		row->addWidget(m_holoMap);
+		row->addStretch(1);
+		layout->addLayout(row);
+		connect(m_holoMap, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+		QHBoxLayout* places = new QHBoxLayout;
+		for(QComboBox** box : { &m_holoNavPlace, &m_holoSensorPlace })
+		{
+			places->addWidget(new QLabel(box == &m_holoNavPlace ? "Star map:" : "Sensors:"));
+			*box = new QComboBox;
+			(*box)->addItem("On the floor", "floor");
+			(*box)->addItem("On a table", "table");
+			(*box)->addItem("Floating halfway up", "floating");
+			(*box)->setToolTip("On the floor: the hologram stands on its pad. On a table: the pad is a table's top, clear of "
+					"the crew's walk paths. Floating: the pad is on the floor and the hologram halfway up to the ceiling.");
+			places->addWidget(*box);
+			connect(*box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &DesignerWindow::OnSettingsChanged);
+		}
+		places->addStretch(1);
+		layout->addLayout(places);
 	}
 	m_volumeGrid = new QCheckBox("Fit the ship to the game's volume grid");
 	m_volumeGrid->setToolTip("Ships: the game counts a hull's volume as whole-meter grid points inside it, so where "
@@ -4132,6 +4453,7 @@ void DesignerWindow::RefreshAll()
 	m_template->setCurrentIndex(qMax(0, m_template->findData(m_plan.templateKey)));
 	m_ftl->setCurrentIndex(qMax(0, m_ftl->findData(m_plan.ftlDrive)));
 	m_maneuver->setCurrentIndex(qMax(0, m_maneuver->findData(m_plan.maneuverDrive)));
+	m_hullType->setCurrentIndex(qMax(0, m_hullType->findData(m_plan.streamline)));
 	m_station->setChecked(m_plan.station);
 	m_noShields->setChecked(m_plan.leaveOut.contains("shield"));
 	m_noWeapons->setChecked(m_plan.leaveOut.contains("firecontrol"));
@@ -4202,6 +4524,11 @@ void DesignerWindow::RefreshAll()
 			m_lightColourNow.lightness() > 128 ? "black" : "white"));
 	m_deckPlans->setChecked(m_plan.deckPlans);
 	m_holoDisplays->setCurrentIndex(qMax(0, m_holoDisplays->findData(m_plan.holoDisplays)));
+	m_holoMap->setCurrentIndex(qMax(0, m_holoMap->findData(m_plan.holoMap)));
+	m_holoNavPlace->setCurrentIndex(qMax(0, m_holoNavPlace->findData(m_plan.holoNavPlace)));
+	m_holoSensorPlace->setCurrentIndex(qMax(0, m_holoSensorPlace->findData(m_plan.holoSensorPlace)));
+	m_holoNavPlace->setEnabled(m_plan.holoMap == "nav" || m_plan.holoMap == "both");
+	m_holoSensorPlace->setEnabled(m_plan.holoMap == "sensors" || m_plan.holoMap == "both");
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_canopyInside->setCurrentIndex(m_plan.canopyOpen ? 1 : 0);
 	m_pilotEye->setValue(Shown(m_plan.PilotEye()));
@@ -4380,9 +4707,11 @@ void DesignerWindow::ApplyDrawMode()
 	{
 		const QString tool = m_crewTool->currentData().toString();
 		m_view->SetMode(tool == "berths" ? PlanView::BerthMode : tool == "pads" ? PlanView::PadMode
+				: tool == "holograms" ? PlanView::HoloMode
 				: tool == "paths" ? PlanView::PathMode : PlanView::StationMode);
 		m_stationRow->setVisible(tool == "stations");
 		m_berthRow->setVisible(tool == "berths");
+		m_holoRow->setVisible(tool == "holograms");
 	}
 		break;
 	case StepPaint:
@@ -4641,12 +4970,16 @@ void DesignerWindow::OnGenerate()
 {
 	QDialog dialog(this);
 	dialog.setWindowTitle("Generate a building or ship");
-	QFormLayout* form = new QFormLayout(&dialog);
+	QVBoxLayout* outer = new QVBoxLayout(&dialog);
+	QHBoxLayout* sides = new QHBoxLayout;
+	QFormLayout* form = new QFormLayout;
 	QLabel* intro = new QLabel("Makes a whole plan: the hull, corridors, rooms with doors, windows, stairs or ladders "
 			"and paint. It replaces the plan that is open (Edit > Undo brings that back) and can be changed like "
 			"any plan afterwards. The same seed and settings always give the same plan.");
 	intro->setWordWrap(true);
-	form->addRow(intro);
+	outer->addWidget(intro);
+	outer->addLayout(sides, 1);
+	sides->addLayout(form);
 	QComboBox* kind = new QComboBox;
 	kind->addItem("A building", "building");
 	kind->addItem("A ship", "ship");
@@ -4661,6 +4994,15 @@ void DesignerWindow::OnGenerate()
 		console->addItem(b.second, b.first);
 	console->setToolTip("How a ship's stations look: the game's swivel chairs or integrated desks. Left as it is, "
 			"the consoles that suit the paint chosen, else the style's own.");
+	QComboBox* screens = new QComboBox;
+	screens->setObjectName("generateScreens");
+	screens->addItem("The style's own", QString());
+	screens->addItem("None", "none");
+	screens->addItem("A few", "few");
+	screens->addItem("Many", "many");
+	screens->setToolTip("Buildings: screens on the outside walls, on a roof and in the entrance hall. In the game they are dark; with "
+			"the OpenShores Linux hook they show your own pictures and videos. The skyscraper, the retail block and the small "
+			"business have a few of their own. Each can be moved or taken out afterwards, like any building piece.");
 	QComboBox* bays = new QComboBox;
 	bays->addItem("The style's own", QString());
 	bays->addItem("None", "none");
@@ -4677,15 +5019,17 @@ void DesignerWindow::OnGenerate()
 	// the generated plan sets (the user wanted them here, 2026-12-01).
 	QCheckBox* hasTransporter = new QCheckBox("Transporter room");
 	QCheckBox* hasSickBay = new QCheckBox("Sick bay");
-	QCheckBox* hasWeapons = new QCheckBox("Weapon bay");
 	QCheckBox* hasShields = new QCheckBox("Shields");
+	QCheckBox* hasTurrets = new QCheckBox("Working turrets");
+	hasTurrets->setObjectName("generateTurrets");
+	hasTurrets->setToolTip("A few turrets that turn and fire in the game, by the ship's size, on top and (where the ship does not land on them) "
+			"underneath, each with a gunner's station and a berth. Off: turrets are only shapes on the hull.");
+	hasTurrets->setChecked(QSettings().value("designer/generateTurrets", true).toBool());
 	hasTransporter->setToolTip("A transporter room with its console and pads.");
 	hasSickBay->setToolTip("A sick bay with its medic station.");
-	hasWeapons->setToolTip("A weapon bay with fire control, and the weapons it runs.");
 	hasShields->setToolTip("Shields and their station.");
 	hasTransporter->setChecked(!m_noTransporter->isChecked());
 	hasSickBay->setChecked(true);
-	hasWeapons->setChecked(!m_noWeapons->isChecked());
 	hasShields->setChecked(!m_noShields->isChecked());
 	QWidget* has = new QWidget;
 	{
@@ -4693,9 +5037,45 @@ void DesignerWindow::OnGenerate()
 		grid->setContentsMargins(0, 0, 0, 0);
 		grid->addWidget(hasTransporter, 0, 0);
 		grid->addWidget(hasSickBay, 0, 1);
-		grid->addWidget(hasWeapons, 1, 0);
-		grid->addWidget(hasShields, 1, 1);
+		grid->addWidget(hasShields, 1, 0);
+		grid->addWidget(hasTurrets, 1, 1);
 	}
+	// How many weapon bays and FTL drives (the user, 2026-12-27).
+	QSpinBox* weaponBays = new QSpinBox;
+	weaponBays->setRange(-1, 10);
+	weaponBays->setSpecialValueText("As the ship's purpose has");
+	weaponBays->setValue(m_noWeapons->isChecked() ? 0 : -1);
+	weaponBays->setToolTip("Each weapon bay gets a fire control station and an emitter of its own. The emitters go where the "
+			"hull hides the least of the sky from them, spread over the ship so that together they cover it. The game "
+			"takes 10 at most.");
+	QComboBox* hangar = new QComboBox;
+	hangar->addItem("On big ships", -1);
+	hangar->addItem("None", 0);
+	hangar->addItem("Wherever one fits", 1);
+	hangar->setObjectName("generateHangar");
+	hangar->setToolTip("A vehicle bay several decks high with a door to match, for whole ships that can be built on a planet. "
+			"The hull's side is made straight for it.");
+	QComboBox* ftlDrives = new QComboBox;
+	ftlDrives->addItem("None", 0);
+	ftlDrives->addItem("One", 1);
+	ftlDrives->addItem("Two: a wormhole and a warp drive", 2);
+	ftlDrives->setCurrentIndex(1);
+	ftlDrives->setToolTip("Each FTL drive has an engineer of its own and takes its share of the hull. The game takes one "
+			"wormhole drive and one warp drive, not two of a kind; which ones can be changed afterwards on the Ship and "
+			"Crew pages.");
+	QComboBox* bridge = new QComboBox;
+	bridge->setObjectName("generateBridge");
+	for(const auto& c : BridgeLayoutChoices())
+		bridge->addItem(c.second, c.first);
+	bridge->setToolTip("How the bridge is laid out, and the structure round its stations. A bridge too small for it gets rows. "
+			"It can be changed afterwards on the Rooms page.");
+	QCheckBox* bridgeTall = new QCheckBox("Tall even without a view ahead");
+	bridgeTall->setObjectName("generateBridgeTall");
+	bridgeTall->setToolTip("Some layouts are two or three decks high. Off: only where the bridge keeps its windows ahead. On: "
+			"wherever the hull has room for it, deeper in the ship if need be, with screens of stars instead of windows.");
+	auto tallCounts = [bridge, bridgeTall]() { bridgeTall->setEnabled(bridge->isEnabled() && BridgeLayoutDecks(bridge->currentData().toString()) > 1); };
+	connect(bridge, QOverload<int>::of(&QComboBox::currentIndexChanged), bridgeTall, tallCounts);
+	tallCounts();
 	QSpinBox* seed = new QSpinBox;
 	seed->setRange(0, 999999);
 	seed->setValue(int(QDateTime::currentMSecsSinceEpoch() % 1000));
@@ -4726,15 +5106,31 @@ void DesignerWindow::OnGenerate()
 	builds->setValue(3);
 	builds->setToolTip("The best tries are built and checked with the game's report (10 to 20 seconds each). With "
 			"more than one, they are shown from three sides to choose from; the one with the fewest problems first.");
+	// The sizes players go through (the user, 2026-12-27).
+	QComboBox* size = new QComboBox;
+	size->setObjectName("generateSize");
+	size->addItem("The style's own, or as set below", 0);
+	size->addItem("Can be built on a planet", 1);
+	size->addItem(metric ? "About 200 m" : "About 650 ft", 2);
+	size->addItem("As big as the game takes", 3);
+	size->setToolTip("Ships. On a planet: every side within the game's limit for building on the ground (about 36 m from the "
+			"middle). As big as the game takes: up to 1.6 km long, less for a style with a lot of hull.");
 	auto fill = [=]() {
 		const QString k = kind->currentData().toString();
 		style->clear();
 		for(const PlanGenStyle& st : PlanGenStyles(k))
 			style->addItem(st.label, st.key);
+		screens->setEnabled(k == "building");
 		console->setEnabled(k == "ship");
 		bays->setEnabled(k == "ship");
 		has->setEnabled(k == "ship");
 		launchers->setEnabled(k == "ship");
+		weaponBays->setEnabled(k == "ship");
+		ftlDrives->setEnabled(k == "ship");
+		bridge->setEnabled(k == "ship");
+		tallCounts();
+		hangar->setEnabled(k == "ship");
+		size->setEnabled(k == "ship");
 		purpose->clear();
 		purpose->addItem("The style's own", QString());
 		if(k == "building")
@@ -4754,6 +5150,11 @@ void DesignerWindow::OnGenerate()
 	look->addItem("The style's own", QString());
 	for(const QString& l : StyleGuideStyles())
 		look->addItem(QString(l).replace('_', ' '), l);
+	weaponBays->setObjectName("generateWeaponBays");
+	ftlDrives->setObjectName("generateFtlDrives");
+	kind->setObjectName("generateKind");		// ScriptGenerate().
+	style->setObjectName("generateStyle");
+	seed->setObjectName("generateSeed");
 	connect(kind, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { fill(); describe(); });
 	connect(style, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { describe(); });
 	if(m_plan.IsBuilding())
@@ -4767,8 +5168,14 @@ void DesignerWindow::OnGenerate()
 	form->addRow("", about);
 	form->addRow("For", purpose);
 	form->addRow("Look", look);
+	form->addRow("Media screens", screens);
 	form->addRow("Consoles", console);
 	form->addRow("The ship has", has);
+	form->addRow("Bridge", bridge);
+	form->addRow("", bridgeTall);
+	form->addRow("Weapon bays", weaponBays);
+	form->addRow("Hangar for ships", hangar);
+	form->addRow("FTL drives", ftlDrives);
 	form->addRow("Vehicle bays", bays);
 	form->addRow("", launchers);
 	QCheckBox* signs = new QCheckBox("Direction signs and deck plans");
@@ -4777,6 +5184,7 @@ void DesignerWindow::OnGenerate()
 			"the others) and a \"you are here\" plan of the deck, and signs where the halls branch, in the console style.");
 	form->addRow("", signs);
 	form->addRow("Seed", seed);
+	form->addRow("Size", size);
 	form->addRow("Length", length);
 	form->addRow("Width", width);
 	form->addRow("Floors or decks", decks);
@@ -4794,78 +5202,188 @@ void DesignerWindow::OnGenerate()
 	// The ratio kept: from the style's own size for the seed. One change at
 	// a time: the others are set without starting their own.
 	std::shared_ptr<bool> linking = std::make_shared<bool>(false);
+	// The one that was set by hand (0 length, 1 width, 2 decks); the others
+	// follow it.
+	std::shared_ptr<int> leads = std::make_shared<int>(0);
 	auto keepRatio = [=](int from) {
 		if(!scaleParts->isChecked() || *linking)
 			return;
-		double l = 0, w = 0;
-		int n = 0;
-		if(!PlanGenStyleSize(kind->currentData().toString(), style->currentData().toString(), quint32(seed->value()), l, w, n)
-				|| l <= 0 || w <= 0)
-			return;
+		*leads = from;
 		const double unit = metric ? 0.3048 : 1.0;	// Feet in the unit shown.
-		double k = 0;
-		if(from == 0)
-			k = length->value() * unit / l;
-		else if(from == 1)
-			k = width->value() * unit / w;
-		else
-			k = double(decks->value()) / n;
+		double l = length->value() / unit, w = width->value() / unit;
+		int n = decks->value();
 		*linking = true;
-		if(k <= 0)
+		if((from == 0 ? l : from == 1 ? w : double(n)) <= 0)
 		{
 			length->setValue(0);
 			width->setValue(0);
 			decks->setValue(0);
 		}
-		else
+		else if(PlanGenProportions(kind->currentData().toString(), style->currentData().toString(), quint32(seed->value()),
+				from, l, w, n))
 		{
 			if(from != 0)
-				length->setValue(l * k / unit);
+				length->setValue(l * unit);
 			if(from != 1)
-				width->setValue(w * k / unit);
+				width->setValue(w * unit);
 			if(from != 2)
-				decks->setValue(qBound(1, int(std::round(n * k)), decks->maximum()));
+				decks->setValue(qBound(1, n, decks->maximum()));
 		}
 		*linking = false;
 	};
+	auto setSize = [=]() {
+		const int which = size->currentData().toInt();
+		if(which == 0 || *linking || kind->currentData().toString() != "ship")
+			return;
+		const QString st = style->currentData().toString();
+		double feetLong = 650;
+		if(which == 1)
+			feetLong = PlanGenGroundLength(st, quint32(seed->value()));
+		else if(which == 3)
+		{
+			PlanGenSettings big;
+			big.style = st;
+			big.seed = quint32(seed->value());
+			big.bays = bays->currentData().toString();
+			feetLong = PlanGenBiggestLength(big);
+		}
+		else if(metric)
+			feetLong = 200 / .3048;
+		*linking = true;
+		length->setValue(std::floor(metric ? feetLong * .3048 : feetLong));
+		*linking = false;
+		keepRatio(0);
+	};
+	connect(size, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, [=]() {
+		if(size->currentData().toInt() == 0 && !*linking)
+			length->setValue(0);
+		setSize();
+	});
+	// Set by hand: no longer one of those sizes.
+	auto ownSize = [=]() {
+		if(*linking || size->currentIndex() == 0)
+			return;
+		*linking = true;
+		size->setCurrentIndex(0);
+		*linking = false;
+	};
+	connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, ownSize);
+	connect(width, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, ownSize);
+	connect(decks, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, ownSize);
 	connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, [=]() { keepRatio(0); });
 	connect(width, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, [=]() { keepRatio(1); });
 	connect(decks, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() { keepRatio(2); });
-	connect(style, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() { keepRatio(0); });
-	connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() { keepRatio(0); });
+	connect(style, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dialog, [=]() {
+		if(style->currentIndex() < 0)
+			return;
+		keepRatio(*leads);
+		setSize();
+	});
+	connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() {
+		keepRatio(*leads);
+		setSize();
+	});
 	connect(scaleParts, &QCheckBox::toggled, &dialog, [=](bool on) { if(on) keepRatio(0); });
 	form->addRow("", scaleParts);
 	form->addRow("", scaleWarning);
 	form->addRow("Seeds to try", tries);
 	form->addRow("Of those, build and check", builds);
+	// What the window is set to.
+	auto chosen = [=]() {
+		PlanGenSettings settings;
+		settings.kind = kind->currentData().toString();
+		settings.style = style->currentData().toString();
+		settings.purpose = purpose->currentData().toString();
+		settings.look = look->currentData().toString();
+		settings.console = console->currentData().toString();
+		settings.bays = bays->currentData().toString();
+		settings.launchers = launchers->isChecked();
+		settings.transporter = hasTransporter->isChecked();
+		settings.sickBay = hasSickBay->isChecked();
+		settings.turrets = hasTurrets->isChecked();
+		QSettings().setValue("designer/generateTurrets", settings.turrets);
+		settings.weapons = weaponBays->value() != 0;
+		settings.weaponBays = weaponBays->value();
+		settings.bridge = settings.kind == "ship" ? bridge->currentData().toString() : QString();
+		settings.bridgeTall = bridgeTall->isEnabled() && bridgeTall->isChecked();
+		settings.ftlDrives = ftlDrives->currentData().toInt();
+		settings.hangar = hangar->currentData().toInt();
+		settings.shields = hasShields->isChecked();
+		settings.signs = signs->isChecked();
+		settings.screens = screens->currentData().toString();
+		settings.seed = quint32(seed->value());
+		settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
+		settings.widthFeet = metric ? width->value() / 0.3048 : width->value();
+		settings.decks = decks->value();
+		settings.scaleParts = scaleParts->isChecked();
+		if(settings.scaleParts && settings.kind == "ship")
+		{
+			// Only what was set: the generator works out the rest the same way.
+			if(*leads != 2)
+				settings.decks = 0;
+			if(*leads != 1)
+				settings.widthFeet = 0;
+			else
+				settings.lengthFeet = 0;
+		}
+		settings.tries = tries->value();
+		settings.builds = builds->value();
+		return settings;
+	};
+	// What the seed gives, simplified, beside the settings (the user, 2026-12-27).
+	QVBoxLayout* right = new QVBoxLayout;
+	sides->addLayout(right, 1);
+	SketchView* sketch = new SketchView(metric);
+	right->addWidget(sketch, 1);
+	QLabel* which = new QLabel;
+	which->setWordWrap(true);
+	right->addWidget(which);
+	auto preview = [=]() {
+		sketch->Show(chosen());
+		const int n = tries->value();
+		which->setText(QString("The shape and colours of seed %1. Windows, textures, sloped sides and fine detail come with "
+				"the build.").arg(seed->value()) + (n > 1 ? QString(" Generate tries seeds %1 to %2, so it may offer other "
+				"designs than this one.").arg(seed->value()).arg(seed->value() + n - 1) : QString()));
+	};
+	QHBoxLayout* seeds = new QHBoxLayout;
+	QPushButton* before = new QPushButton("Previous seed");
+	QPushButton* after = new QPushButton("Next seed");
+	QPushButton* thisOne = new QPushButton("Generate this one");
+	thisOne->setToolTip("Only the seed shown: no other seeds are tried. It is built and checked, unless that is set to 0.");
+	for(QPushButton* b : { before, after, thisOne })
+	{
+		b->setAutoDefault(false);
+		seeds->addWidget(b);
+	}
+	right->addLayout(seeds);
+	connect(before, &QPushButton::clicked, seed, &QSpinBox::stepDown);
+	connect(after, &QPushButton::clicked, seed, &QSpinBox::stepUp);
+	connect(thisOne, &QPushButton::clicked, &dialog, [&dialog, tries, builds]() {
+		tries->setValue(1);
+		builds->setValue(qMin(1, builds->value()));
+		dialog.accept();
+	});
+	for(QComboBox* b : { kind, style, purpose, look, bays })
+		connect(b, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, [=]() { preview(); });
+	for(QSpinBox* b : { seed, decks, tries })
+		connect(b, QOverload<int>::of(&QSpinBox::valueChanged), &dialog, [=]() { preview(); });
+	for(QDoubleSpinBox* b : { length, width })
+		connect(b, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, [=]() { preview(); });
+	for(QCheckBox* b : { launchers, scaleParts })
+		connect(b, &QCheckBox::toggled, &dialog, [=]() { preview(); });
+	preview();
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	buttons->button(QDialogButtonBox::Ok)->setText("Generate");
 	connect(buttons, SIGNAL(accepted()), &dialog, SLOT(accept()));
 	connect(buttons, SIGNAL(rejected()), &dialog, SLOT(reject()));
 	form->addRow(buttons);
-	if(dialog.exec() != QDialog::Accepted)
+	dialog.resize(dialog.sizeHint().expandedTo(QSize(1160, 0)));
+	const bool make = dialog.exec() == QDialog::Accepted;
+	sketch->Finish();		// The generator runs once at a time.
+	if(!make)
 		return;
 
-	PlanGenSettings settings;
-	settings.kind = kind->currentData().toString();
-	settings.style = style->currentData().toString();
-	settings.purpose = purpose->currentData().toString();
-	settings.look = look->currentData().toString();
-	settings.console = console->currentData().toString();
-	settings.bays = bays->currentData().toString();
-	settings.launchers = launchers->isChecked();
-	settings.transporter = hasTransporter->isChecked();
-	settings.sickBay = hasSickBay->isChecked();
-	settings.weapons = hasWeapons->isChecked();
-	settings.shields = hasShields->isChecked();
-	settings.signs = signs->isChecked();
-	settings.seed = quint32(seed->value());
-	settings.lengthFeet = metric ? length->value() / 0.3048 : length->value();
-	settings.widthFeet = metric ? width->value() / 0.3048 : width->value();
-	settings.decks = decks->value();
-	settings.scaleParts = scaleParts->isChecked();
-	settings.tries = tries->value();
-	settings.builds = builds->value();
+	PlanGenSettings settings = chosen();
 	settings.keepDesigns = true;
 	QProgressDialog progress("Generating...", "Stop", 0, settings.tries + settings.builds, this);
 	progress.setWindowModality(Qt::WindowModal);
@@ -6130,8 +6648,49 @@ void DesignerWindow::OnResize()
 // of the window tool, the ceiling windows' glass and the Hull page's glass.
 // They say what the build does with the plan as it is now, so "as the ship"
 // shows what the Hull page makes of it.
+void DesignerWindow::ScriptGenerate(const QString& kind, const QString& style, int seed, const QString& file, const QStringList& more)
+{
+	QTimer::singleShot(300, this, [=]() {
+		QWidget* dialog = QApplication::activeModalWidget();
+		if(!dialog)
+			return;
+		auto pick = [dialog](const char* name, const QString& key) {
+			if(QComboBox* box = dialog->findChild<QComboBox*>(name))
+				box->setCurrentIndex(qMax(0, box->findData(key)));
+		};
+		pick("generateKind", kind);
+		pick("generateStyle", style);
+		if(QSpinBox* box = dialog->findChild<QSpinBox*>("generateSeed"))
+			box->setValue(seed);
+		// And, after a comma each: the size's number and the weapon bays.
+		if(more.size() > 0)
+			if(QComboBox* box = dialog->findChild<QComboBox*>("generateSize"))
+				box->setCurrentIndex(more.at(0).toInt());
+		if(more.size() > 1)
+			if(QSpinBox* box = dialog->findChild<QSpinBox*>("generateWeaponBays"))
+				box->setValue(more.at(1).toInt());
+		for(SketchView* v : dialog->findChildren<SketchView*>())
+			v->ShowNow();
+		dialog->grab().save(file);
+		static_cast<QDialog*>(dialog)->reject();
+	});
+	OnGenerate();
+}
+
 void DesignerWindow::ScriptRoomTool(const QString& tool, const QString& glass, const QPoint& hover)
 {
+	// The piece tool takes the kind of piece in place of the glass.
+	if(tool == "pieces")
+		if(QComboBox* kind = findChild<QComboBox*>("pieceKind"))
+		{
+			kind->setCurrentIndex(qMax(0, kind->findData(glass)));
+			for(QWidget* w = kind; w; w = w->parentWidget())
+				if(QScrollArea* area = qobject_cast<QScrollArea*>(w))
+					QTimer::singleShot(200, this, [this, area]() {
+						area->ensureWidgetVisible(m_pieceRow, 0, 10);
+						area->horizontalScrollBar()->setValue(0);
+					});
+		}
 	m_roomTool->setCurrentIndex(qMax(0, m_roomTool->findData(tool)));
 	const int g = m_wallWindowStyle->findData(glass);
 	if(g >= 0)
@@ -6177,6 +6736,7 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.templateKey = m_template->currentData().toString();
 	m_plan.ftlDrive = m_ftl->currentData().toString();
 	m_plan.maneuverDrive = m_maneuver->currentData().toString();
+	m_plan.streamline = m_hullType->currentData().toString();
 	m_plan.station = m_station->isChecked();
 	m_plan.leaveOut.clear();
 	if(m_noShields->isChecked())
@@ -6247,6 +6807,11 @@ void DesignerWindow::OnSettingsChanged()
 	m_plan.lightRoomsDim = m_lightRoomsDim->isChecked();
 	m_plan.deckPlans = m_deckPlans->isChecked();
 	m_plan.holoDisplays = m_holoDisplays->currentData().toString();
+	m_plan.holoMap = m_holoMap->currentData().toString();
+	m_plan.holoNavPlace = m_holoNavPlace->currentData().toString();
+	m_plan.holoSensorPlace = m_holoSensorPlace->currentData().toString();
+	m_holoNavPlace->setEnabled(m_plan.holoMap == "nav" || m_plan.holoMap == "both");
+	m_holoSensorPlace->setEnabled(m_plan.holoMap == "sensors" || m_plan.holoMap == "both");
 	m_deskHeight->setValue(Shown(m_plan.DeskTopFeet()));
 	m_deskPosture->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
 	m_deskHeight->setEnabled(IsDeskBridgeStyle(m_plan.StationStyle()));
@@ -6374,6 +6939,9 @@ void DesignerWindow::OnRoomSelected(int row)
 	pickTexture(m_roomCeilingTex, m_plan.rooms.at(row).ceilingTex);
 	m_roomInteriorStyle->setCurrentIndex(qMax(0, m_roomInteriorStyle->findData(m_plan.rooms.at(row).interiorStyle)));
 	m_roomShapes->setCurrentIndex(qMax(0, m_roomShapes->findData(m_plan.rooms.at(row).shapes)));
+	m_bridgeLayout->setCurrentIndex(qMax(0, m_bridgeLayout->findData(m_plan.rooms.at(row).bridgeLayout)));
+	m_bridgeLayout->setVisible(m_plan.rooms.at(row).type == "Bridge");
+	m_bridgeLayoutLabel->setVisible(m_plan.rooms.at(row).type == "Bridge");
 	const bool lift = IsLiftRoomType(m_plan.rooms.at(row).type);
 	m_carHeight->setVisible(lift);
 	m_carHeightLabel->setVisible(lift);
@@ -6813,6 +7381,47 @@ void DesignerWindow::RefreshBrushInfo()
 			: QString("%1 stroke(s) brushed (%2 dabs). Undo takes back the last.").arg(m_plan.strokes.size()).arg(stamps));
 }
 
+// The ways the turrets cannot fire, as red patches of a ball round each in
+// the 3D view.
+void DesignerWindow::ShowFieldsIn3D()
+{
+	AuScTriList tris;
+	if(m_showFields->isChecked() && !m_plan.IsBuilding() && m_design)
+	{
+		const AuMatrix4x4 turn = QuarterTurnToFore();
+		AuPoint shift(0, 0, 0);
+		const QList<TurretField>& fields = m_designIsBlueprint ? m_report.turretFields : m_view->Fields();
+		// The blueprint is moved after it is turned: by how much, the first tells.
+		if(m_designIsBlueprint && !fields.isEmpty() && !m_report.turretParts.isEmpty())
+			if(const AuScTurret* t = dynamic_cast<const AuScTurret*>(m_design->Parts().value(m_report.turretParts.first())))
+				shift = t->GunPivot() - turn.Project(fields.first().at);
+		for(const TurretField& f : fields)
+		{
+			const double R = qMax(14.0, f.size * 3.5);
+			auto at = [&](double high, double round) {
+				const double up = (high * 10 - 90) * M_PI / 180, a = round * 10 * M_PI / 180;
+				return turn.Project(f.at + AuPoint(std::cos(up) * std::cos(a), std::cos(up) * std::sin(a), std::sin(up)) * R) + shift;
+			};
+			for(int h = 0; h < TurretField::High; ++h)
+				for(int r = 0; r < TurretField::Round; ++r)
+				{
+					if(f.Open(h, r))
+						continue;
+					const double lo = qMax(0.0, h - .5), hi = qMin(TurretField::High - 1.0, h + .5);
+					const AuPoint q[4] = { at(lo, r - .5), at(lo, r + .5), at(hi, r + .5), at(hi, r - .5) };
+					AuPoint n = (q[2] - q[0]).Cross(q[3] - q[1]);
+					n = n / qMax(1e-9, double(n.Length()));
+					const AuScPoint v[4] = { AuScPoint(q[0], 0.f, 0.f, n), AuScPoint(q[1], 0.f, 0.f, n), AuScPoint(q[2], 0.f, 0.f, n), AuScPoint(q[3], 0.f, 0.f, n) };
+					tris.append(AuScTri(v[0], v[1], v[2]));
+					tris.append(AuScTri(v[0], v[2], v[3]));
+				}
+		}
+	}
+	if(!tris.isEmpty() || m_fieldsIn3D)
+		m_preview->SetOverlay(tris, QColor(255, 60, 50, 90));
+	m_fieldsIn3D = !tris.isEmpty();
+}
+
 void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 {
 	if(!job.error.isEmpty())
@@ -6849,6 +7458,7 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 		else
 			delete job.design;		// The blueprint is shown on the build step.
 		job.design = 0;
+		ShowFieldsIn3D();
 	}
 	m_shapeStale = false;
 	if(!qgetenv("SHIPGEN_DEBUG").isEmpty() && g_editClock.isValid())
@@ -7051,6 +7661,7 @@ bool DesignerWindow::BuildNow()
 		m_preview->SetHullOpacity(0.25f);
 		m_preview->SetDesign(m_design, false);
 	}
+	ShowFieldsIn3D();
 	EndTask(QString("Built the blueprint in %1 s.").arg(m_taskClock.elapsed() / 1000.0, 0, 'f', 1));
 	QApplication::restoreOverrideCursor();
 

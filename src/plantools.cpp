@@ -3,6 +3,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "plantools.h"
+#include "bridgeshape.h"
 #include "interiorstyle.h"
 #include "texcompress.h"
 #include "plangen.h"
@@ -48,7 +49,7 @@ QStringList HandBerthWarnings(const TriPlan& plan)
 		return w;
 	int stations = 0, crew = 0, any = 0;
 	for(const PlanStation& st : plan.stations)
-		if(!st.skip && st.type != "transporter")
+		if(!st.skip && st.type != "transporter" && st.type != "gunner")
 			++stations;
 	for(const PlanBerth& b : plan.berths)
 	{
@@ -70,6 +71,14 @@ QStringList HandBerthWarnings(const TriPlan& plan)
 	else if(stations > crew)
 		w << QString("The automatic berths are off: %1 station(s) placed by hand but only %2 crew berth(s).")
 				.arg(stations).arg(crew);
+	int turrets = 0, troops = 0;
+	for(const PlanPiece& p : plan.pieces)
+		turrets += p.Works() && !p.skip ? 1 : 0;
+	for(const PlanBerth& b : plan.berths)
+		troops += b.kind == "troop" && !b.skip ? 1 : 0;
+	if(turrets > troops)
+		w << QString("The automatic berths are off: %1 working turret(s) but only %2 troop berth(s) for their gunners.")
+				.arg(turrets).arg(troops);
 	return w;
 }
 
@@ -78,6 +87,7 @@ namespace
 
 QString PaintSummary(const PlanPaint& p);
 QString EffectNameList();
+QString StationModuleName(const PlanStation& st);
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // The schemas.
@@ -95,6 +105,22 @@ QJsonObject Choice(const QStringList& values, const QString& description)
 	QJsonObject o = Prop("string", description);
 	o["enum"] = QJsonArray::fromStringList(values);
 	return o;
+}
+
+// The bridge layouts by key, rows first, and what each is.
+QStringList BridgeKeys()
+{
+	QStringList keys;
+	for(const QPair<QString, QString>& c : BridgeLayoutChoices())
+		keys << (c.first.isEmpty() ? QString("rows") : c.first);
+	return keys;
+}
+QString BridgeHelp()
+{
+	QStringList text;
+	for(const QPair<QString, QString>& c : BridgeLayoutChoices())
+		text << (c.first.isEmpty() ? QString("rows") : c.first) + ": " + c.second.toLower();
+	return text.join("; ");
 }
 
 QJsonObject Tool(const char* name, const QString& description, const QJsonObject& props = QJsonObject(),
@@ -129,7 +155,7 @@ QJsonObject DeckProp(const QString& what = "The deck, from 1 at the bottom.")
 }
 
 const QStringList kStationTypes = { "helm", "navigator", "command", "engineer", "firecontrol", "sensor", "shield",
-									"medic", "transporter", "powerrelay" };
+									"medic", "transporter", "powerrelay", "gunner" };
 const QStringList kBerthKinds = { "crew", "officer", "capt", "passenger", "troop" };
 
 }
@@ -216,6 +242,22 @@ QJsonArray PlanToolDefinitions()
 		p["transporter"] = Prop("boolean", "Ships: a transporter room with its console and pads (default true); false: none.");
 		p["sickBay"] = Prop("boolean", "Ships: a sick bay with its medic station (default true); false: none.");
 		p["weapons"] = Prop("boolean", "Ships: a weapon bay with fire control and its weapons (default true); false: none.");
+		p["screens"] = Prop("string", "Buildings: media screens on the walls, a roof and in the hall: none, few or many (default: few for the "
+						"skyscraper, retail and shop styles, none for the others).");
+		p["turrets"] = Prop("boolean", "Ships: a few turrets that work in the game, by the ship's size, each with a gunner's station (default: "
+				"as weapons); false: turrets are only shapes on the hull.");
+		p["size"] = Choice({ "planet", "medium", "biggest" }, "Ships, instead of a length: planet: can be built on the ground; "
+				"medium: 200 m; biggest: as big as the game takes (1.6 km, or less by hull volume).");
+		p["weaponBays"] = Prop("integer", "Ships: how many weapon bays (0 to 10), each with a fire control station and an "
+				"emitter on the hull where the ship hides the least of the sky from it; leave out for the template's number.");
+		p["hangar"] = Prop("boolean", "Ships: a hangar several decks high with a door to match, for ships that can be built on a planet "
+				"(default: on ships of about 550 ft and more, where one fits).");
+		p["ftlDrives"] = Prop("integer", "Ships: how many FTL drives, 0, 1 or 2 (a wormhole drive and a warp drive), each run by its own engineer (default 1).");
+		p["bridge"] = Choice(BridgeKeys(), "Ships: the bridge's layout and structure (default rows): " + BridgeHelp()
+				+ ". Rows where the bridge is too small; the last five are up to three decks high where the hull has room.");
+		p["bridgeTall"] = Prop("boolean", "Ships: true gives a layout for a tall bridge its two or three decks even where the bridge "
+				"then has no windows ahead (screens with stars instead); default false: only where it keeps its view.");
+		p["ftlDrive"] = Prop("string", "Ships: which FTL drive (list_choices ftl_drives).");
 		p["shields"] = Prop("boolean", "Ships: shields and their station (default true); false: none.");
 		p["signs"] = Prop("boolean", "Direction signs and deck plans by the lifts, ladders and stairs, and hanging "
 				"signs where halls branch (default true); false: none.");
@@ -235,6 +277,9 @@ QJsonArray PlanToolDefinitions()
 		p["ftlDrive"] = Prop("string", "Ships: the FTL drive (list_choices ftl_drives).");
 		p["maneuverDrive"] = Choice({ "gravity", "rocket" }, "Ships: the maneuver drive. A gravity drive runs on power; a "
 									"rocket drive burns fuel and uses no power.");
+		p["hullType"] = Choice({ "none", "atmospheric", "seasurface", "submersible" }, "Ships: the hull type (streamlining). "
+				"none (unstreamlined) is the lightest but slow in an atmosphere and corrodes there; atmospheric stands the "
+				"air, seasurface the sea too, submersible being under water. Each step makes the hull 10 % heavier.");
 		p["station"] = Prop("boolean", "Ships: a space station (built in space, no FTL drive).");
 		p["cellFeet"] = Prop("number", "Feet per cell side.");
 		p["deckFeet"] = Prop("number", "Feet from one deck floor to the next.");
@@ -270,8 +315,14 @@ QJsonArray PlanToolDefinitions()
 		p["deckPlans"] = Prop("boolean", "A 'you are here' plan of the deck by every lift door, ladder and stair, turned "
 				"so the way the reader faces is up, in the console style.");
 		p["holoDisplays"] = Prop("string", "Holographic display planes high on the bridge walls, the fore wall first: "
-				"none, few (two a bridge) or many (five). See-through and glowing over an emitter bar, with static "
+				"none, few (two a bridge) or many (six). See-through and glowing over an emitter bar, with static "
 				"pictures in the console style.");
+		p["holoMap"] = Prop("string", "Hologram pads on the bridge floor, where a hook in the game's client can show a "
+				"hologram above them: none, nav (the navigator's star map), sensors (the sensor console's) or both. "
+				"Without a hook they are glowing pads.");
+		p["holoNavPlace"] = Prop("string", "Where the star map's hologram is: floor (standing on its pad), table (the pad "
+				"on a table's top, clear of the crew's walk paths) or floating (halfway between floor and ceiling).");
+		p["holoSensorPlace"] = Prop("string", "The same for the sensor console's hologram: floor, table or floating.");
 		p["volumeGrid"] = Prop("boolean", "Ships: move the hull up to half a meter fore and aft and up and down (never "
 				"sideways) to where the game's hull volume, counted on a whole-meter grid, comes out highest.");
 		p["ceilingLights"] = Prop("string", "Light fittings on the rooms' ceilings: none, bulbs (round lamps) or strips "
@@ -422,6 +473,18 @@ QJsonArray PlanToolDefinitions()
 							   "half width, the glass of a dome.");
 		p["paint"] = Prop("integer", "The palette entry of the solid parts (columns, ribs, arches, roofs); 0 is the base coat.");
 		p["tint"] = Prop("integer", "The palette entry whose colour tints the glass, crystal or light; the piece's own if left out.");
+		p["trim"] = Prop("integer", "The parts (engine, turret, fin, vane, block, mast, detail, stack, rotor, panel, tube, hoop, flank, merlons): "
+						 "the palette entry of their second material (barrels, bells, bands); dark metal if left out.");
+		p["lift"] = Prop("number", "The parts: feet above where it stands (may be negative).");
+		p["lean"] = Prop("number", "The parts, in degrees: a turret's guns raised, a fin leaning to its line's left (90: a wing), "
+						 "a panel or dish tilted.");
+		p["base"] = Choice({ "stand", "roof", "deck", "under" }, "What it stands on: stand as the deck says (the default), roof on top "
+						   "of the hull of its deck, deck the level of the deck's floor whatever is under it, under (turrets) hanging "
+						   "from the underside of the hull of its deck, to fire at what is below.");
+		p["weapon"] = Choice({ "none", "energy", "ballistic", "launcher" }, "Turrets of ships and stations only: the game's own turret, that turns "
+						   "and fires (experimental). It rests looking fore whatever x2, y2 say, fires at what is above the "
+						   "deck it stands on, and needs a gunner station (added by itself) and a troop berth. Energy needs "
+						   "no ammunition. None, the default, is a shape on the hull.");
 		p["split"] = Prop("boolean", "Test ships: each solid of the piece (the bands and piers of an arch, the ribs of a dome) "
 						  "goes in a hull part of its own, instead of all the solids of one finish in one part.");
 		p["door"] = Prop("string", "Arches only: fit the arch to a door of that deck, so that it spans the doorway (its width, "
@@ -429,7 +492,8 @@ QJsonArray PlanToolDefinitions()
 						 "piece keeps what it needs). A door's number (as in the plan's doors list, from 0), or \"nearest\" "
 						 "for the door nearest x, y (a point in cells).");
 		tools << Tool("add_piece", "Puts a building piece (experimental) on a deck: a glass dome, a spire or crystal "
-					  "shards, columns, arches, a roof shape, a glass vault with iron ribs, or a light strip. All are "
+					  "shards, columns, arches, a roof shape, a glass vault with iron ribs, a light strip, or on a building a "
+					  "media screen, which shows the player's own pictures with the OpenShores Linux hook. All but a screen in a room are "
 					  "hull parts (the game takes no other part outside the hull), so they block, and count against "
 					  "the face budget (a third of it at most; the build thins the pieces, then the hull, to fit). "
 					  "Domes, vaults, spires, crystals and strips are translucent or softly lit and never flash. Ships "
@@ -486,6 +550,8 @@ QJsonArray PlanToolDefinitions()
 				"(set_settings lightColour).");
 		p["shapes"] = Prop("string", "Its room shapes (set_settings interiorShapes): an empty string for the plan's, "
 				"on or off.");
+		p["bridgeLayout"] = Choice(BridgeKeys(), "Lays the room's crew stations and star map out anew (its usual ones where it "
+				"has none), with a structure to match: " + BridgeHelp() + ".");
 		p["interiorStyle"] = Prop("string", "Its interior style: an empty string for the plan's (set_settings "
 				"interiorStyle), none for the usual look, or one of " + InteriorStyleKeys().join(", ") + ".");
 		tools << Tool("edit_room", "Renames a room, or changes its type, who may be in it, its lights' colour or its "
@@ -597,12 +663,37 @@ QJsonArray PlanToolDefinitions()
 						 "engineer in the Engine Room).");
 		p["count"] = Prop("integer", "How many (1 if left out).");
 		p["seat"] = Choice({ "chair", "desk" }, "A swivel chair or an integrated desk; the ship's bridge style if left out.");
-		p["module"] = Prop("integer", "Fire control: the weapon bay it runs (a commodity id; the plan's own if left out).");
+		p["module"] = Prop("string", "Fire control: the weapon bay it runs (its number, list_choices fire_control); engineer: "
+						 "its FTL drive (its name, list_choices ftl_drives). The plan's own if left out.");
 		p["volume"] = Prop("number", "Fire control: its weapon bay's cubic meters; engineer: its FTL drive's. Left out, "
 						 "the systemVolumes weaponBay or ftlDrive (each), or the build's share.");
 		tools << Tool("add_station", "Places crew stations in a room, against a wall, clear of doors and of each other. Each one "
 					  "placed counts towards the template's: the build puts in only the rest (unless autoStations is off).",
 					  p, { "type", "room" });
+	}
+	{
+		QJsonObject p;
+		p["room"] = Prop("string", "The room it goes in, any room: on a free place near its middle. Or give deck, x and y.");
+		p["deck"] = DeckProp("With x and y: the deck, from 1 at the bottom.");
+		p["x"] = Prop("number", "Its middle, in cells (fractions allowed), as get_plan counts them.");
+		p["y"] = Prop("number", "Its middle, in cells.");
+		p["kind"] = Choice({ "nav", "sensors", "damage" }, "What it shows: the star map (nav, if left out), the sensors or the own ship's damage.");
+		p["place"] = Choice({ "table", "floor", "floating" }, "On a table (if left out), on the floor, or floating in the air over its pad.");
+		p["size"] = Prop("number", "Feet across, 2 to 30 (4 if left out). The hologram is a ball as wide, so the ceiling limits it.");
+		tools << Tool("add_hologram", "Places a hologram table or pad. The build's own pads (holoMap) of the same kind are left "
+					  "out then. remove_items 'holograms' takes them away.", p, {});
+	}
+	{
+		QJsonObject p;
+		p["type"] = Choice({ "firecontrol", "engineer", "turret" }, "A weapon bay (its fire control station), an FTL drive (its engineer "
+						   "station), or a turret on the hull: its module is none (a shape), energy, ballistic or launcher (it works in the game).");
+		p["number"] = Prop("integer", "Which: the weapon bay's number, or the first, second, ... engineer station placed by "
+						 "hand, as get_plan lists them.");
+		p["module"] = Prop("string", "The weapon bay's type (its number, list_choices fire_control) or the FTL drive (its name, "
+						 "list_choices ftl_drives); 'ship' for the plan's own.");
+		p["volume"] = Prop("number", "The module's cubic meters; 0 for the build's share.");
+		tools << Tool("edit_station", "Changes the weapon bay or FTL drive that a station placed by hand runs: its type, its "
+					  "volume or both.", p, { "type", "number" });
 	}
 	{
 		QJsonObject p;
@@ -744,7 +835,7 @@ QJsonArray PlanToolDefinitions()
 	}
 	{
 		QJsonObject p;
-		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "parking",
+		p["what"] = Choice({ "doors", "windows", "ladders", "hatches", "lines", "stairs", "stations", "berths", "pads", "holograms", "parking",
 						   "weapons", "pieces" }, "What to take away.");
 		p["room"] = Prop("string", "Only those in or on the walls of this room.");
 		p["deck"] = DeckProp("Only those on this deck, from 1 at the bottom (every deck if left out).");
@@ -1172,6 +1263,9 @@ QString PlanSummary(const TriPlan& plan)
 	else
 	{
 		const ShipTemplate* t = FindTemplate(plan.templateKey);
+		for(const QPair<QString, QString>& c : HullTypeChoices())
+			if(c.first == plan.streamline)
+				out << "Hull type: " + c.second;
 		out << QString("Template: %1%2   FTL drive: %3   Maneuver drive: %4").arg(plan.templateKey)
 				.arg(t ? QString(" (%1)").arg(t->label) : QString()).arg(plan.ftlDrive).arg(plan.maneuverDrive);
 	}
@@ -1273,6 +1367,22 @@ QString PlanSummary(const TriPlan& plan)
 	{
 		out << QString("Stations placed by hand: %1; the template's others put in by the build: %2")
 				.arg(sl.isEmpty() ? QString("none") : sl.join(", "), plan.autoStations ? "yes" : "no");
+		int engineer = 0;
+		QStringList runs;
+		for(const PlanStation& s : plan.stations)
+			if(s.type == "firecontrol")
+				runs << QString("weapon bay %1 (deck %2): %3").arg(s.bay).arg(s.deck + 1).arg(StationModuleName(s));
+			else if(s.type == "engineer")
+				runs << QString("FTL drive %1 (deck %2): %3").arg(++engineer).arg(s.deck + 1).arg(StationModuleName(s));
+		if(!runs.isEmpty())
+			out << "What they run (edit_station): " + runs.join("; ");
+		QStringList holos;
+		for(const PlanHolo& h : plan.holos)
+			holos << QString("%1 %2 ft %3 (deck %4, %5,%6)").arg(h.Shows()).arg(h.size)
+					.arg(h.place == "table" ? "on a table" : h.place == "floating" ? "floating" : "on the floor").arg(h.deck + 1)
+					.arg(h.x, 0, 'f', 1).arg(h.y, 0, 'f', 1);
+		if(!holos.isEmpty())
+			out << "Holograms placed by hand (add_hologram): " + holos.join("; ");
 		out << QString("Berths placed by hand: %1; the template's others put in by the build: %2")
 				.arg(bl.isEmpty() ? QString("none") : bl.join(", "), plan.autoBerths ? "yes" : "no");
 		QStringList vols;
@@ -1783,6 +1893,28 @@ PlanToolResult AddPiece(TriPlan& plan, const QJsonObject& args)
 	p.paint = IntArg(args, "paint", 0);
 	p.tint = Has(args, "tint") ? IntArg(args, "tint", -1) : -1;
 	p.split = BoolArg(args, "split", false);
+	p.weapon = StrArg(args, "weapon");
+	if(p.weapon == "none")
+		p.weapon.clear();
+	if(!p.weapon.isEmpty())
+	{
+		if(p.weapon != "energy" && p.weapon != "ballistic" && p.weapon != "launcher")
+			throw Fail{ "weapon is none, energy, ballistic or launcher." };
+		if(p.kind != "turret")
+			throw Fail{ "Only a turret has a weapon." };
+		if(plan.IsBuilding())
+			throw Fail{ "Only a ship's or a station's turrets work; leave weapon out for the shape alone." };
+	}
+	p.trim = Has(args, "trim") ? IntArg(args, "trim", -1) : -1;
+	p.lift = NumArg(args, "lift", 0);
+	p.lean = NumArg(args, "lean", 0);
+	p.base = StrArg(args, "base");
+	if(p.base == "stand")
+		p.base.clear();
+	if(!p.base.isEmpty() && p.base != "roof" && p.base != "deck" && (p.base != "under" || p.kind != "turret"))
+		throw Fail{ "base is stand, roof or deck, or under for a turret." };
+	if(p.trim >= plan.palette.size())
+		throw Fail{ QString("trim is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
 	if(p.paint < 0 || p.paint >= plan.palette.size())
 		throw Fail{ QString("paint is a palette entry, 0 to %1.").arg(plan.palette.size() - 1) };
 	if(Has(args, "door"))
@@ -1818,6 +1950,7 @@ PlanToolResult AddPiece(TriPlan& plan, const QJsonObject& args)
 		throw Fail{ QString("x and y are cells of the grid (0 to %1, 0 to %2).").arg(plan.Width()).arg(plan.Depth()) };
 	const PlanPiece f = PieceFilled(plan, p);
 	plan.pieces << f;
+	const QString gunners = f.Works() ? AddMissingGunners(plan) : QString();
 	PlanToolResult res;
 	res.changed = true;
 	res.deck = p.deck;
@@ -1826,6 +1959,8 @@ PlanToolResult AddPiece(TriPlan& plan, const QJsonObject& args)
 			.arg(f.deck + 1).arg(f.x).arg(f.y).arg(PiecePickOf(f) == PickLine || PiecePickOf(f) == PickRect
 					? QString(" to %1,%2").arg(f.x2).arg(f.y2) : QString())
 			.arg(MakePiece(plan, f, 0, 2).Count());
+	if(!gunners.isEmpty())
+		res.text += " " + gunners;
 	return res;
 }
 
@@ -2136,6 +2271,12 @@ QList<QPolygonF> Occupied(const TriPlan& plan, int deck)
 	for(const PlanPad& p : plan.pads)
 		if(p.deck == deck && !p.skip)
 			out << ItemOutline(plan, 2, plan.CellPointToWorld(p.x, p.y), 0, QString());
+	for(const PlanHolo& h : plan.holos)
+		if(h.deck == deck && !h.skip)
+		{
+			const QPointF c = plan.CellPointToWorld(h.x, h.y), r(h.size / 2, h.size / 2);
+			out << QPolygonF(QRectF(c - r, c + r));
+		}
 	auto cell = [&plan](int cx, int cy) {
 		return QPolygonF(QRectF(plan.Corner(cx, cy), plan.Corner(cx + 1, cy + 1)).normalized());
 	};
@@ -2244,6 +2385,180 @@ bool FindSpot(const TriPlan& plan, int room, int kind, const QString& stationTyp
 	return found;
 }
 
+// The module argument of a fire control or engineer station: a commodity id or
+// an FTL drive's name; 0 for the plan's own.
+int StationModuleArg(const QJsonObject& args, const QString& type)
+{
+	const QString m = StrArg(args, "module");
+	if(m.isEmpty() || m == "ship" || m == "0")
+		return 0;
+	bool number = false;
+	const int id = m.toInt(&number);
+	if(type == "firecontrol")
+	{
+		for(const QPair<int, QString>& c : FireControlModules())
+			if((number && c.first == id) || c.second.compare(m, Qt::CaseInsensitive) == 0)
+				return c.first;
+		throw Fail{ QString("There is no weapon bay module \"%1\"; list_choices fire_control has them.").arg(m) };
+	}
+	if(type == "engineer")
+	{
+		for(const QPair<QString, QString>& c : FtlDriveChoices())
+		{
+			const int drive = int(FtlDriveModule(c.first));
+			if(drive != int(CID_Invalid) && ((number && drive == id) || c.first == m.toLower()
+					|| c.second.compare(m, Qt::CaseInsensitive) == 0))
+				return drive;
+		}
+		throw Fail{ QString("There is no FTL drive module \"%1\"; list_choices ftl_drives has them.").arg(m) };
+	}
+	throw Fail{ "Only firecontrol and engineer stations have a module to choose." };
+}
+
+// What such a station runs, in words.
+QString StationModuleName(const PlanStation& st)
+{
+	if(st.type == "firecontrol")
+		for(const QPair<int, QString>& c : FireControlModules())
+			if(c.first == st.module)
+				return c.second;
+	if(st.type == "engineer")
+		for(const QPair<QString, QString>& c : FtlDriveChoices())
+			if(st.module > 0 && int(FtlDriveModule(c.first)) == st.module)
+				return c.second;
+	return "the plan's own";
+}
+
+}
+
+// A gunner's station for every working turret that has none: in a room for
+// arms or troops first, then the engine room and the bridge, the nearest of
+// those to the turret.
+QString AddMissingGunners(TriPlan& plan)
+{
+	if(plan.IsBuilding())
+		return QString();
+	int have = 0, added = 0;
+	for(const PlanStation& st : plan.stations)
+		have += st.type == "gunner" && !st.skip ? 1 : 0;
+	QStringList where;
+	for(int i = 0, n = 0; i < plan.pieces.size(); ++i)
+	{
+		const PlanPiece p = plan.pieces.at(i);
+		if(!p.Works() || p.skip || n++ < have)
+			continue;
+		QList<QPair<double, int> > rooms;
+		for(int r = 0; r < plan.rooms.size(); ++r)
+		{
+			const QString type = plan.rooms.at(r).type;
+			const QList<int> decks = RoomDecks(plan, r);
+			if(decks.isEmpty() || IsZeroGRoomType(type) || IsOpenToDeckBelowType(type))
+				continue;
+			static const QStringList order = { "Gunnery", "Weapon Bay", "Armory", "Bridge", "Barracks", "Engine Room" };
+			static const QStringList never = { "Hall", "Corridor", "Turbolift", "Head", "Airlock", "Transporter Room", "Sick Bay" };
+			if(never.contains(type))
+				continue;
+			const int rank = order.contains(type) ? order.indexOf(type) : order.size() + (type.contains("Cabin") || type.contains("Stateroom")
+					|| type.contains("Quarters") ? 1 : 0);
+			const RoomExtent e = Extent(plan, r, decks.first());
+			const double far = QLineF(QPointF((e.x0 + e.x1) / 2.0, (e.y0 + e.y1) / 2.0), QPointF(p.x, p.y)).length()
+					+ qAbs(decks.first() - p.deck) * 4;
+			rooms << qMakePair(rank * 1e5 + far, r);
+		}
+		std::sort(rooms.begin(), rooms.end());
+		for(const QPair<double, int>& r : rooms)
+		{
+			Placed at;
+			if(!FindSpot(plan, r.second, 0, "gunner", "desk", at))
+				continue;
+			PlanStation st;
+			st.deck = at.deck;
+			st.x = qRound(at.cells.x() * 16) / 16.0;
+			st.y = qRound(at.cells.y() * 16) / 16.0;
+			st.yaw = at.yaw;
+			st.type = "gunner";
+			st.seat = "desk";
+			plan.stations << st;
+			++added;
+			where << QString("%1 (deck %2)").arg(RoomName(plan, r.second)).arg(at.deck + 1);
+			break;
+		}
+	}
+	return added ? QString("Added %1 gunner station%2 in %3.").arg(added).arg(added == 1 ? "" : "s").arg(where.join(", ")) : QString();
+}
+
+QString SetTurretWeapon(TriPlan& plan, int piece, const QString& weapon)
+{
+	if(piece < 0 || piece >= plan.pieces.size() || plan.pieces.at(piece).kind != "turret")
+		return QString();
+	plan.pieces[piece].weapon = weapon;
+	int turrets = 0, gunners = 0, last = -1;
+	for(const PlanPiece& p : plan.pieces)
+		turrets += p.Works() && !p.skip ? 1 : 0;
+	for(int i = 0; i < plan.stations.size(); ++i)
+		if(plan.stations.at(i).type == "gunner" && !plan.stations.at(i).skip)
+		{
+			++gunners;
+			last = i;
+		}
+	if(gunners > turrets && weapon.isEmpty())
+	{
+		plan.stations.removeAt(last);
+		return "One gunner station was taken out.";
+	}
+	return AddMissingGunners(plan);
+}
+
+namespace {
+
+PlanToolResult EditStation(TriPlan& plan, const QJsonObject& args)
+{
+	const QString type = StrArg(args, "type");
+	if(type == "turret")
+	{
+		const QString weapon = StrArg(args, "module");
+		if(weapon != "none" && weapon != "energy" && weapon != "ballistic" && weapon != "launcher")
+			throw Fail{ "A turret's module is none, energy, ballistic or launcher." };
+		if(plan.IsBuilding())
+			throw Fail{ "Only a ship's or a station's turrets work." };
+		int n = 0;
+		for(int i = 0; i < plan.pieces.size(); ++i)
+			if(plan.pieces.at(i).kind == "turret" && ++n == IntArg(args, "number", 0))
+			{
+				PlanToolResult res;
+				res.changed = true;
+				res.deck = plan.pieces.at(i).deck;
+				res.text = QString("Turret %1 (deck %2): %3. ").arg(n).arg(res.deck + 1).arg(weapon == "none" ? "a shape only" : weapon)
+						+ SetTurretWeapon(plan, i, weapon == "none" ? QString() : weapon);
+				return res;
+			}
+		throw Fail{ QString("There are %1 turrets.").arg(n) };
+	}
+	if(type != "firecontrol" && type != "engineer")
+		throw Fail{ "type is firecontrol or engineer." };
+	const int number = IntArg(args, "number", 0);
+	if(!Has(args, "module") && !Has(args, "volume"))
+		throw Fail{ "Give a module, a volume or both." };
+	int engineer = 0;
+	for(PlanStation& st : plan.stations)
+	{
+		if(st.type != type || (type == "firecontrol" ? st.bay : ++engineer) != number)
+			continue;
+		if(Has(args, "module"))
+			st.module = StationModuleArg(args, type);
+		if(Has(args, "volume"))
+			st.volume = quint32(qBound(0.0, args.value("volume").toDouble(), 1e7));
+		PlanToolResult res;
+		res.changed = true;
+		res.deck = st.deck;
+		res.text = QString("%1 %2 (deck %3): %4%5.").arg(type == "firecontrol" ? "Weapon bay" : "FTL drive").arg(number)
+				.arg(st.deck + 1).arg(StationModuleName(st), st.volume ? QString(", %1 m3").arg(st.volume) : QString());
+		return res;
+	}
+	throw Fail{ QString("No %1 station placed by hand has number %2. Those the build puts in itself follow the plan's "
+						"fireControlModule and ftlDrive (set_settings); place one with add_station to give it its own.").arg(type).arg(number) };
+}
+
 PlanToolResult AddStations(TriPlan& plan, const QJsonObject& args)
 {
 	if(plan.IsBuilding())
@@ -2256,7 +2571,7 @@ PlanToolResult AddStations(TriPlan& plan, const QJsonObject& args)
 	const QString seat = StrArg(args, "seat");
 	if(!seat.isEmpty() && seat != "chair" && seat != "desk")
 		throw Fail{ "seat is chair or desk." };
-	const int module = IntArg(args, "module", 0);
+	const int module = StationModuleArg(args, type);
 	int placed = 0;
 	QStringList where;
 	PlanToolResult res;
@@ -2290,6 +2605,96 @@ PlanToolResult AddStations(TriPlan& plan, const QJsonObject& args)
 			.arg(RoomName(plan, room)).arg(res.deck + 1).arg(where.join("; "));
 	if(placed < count)
 		res.text += QString(" Only %1 of the %2 fit.").arg(placed).arg(count);
+	return res;
+}
+
+PlanToolResult AddHologram(TriPlan& plan, const QJsonObject& args)
+{
+	PlanHolo h;
+	h.kind = Has(args, "kind") ? StrArg(args, "kind") : QString("nav");
+	h.place = Has(args, "place") ? StrArg(args, "place") : QString("table");
+	h.size = Has(args, "size") ? args.value("size").toDouble() : 4.0;
+	if(h.kind != "nav" && h.kind != "sensors" && h.kind != "damage")
+		throw Fail{ "kind is nav (the star map), sensors or damage." };
+	if(h.place != "table" && h.place != "floor" && h.place != "floating")
+		throw Fail{ "place is table, floor or floating." };
+	if(h.size < TriPlan::kHoloLeastFeet || h.size > 30)
+		throw Fail{ "size is 2 to 30 feet." };
+	auto square = [&](const QPointF& c, double grow) {
+		const QPointF r(h.size / 2 + grow, h.size / 2 + grow);
+		return QPolygonF(QRectF(c - r, c + r));
+	};
+	auto tooBig = [&](int deck, double x = -1, double y = -1) {
+		const double most = plan.HoloMostFeet(deck, h.place, x, y);
+		return most + 1e-6 < h.size ? QString("The ceiling of deck %1 leaves room for a hologram of %2 ft at most %3.").arg(deck + 1)
+				.arg(floor(qMax(0.0, most) * 10) / 10).arg(h.place == "table" ? "on a table" : h.place == "floating" ? "floating" : "on the floor") : QString();
+	};
+	int room = -1;
+	if(Has(args, "x") && Has(args, "y"))
+	{
+		if(!Has(args, "deck"))
+			throw Fail{ "Give the deck with x and y, or a room." };
+		h.deck = IntArg(args, "deck", 1) - 1;
+		if(h.deck < 0 || h.deck >= plan.Decks())
+			throw Fail{ "There is no such deck." };
+		h.x = args.value("x").toDouble();
+		h.y = args.value("y").toDouble();
+		room = OutlineRoom(plan, h.deck, square(plan.CellPointToWorld(h.x, h.y), 0));
+		if(room < 0)
+			throw Fail{ "It has to stand on the floor of one room; that place is not." };
+		const QString why = tooBig(h.deck, h.x, h.y);
+		if(!why.isEmpty())
+			throw Fail{ why };
+	}
+	else
+	{
+		room = RoomArg(plan, args, "room");
+		double best = 1e30;
+		QString why;
+		for(int deck : RoomDecks(plan, room))
+		{
+			const QString big = tooBig(deck);
+			if(!big.isEmpty())
+			{
+				why = big;
+				continue;
+			}
+			const RoomExtent e = Extent(plan, room, deck);
+			const QList<QPolygonF> occupied = Occupied(plan, deck);
+			const QPointF lo = plan.Corner(e.x0, e.y0), hi = plan.Corner(e.x1 + 1, e.y1 + 1), centre = (lo + hi) / 2.0;
+			double s = 1;
+			while(((hi.x() - lo.x()) / s) * ((hi.y() - lo.y()) / s) > 40000)
+				s *= 2;
+			for(double wy = lo.y() + s / 2; wy < hi.y(); wy += s)
+				for(double wx = lo.x() + s / 2; wx < hi.x(); wx += s)
+				{
+					const QPointF at(wx, wy);
+					const double dist = std::hypot(wx - centre.x(), wy - centre.y());
+					if(dist >= best || OutlineRoom(plan, deck, square(at, 1.5)) != room)
+						continue;
+					const QPolygonF clear = square(at, 1.5);
+					bool hit = false;
+					for(const QPolygonF& o : occupied)
+						hit = hit || clear.intersects(o);
+					if(hit)
+						continue;
+					best = dist;
+					h.deck = deck;
+					h.x = CellsOf(plan, at).x();
+					h.y = CellsOf(plan, at).y();
+				}
+		}
+		if(best > 1e29)
+			throw Fail{ !why.isEmpty() ? why : QString("There is no free place of %1 ft in %2 with a way round it. Make it smaller or the room bigger.")
+					.arg(h.size).arg(RoomName(plan, room)) };
+	}
+	plan.holos << h;
+	PlanToolResult res;
+	res.changed = true;
+	res.deck = h.deck;
+	res.text = QString("Placed a %1 hologram, %2 ft, %3, in %4 (deck %5) at %6,%7.").arg(h.Shows()).arg(h.size)
+			.arg(h.place == "table" ? "on a table" : h.place == "floating" ? "floating over its pad" : "on the floor")
+			.arg(RoomName(plan, room)).arg(h.deck + 1).arg(h.x, 0, 'f', 2).arg(h.y, 0, 'f', 2);
 	return res;
 }
 
@@ -2963,6 +3368,10 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 		removed = Sweep<PlanPad>(plan.pads, [&](const PlanPad& p) {
 			return (deck < 0 || p.deck == deck) && inRoom(plan.RoomAtPoint(p.deck, p.x, p.y));
 		});
+	else if(what == "holograms")
+		removed = Sweep<PlanHolo>(plan.holos, [&](const PlanHolo& h) {
+			return (deck < 0 || h.deck == deck) && inRoom(plan.RoomAtPoint(h.deck, h.x, h.y));
+		});
 	else if(what == "parking")
 		removed = Sweep<PlanParking>(plan.parking, [&](const PlanParking& p) {
 			return (deck < 0 || p.deck == deck) && (p.spacecraft ? room == -2 : inRoom(plan.RoomAtPoint(p.deck, p.cx, p.cy)));
@@ -2976,7 +3385,7 @@ PlanToolResult RemoveItems(TriPlan& plan, const QJsonObject& args)
 			return (deck < 0 || p.deck == deck) && room == -2 && (!Has(args, "kind") || p.kind == StrArg(args, "kind"));
 		});
 	else
-		throw Fail{ "what is doors, windows, ladders, hatches, lines, stairs, stations, berths, pads, parking, weapons or pieces." };
+		throw Fail{ "what is doors, windows, ladders, hatches, lines, stairs, stations, berths, pads, holograms, parking, weapons or pieces." };
 	PlanToolResult res;
 	res.changed = removed > 0;
 	res.hullChanged = res.changed && what == "lines";		// The hull follows the lines.
@@ -3186,11 +3595,24 @@ PlanToolResult GeneratePlanTool(TriPlan& plan, const QJsonObject& args)
 	st.transporter = args.value("transporter").toBool(true);
 	st.sickBay = args.value("sickBay").toBool(true);
 	st.weapons = args.value("weapons").toBool(true);
+	st.turrets = args.value("turrets").toBool(st.weapons);
 	st.shields = args.value("shields").toBool(true);
+	st.weaponBays = IntArg(args, "weaponBays", st.weaponBays);
+	if(args.contains("hangar"))
+		st.hangar = args.value("hangar").toBool() ? 1 : 0;
+	st.bridge = StrArg(args, "bridge") == "rows" ? QString() : StrArg(args, "bridge");
+	if(!st.bridge.isEmpty() && !IsBridgeLayout(st.bridge))
+		throw Fail{ "bridge is one of " + BridgeKeys().join(", ") + "." };
+	st.bridgeTall = args.value("bridgeTall").toBool(false);
+	st.ftlDrives = IntArg(args, "ftlDrives", st.ftlDrives);
+	st.ftlDrive = StrArg(args, "ftlDrive");
 	st.signs = args.value("signs").toBool(true);
+	st.screens = StrArg(args, "screens");
 	st.scaleParts = args.value("scaleParts").toBool(true);
 	st.tries = IntArg(args, "tries", st.tries);
 	st.builds = IntArg(args, "builds", st.builds);
+	if(!StrArg(args, "size").isEmpty() && !PlanGenSetSize(st, StrArg(args, "size")))
+		throw Fail{ "size is planet, medium or biggest, for a ship." };
 	const PlanGenResult gen = GeneratePlan(st);
 	if(!gen.ok)
 		throw Fail{ gen.error };
@@ -3239,6 +3661,18 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			if(d != "gravity" && d != "rocket")
 				throw Fail{ "maneuverDrive is gravity or rocket." };
 			plan.maneuverDrive = d;
+		}
+		else if(key == "hullType")
+		{
+			const QString h = StrArg(args, "hullType");
+			if(plan.IsBuilding())
+				throw Fail{ "Buildings have no hull type." };
+			bool known = false;
+			for(const QPair<QString, QString>& c : HullTypeChoices())
+				known = known || c.first == h;
+			if(!known)
+				throw Fail{ QString("hullType is none, atmospheric, seasurface or submersible, not '%1'.").arg(h) };
+			plan.streamline = h;
 		}
 		else if(key == "station")
 			plan.station = BoolArg(args, "station", plan.station);
@@ -3367,6 +3801,20 @@ PlanToolResult SetSettings(TriPlan& plan, const QJsonObject& args)
 			if(h != "none" && h != "few" && h != "many")
 				throw Fail{ QString("holoDisplays is none, few or many, not '%1'").arg(h) };
 			plan.holoDisplays = h;
+		}
+		else if(key == "holoMap")
+		{
+			const QString h = args["holoMap"].toString();
+			if(h != "none" && h != "nav" && h != "sensors" && h != "both")
+				throw Fail{ QString("holoMap is none, nav, sensors or both, not '%1'").arg(h) };
+			plan.holoMap = h;
+		}
+		else if(key == "holoNavPlace" || key == "holoSensorPlace")
+		{
+			const QString h = args[key].toString();
+			if(h != "floor" && h != "table" && h != "floating")
+				throw Fail{ QString("%1 is floor, table or floating, not '%2'").arg(key, h) };
+			(key == "holoNavPlace" ? plan.holoNavPlace : plan.holoSensorPlace) = h;
 		}
 		else if(key == "textureCompression")
 		{
@@ -3624,8 +4072,19 @@ PlanToolResult EditRoom(TriPlan& plan, const QJsonObject& args)
 		plan.rooms[room].shapes = sh;
 		done << (sh.isEmpty() ? QString("gave it the plan's room shapes") : "switched its room shapes " + sh);
 	}
+	if(Has(args, "bridgeLayout"))
+	{
+		const QString key = StrArg(args, "bridgeLayout");
+		if(!BridgeKeys().contains(key))
+			throw Fail{ "bridgeLayout is one of " + BridgeKeys().join(", ") + "." };
+		QString why;
+		const QString text = RearrangeBridge(plan, room, key == "rows" ? QString() : key, &why);
+		if(text.isEmpty())
+			throw Fail{ QString("That bridge layout does not fit: %1.").arg(why) };
+		done << QString("laid it out as %1: %2").arg(key, text.left(text.size() - 1));
+	}
 	if(done.isEmpty())
-		throw Fail{ "Nothing to change: give label, type, access, lightColour, interiorStyle or shapes." };
+		throw Fail{ "Nothing to change: give label, type, access, lightColour, interiorStyle, shapes or bridgeLayout." };
 	PlanToolResult res;
 	res.changed = true;
 	res.text = QString("%1: %2.").arg(StrArg(args, "room"), done.join(", "));
@@ -3648,6 +4107,9 @@ PlanToolResult RemoveRoom(TriPlan& plan, const QJsonObject& args)
 	for(int i = plan.pads.size() - 1; i >= 0; --i)
 		if(plan.RoomAtPoint(plan.pads.at(i).deck, plan.pads.at(i).x, plan.pads.at(i).y) == room)
 			plan.pads.removeAt(i);
+	for(int i = plan.holos.size() - 1; i >= 0; --i)
+		if(plan.RoomAtPoint(plan.holos.at(i).deck, plan.holos.at(i).x, plan.holos.at(i).y) == room)
+			plan.holos.removeAt(i);
 	DeleteRoom(plan, room);
 	plan.Tidy();
 	PlanToolResult res;
@@ -3953,8 +4415,12 @@ PlanToolResult RunPlanTool(TriPlan& plan, const QString& name, const QJsonObject
 					.arg(kind).arg(st.deck + 1).arg(st.cx).arg(st.cy).arg(SideName(st.side)).arg(plan.StairCells(st))
 					.arg(top >= 0 ? ", up to a hull door" : foot >= 0 ? ", from a hull door" : "");
 		}
+		else if(name == "add_hologram")
+			res = AddHologram(plan, args);
 		else if(name == "add_station")
 			res = AddStations(plan, args);
+		else if(name == "edit_station")
+			res = EditStation(plan, args);
 		else if(name == "add_berths")
 			res = AddBerths(plan, args);
 		else if(name == "set_paint")

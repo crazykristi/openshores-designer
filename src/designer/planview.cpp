@@ -3,6 +3,8 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "planview.h"
+#include "../plantools.h"
+#include "pieceparts.h"
 #include "pieces.h"
 #include "names.h"
 
@@ -593,6 +595,7 @@ void PlanView::paintEvent(QPaintEvent*)
 	}
 
 	PaintLines(p, cellPixels);
+	PaintFields(p);
 
 	// The doors and the ladders, whatever the mode, once there are rooms.
 	if(m_mode != HullMode && m_mode != LineMode)
@@ -2484,6 +2487,15 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 		pc.style = m_pieceStyle;
 		pc.paint = m_piecePaint;
 		pc.tint = m_pieceTint;
+		if(IsPartKind(pc.kind))
+		{
+			pc.trim = m_pieceTrim;
+			pc.lift = m_pieceLift;
+			pc.lean = m_pieceLean;
+			pc.base = m_pieceBase == "under" && pc.kind != "turret" ? QString() : m_pieceBase;
+			if(pc.kind == "turret" && !m_plan->IsBuilding())
+				pc.weapon = m_pieceWeapon;
+		}
 		pc.x = m_pieceA.x();
 		pc.y = m_pieceA.y();
 		const double length = QLineF(m_pieceA, m_pieceB).length();
@@ -2513,6 +2525,12 @@ void PlanView::mouseReleaseEvent(QMouseEvent*)
 				twin.y = m_plan->Depth() - twin.y;
 				twin.y2 = twin.y2 != 0 || pick == PickLine || pick == PickRect ? m_plan->Depth() - twin.y2 : 0;
 				m_plan->pieces << twin;
+			}
+			if(m_plan->pieces.last().Works())
+			{
+				const QString gunners = AddMissingGunners(*m_plan);
+				if(!gunners.isEmpty())
+					emit Hover(gunners + " It can be moved on the Crew page.");
 			}
 			emit PlanChanged(false);
 		}
@@ -2847,6 +2865,7 @@ int PlanView::SiteBeyond() const
 void PlanView::SetHullTris(const AuScTriList& tris)
 {
 	m_hullTris = tris;
+	++m_hullCount;
 	m_contrailSpots.clear();
 	update();
 }
@@ -2937,12 +2956,20 @@ QPolygonF PlanView::ItemOutline(int kind, const QPointF& world, double yawDegree
 	}
 	else if(kind == 2)
 		halfAcross = behind = ahead = 1.5;
+	else if(kind == 3)
+		halfAcross = behind = ahead = m_holo.size / 2;
 	const double a = yawDegrees * M_PI / 180.0;
 	const QPointF f(cos(a), sin(a)), side(-sin(a), cos(a));
 	QPolygonF out;
 	out << world - f * behind - side * halfAcross << world + f * ahead - side * halfAcross
 		<< world + f * ahead + side * halfAcross << world - f * behind + side * halfAcross;
 	return out;
+}
+
+double PlanView::HoloMost(const QPointF& world) const
+{
+	const QPointF cell = (world - m_plan->Corner(0, 0)) / m_plan->cellFeet;
+	return m_plan->HoloMostFeet(m_deck, m_holo.place, cell.x(), cell.y());
 }
 
 int PlanView::OutlineRoom(int deck, const QPolygonF& outline) const
@@ -2994,6 +3021,16 @@ int PlanView::CrewItemAt(const QPointF& world) const
 		for(int i = 0; i < m_plan->pads.size(); ++i)
 			if(closeTo(m_plan->pads.at(i).deck, m_plan->pads.at(i).x, m_plan->pads.at(i).y))
 				return i;
+	}
+	else if(m_mode == HoloMode)
+	{
+		for(int i = 0; i < m_plan->holos.size(); ++i)
+		{
+			const PlanHolo& h = m_plan->holos.at(i);
+			const double half = h.size / 2 / m_plan->cellFeet;
+			if(h.deck == m_deck && fabs(h.x - c.x()) <= half && fabs(h.y - c.y()) <= half)
+				return i;
+		}
 	}
 	return -1;
 }
@@ -3080,6 +3117,8 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 				m_plan->stations.removeAt(i);
 			else if(m_mode == BerthMode)
 				m_plan->berths.removeAt(i);
+			else if(m_mode == HoloMode)
+				m_plan->holos.removeAt(i);
 			else
 				m_plan->pads.removeAt(i);
 		};
@@ -3087,6 +3126,8 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 			x = m_plan->stations.at(existing).x, y = m_plan->stations.at(existing).y;
 		else if(m_mode == BerthMode)
 			x = m_plan->berths.at(existing).x, y = m_plan->berths.at(existing).y;
+		else if(m_mode == HoloMode)
+			x = m_plan->holos.at(existing).x, y = m_plan->holos.at(existing).y;
 		else
 			x = m_plan->pads.at(existing).x, y = m_plan->pads.at(existing).y;
 		take(x, y);
@@ -3100,14 +3141,23 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 
 	// Snap to half a foot.
 	const QPointF snapped(qRound(world.x() * 2) / 2.0, qRound(world.y() * 2) / 2.0);
-	const int kind = m_mode == StationMode ? 0 : m_mode == BerthMode ? 1 : 2;
-	const QPolygonF outline = ItemOutline(kind, snapped, m_itemYaw, m_stationSeat);
+	const int kind = m_mode == StationMode ? 0 : m_mode == BerthMode ? 1 : m_mode == PadMode ? 2 : 3;
+	if(kind == 3 && HoloMost(snapped) + 1e-6 < m_holo.size)
+	{
+		const double most = floor(qMax(0.0, HoloMost(snapped)) * 2) / 2;
+		Notice(t, most < TriPlan::kHoloLeastFeet ? QString("The ceiling of this deck is too low for a hologram %1.")
+						.arg(m_holo.place == "table" ? "on a table" : "here")
+				: QString("The hologram is a ball as wide as its table or pad, and this deck's ceiling leaves room for %1 ft at most.").arg(most));
+		return;
+	}
+	const QPolygonF outline = ItemOutline(kind, snapped, kind == 3 ? 0 : m_itemYaw, m_stationSeat);
 	if(OutlineRoom(m_deck, outline) < 0)
 	{
 		Notice(t, kind == 0 ? "A station and its seat have to stand on the floor of one room. Press R to turn it, or click "
 						"further from the walls."
 				: kind == 1 ? "A berth has to lie on the floor of one room. Press R to turn it, or click further from the walls."
-				: "A transporter pad (3 ft square) has to lie on the floor of one room.");
+				: kind == 2 ? "A transporter pad (3 ft square) has to lie on the floor of one room."
+				: "A hologram table or pad has to stand on the floor of one room: click further from the walls or make it smaller.");
 		return;
 	}
 	emit AboutToChange();
@@ -3136,6 +3186,14 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 			b.kind = m_berthKind;
 			m_plan->berths << b;
 		}
+		else if(kind == 3)
+		{
+			PlanHolo h = m_holo;
+			h.deck = m_deck;
+			h.x = x;
+			h.y = y;
+			m_plan->holos << h;
+		}
 		else
 		{
 			PlanPad pad;
@@ -3150,7 +3208,9 @@ void PlanView::CrewClick(const QPointF& world, const TriRef& t, bool erase)
 	{
 		const double my = m_plan->Depth() - at.y();
 		const QPointF mw = m_plan->CellPointToWorld(at.x(), my);
-		if(CrewItemAt(mw) < 0 && OutlineRoom(m_deck, ItemOutline(kind, mw, -m_itemYaw, m_stationSeat)) >= 0)
+		// (A hologram that its own mirror image would touch stays one.)
+		const bool apart = kind != 3 || fabs(m_plan->Depth() - 2 * at.y()) * m_plan->cellFeet > m_holo.size + 1;
+		if(apart && CrewItemAt(mw) < 0 && OutlineRoom(m_deck, ItemOutline(kind, mw, kind == 3 ? 0 : -m_itemYaw, m_stationSeat)) >= 0)
 			add(at.x(), my, -m_itemYaw);
 	}
 	(void)c;
@@ -3236,6 +3296,23 @@ void PlanView::PaintCrew(QPainter& p, double cellPixels)
 			p.drawRect(r);
 			p.drawEllipse(r.adjusted(r.width() * .15, r.height() * .15, -r.width() * .15, -r.height() * .15));
 		}
+	auto drawHolo = [&](const PlanHolo& h, const QPointF& w, const QColor& c, bool words) {
+		const QPointF half(h.size / 2, h.size / 2);
+		const QRectF r = QRectF(ToScreen(w - half), ToScreen(w + half)).normalized();
+		QColor fill = c;
+		fill.setAlpha(h.place == "table" ? 90 : 35);
+		p.setPen(QPen(c, pen, h.skip ? Qt::DashLine : Qt::SolidLine));
+		p.setBrush(fill);
+		p.drawRect(r);
+		p.setBrush(Qt::NoBrush);
+		p.drawEllipse(r.adjusted(pen, pen, -pen, -pen));
+		if(words && cellPixels > 18)
+			p.drawText(QRectF(r.center().x() - 80, r.bottom() + 2, 160, 18), Qt::AlignHCenter | Qt::AlignTop | Qt::TextDontClip,
+					h.Shows());
+	};
+	for(const PlanHolo& h : m_plan->holos)
+		if(h.deck == m_deck)
+			drawHolo(h, m_plan->CellPointToWorld(h.x, h.y), h.skip ? QColor(120, 120, 120) : QColor(90, 230, 190), true);
 	for(const PlanPath& path : m_plan->paths)
 		if(path.deck == m_deck)
 		{
@@ -3276,17 +3353,20 @@ void PlanView::PaintCrew(QPainter& p, double cellPixels)
 		}
 		return;
 	}
-	const int kind = m_mode == StationMode ? 0 : m_mode == BerthMode ? 1 : 2;
+	const int kind = m_mode == StationMode ? 0 : m_mode == BerthMode ? 1 : m_mode == PadMode ? 2 : 3;
 	const bool taken = CrewItemAt(m_hoverWorld) >= 0;
 	const QPointF snapped(qRound(m_hoverWorld.x() * 2) / 2.0, qRound(m_hoverWorld.y() * 2) / 2.0);
-	const QPolygonF outline = ItemOutline(kind, snapped, m_itemYaw, m_stationSeat);
-	const bool fits = OutlineRoom(m_deck, outline) >= 0;
+	const QPolygonF outline = ItemOutline(kind, snapped, kind == 3 ? 0 : m_itemYaw, m_stationSeat);
+	const bool low = kind == 3 && HoloMost(snapped) + 1e-6 < m_holo.size;
+	const bool fits = OutlineRoom(m_deck, outline) >= 0 && !low;
 	const QColor colour = taken ? QColor(255, 160, 60) : fits ? QColor(90, 230, 120) : QColor(255, 90, 90);
-	if(!taken)
+	if(!taken && kind == 3)
+		drawHolo(m_holo, snapped, colour, false);
+	else if(!taken)
 		drawOutline(outline, m_itemYaw, colour, false, QString(), kind == 0);
 	// Which way it faces, in words: a plan heading turns from fore towards port.
 	QString facing;
-	if(kind != 2)
+	if(kind < 2)
 	{
 		static const char* names[] = { "fore", "fore-port", "port", "aft-port", "aft", "aft-starboard", "starboard", "fore-starboard" };
 		double yaw = fmod(m_itemYaw, 360.0);
@@ -3297,8 +3377,8 @@ void PlanView::PaintCrew(QPainter& p, double cellPixels)
 	const QPointF s = ToScreen(snapped);
 	p.setPen(colour);
 	p.drawText(QRectF(s.x() - 250, s.y() + cellPixels * .6 + 8, 500, 20), Qt::AlignHCenter | Qt::AlignTop,
-			taken ? "click takes this away" : fits ? (kind == 2 ? "click to place" : "click to place" + facing + ", R turns it")
-			: "does not fit in one room" + QString(kind == 2 ? "" : facing + ", R turns it"));
+			taken ? "click takes this away" : fits ? (kind >= 2 ? "click to place" : "click to place" + facing + ", R turns it")
+			: low ? QString("too big for this deck's ceiling") : "does not fit in one room" + QString(kind >= 2 ? "" : facing + ", R turns it"));
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
@@ -3380,6 +3460,98 @@ int PlanView::PieceAt(const QPointF& c) const
 				return i;
 	}
 	return -1;
+}
+
+// All that can stand in a turret's way, as text: the fields are found again
+// only when it changes.
+static QString FieldsKey(const TriPlan& plan, int hull)
+{
+	QString key = QString("%1 %2 %3 %4;").arg(hull).arg(plan.Decks()).arg(plan.deckFeet).arg(plan.cellFeet);
+	for(const PlanPiece& p : plan.pieces)
+		key += QString("%1,%2,%3,%4,%5,%6,%7,%8,%9,").arg(p.kind, p.shape, p.style, p.base, p.weapon).arg(p.skip).arg(p.deck).arg(p.x).arg(p.y)
+				+ QString("%1,%2,%3,%4,%5,%6,%7,%8;").arg(p.x2).arg(p.y2).arg(p.size).arg(p.height).arg(p.lift).arg(p.lean).arg(p.thick).arg(p.spacing);
+	return key;
+}
+
+const QList<TurretField>& PlanView::Fields()
+{
+	const QString key = m_plan ? FieldsKey(*m_plan, m_hullCount) : QString();
+	if(key != m_fieldsOf)
+	{
+		m_fieldsOf = key;
+		m_fields = m_plan && !m_hullTris.isEmpty() ? TurretFields(*m_plan, m_hullTris) : QList<TurretField>();
+	}
+	return m_fields;
+}
+
+// The ways a turret can fire as a disc: its middle is straight up (straight
+// down for one that hangs), the white ring is level, the edge the other way;
+// green it can fire, red the ship is in the way.
+void PlanView::PaintField(QPainter& p, const TurretField& f, const QPointF& at)
+{
+	const double R = qMax(56.0, f.size * m_scale * 3.2), step = R / TurretField::High;
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(Qt::NoPen);
+	for(int h = 0; h < TurretField::High; ++h)
+	{
+		const int ring = f.under ? h : TurretField::High - 1 - h;
+		const double r0 = ring * step, r1 = r0 + step;
+		for(int r = 0; r < TurretField::Round; ++r)
+		{
+			QPolygonF cell;
+			for(int k = 0; k < 4; ++k)
+			{
+				const double a = (r + (k == 1 || k == 2 ? .5 : -.5)) * 2 * M_PI / TurretField::Round, d = k < 2 ? r0 : r1;
+				// Fore and port as the plan is drawn.
+				const QPointF way = ToScreen(QPointF(std::cos(a), std::sin(a))) - ToScreen(QPointF(0, 0));
+				cell << at + way / qMax(1e-9, std::hypot(way.x(), way.y())) * d;
+			}
+			p.setBrush(f.Open(h, r) ? QColor(70, 220, 110, 80) : QColor(255, 60, 50, 125));
+			p.drawPolygon(cell);
+		}
+	}
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QColor(255, 255, 255, 200), 1.4));
+	p.drawEllipse(at, R / 2, R / 2);
+	p.setPen(QPen(QColor(255, 255, 255, 90), 1));
+	p.drawEllipse(at, R, R);
+	p.restore();
+}
+
+void PlanView::PaintFields(QPainter& p)
+{
+	if(m_showFields && !m_plan->IsBuilding())
+	{
+		for(const TurretField& f : Fields())
+			if(f.piece < m_plan->pieces.size() && m_plan->pieces.at(f.piece).deck == m_deck)
+				PaintField(p, f, ToScreen(m_plan->CellPointToWorld(m_plan->pieces.at(f.piece).x, m_plan->pieces.at(f.piece).y)));
+		// The one about to be placed.
+		if(m_mode == PieceMode && m_hovering && !m_pieceDrag && m_pieceKind == "turret" && !m_pieceWeapon.isEmpty() && !m_hullTris.isEmpty()
+				&& PieceAt(ToCells(m_hoverWorld)) < 0)
+		{
+			TriPlan to = *m_plan;
+			PlanPiece pc;
+			pc.deck = m_deck;
+			pc.kind = m_pieceKind;
+			pc.shape = m_pieceShape;
+			pc.weapon = m_pieceWeapon;
+			pc.base = m_pieceBase;
+			pc.lift = m_pieceLift;
+			pc.x = qRound(ToCells(m_hoverWorld).x() * 2) / 2.0;
+			pc.y = qRound(ToCells(m_hoverWorld).y() * 2) / 2.0;
+			to.pieces << pc;
+			const QString key = FieldsKey(to, m_hullCount);
+			if(key != m_hoverFieldOf)
+			{
+				m_hoverFieldOf = key;
+				const QList<TurretField> one = TurretFields(to, m_hullTris, to.pieces.size() - 1);
+				m_hoverField = one.isEmpty() ? TurretField() : one.first();
+			}
+			if(m_hoverField.piece >= 0)
+				PaintField(p, m_hoverField, ToScreen(m_plan->CellPointToWorld(pc.x, pc.y)));
+		}
+	}
 }
 
 void PlanView::PaintPieces(QPainter& p, double cellPixels)

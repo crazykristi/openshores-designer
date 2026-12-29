@@ -43,10 +43,12 @@
 #include "dgdata.h"
 #include "generate.h"
 #include "interior.h"
+#include "livedisplay.h"
 #include "logging.h"
 #include "mesh.h"
 #include "shape.h"
 #include "shipgen.h"
+#include "sketch.h"
 #include "planbuild.h"
 #include "plangen.h"
 #include "sohfile.h"
@@ -177,6 +179,17 @@ int cmdParts(const QStringList& args)
 		}
 		if(p->Module() != CID_Invalid)
 			line += QString("  module %1").arg(g_Au.CommodityName(p->Module()));
+		if(const AuScTurret* tu = dynamic_cast<const AuScTurret*>(p))
+		{
+			// The game's own turret: its pivots, where it fires from and to, its gunner.
+			auto text = [](const AuPoint& q) { return QString("(%1 %2 %3)").arg(q.x, 0, 'f', 2).arg(q.y, 0, 'f', 2).arg(q.z, 0, 'f', 2); };
+			const AuPoint seat = tu->OperatorLoc();
+			const AuPoint look = tu->OperatorStation(AuPoint(0, 0, 1)).OpM().ProjectVector(AuPoint(0, 1, 0));
+			line += QString("  states %1  turns about %2 axis %3  gun about %4 axis %5  fires from %6 toward %7  sight %8  "
+							"gunner %9").arg(tu->StateNames().size()).arg(text(tu->BasePivot()), text(tu->BaseAxis()), text(tu->GunPivot()),
+							text(tu->GunAxis()), text(tu->GunEmitLoc()), text(tu->GunEmitVec()), text(tu->GunSightLoc()), text(seat));
+			line += QString(" position %1 facing %2 in room void %3").arg(int(tu->GunnerPos())).arg(text(look)).arg(design->RoomVoidContainingLoc(seat, .5));
+		}
 		if(p->Type() == AuScPart::Part_ConsoleFireControl || p->Type() == AuScPart::Part_StationFireControl)
 		{
 			const AuPoint at = p->WeaponEmitLoc();
@@ -1010,7 +1023,23 @@ int cmdCrewCheck(const QStringList& args)
 					}
 					continue;
 				}
-				if(parts.IsPathBlocked(at, step, hit, normal, doors, gear, lifts))
+				// A long walk in one go can count as blocked where nobody would be
+				// stopped (it runs along the seam of a void's faces): then again in
+				// short steps, as the game moves people.
+				bool blocked = parts.IsPathBlocked(at, step, hit, normal, doors, gear, lifts);
+				if(blocked)
+				{
+					blocked = false;
+					const int steps = qMax(1, int(ceil(at.Distance(step) / .25)));
+					AuPoint was = at;
+					for(int s = 1; s <= steps && !blocked; ++s)
+					{
+						const AuPoint now = at + (step - at) * (double(s) / steps);
+						blocked = parts.IsPathBlocked(was, now, hit, normal, doors, gear, lifts);
+						was = now;
+					}
+				}
+				if(blocked)
 				{
 					++problems[QString("walked into something between %1 and %2").arg(text(at), text(step))];
 					ok = false;
@@ -1672,10 +1701,67 @@ static double LengthInFeet(QString t)
 	return t.toDouble();
 }
 
+// Draws a plan's sketch (sketch.h) and tells its size and colours.
+static int SaveSketch(const TriPlan& plan, const QString& file, double yaw, double pitch, const QSize& size)
+{
+	const PlanSketch sketch = MakePlanSketch(plan);
+	if(sketch.IsEmpty())
+	{
+		err() << "there is no hull to draw\n";
+		return 1;
+	}
+	if(!DrawPlanSketch(sketch, size, yaw, pitch).save(file))
+	{
+		err() << "could not write " << file << "\n";
+		return 1;
+	}
+	const QVector3D box = sketch.high - sketch.low;
+	out() << "wrote " << file << ": " << qRound(box.x()) << " x " << qRound(box.y()) << " x " << qRound(box.z()) << " ft, "
+		  << sketch.faces.size() << " faces\n";
+	for(const SketchColour& c : sketch.colours)
+		out() << "  " << c.colour.name() << " " << qRound(c.share * 100) << " % " << c.name << "\n";
+	return 0;
+}
+
+int cmdPlanSketch(const QStringList& args)
+{
+	double yaw = 40, pitch = 25;
+	QSize size(640, 420);
+	QStringList files;
+	for(int i = 0; i < args.size(); ++i)
+	{
+		const QString& a = args.at(i);
+		if(a == "--yaw" && i + 1 < args.size())
+			yaw = args.at(++i).toDouble();
+		else if(a == "--pitch" && i + 1 < args.size())
+			pitch = args.at(++i).toDouble();
+		else if(a == "--size" && i + 1 < args.size())
+		{
+			const QStringList wh = args.at(++i).split('x');
+			size = QSize(qBound(16, wh.value(0).toInt(), 4096), qBound(16, wh.value(1).toInt(), 4096));
+		}
+		else
+			files << a;
+	}
+	if(files.size() != 2)
+	{
+		err() << "usage: shipgen plan-sketch <plan.json> <picture.png> [--yaw <degrees>] [--pitch <degrees>] [--size 640x420]\n";
+		return 2;
+	}
+	TriPlan plan;
+	QString error;
+	if(!plan.Load(files.at(0), error))
+	{
+		err() << error << "\n";
+		return 1;
+	}
+	return SaveSketch(plan, files.at(1), yaw, pitch, size);
+}
+
 int cmdGeneratePlan(const QStringList& args)
 {
 	PlanGenSettings settings;
-	QString outFile;
+	QString outFile, sketchFile, size;
 	bool list = false;
 	for(int i = 0; i < args.size(); ++i)
 	{
@@ -1689,6 +1775,7 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--length" && hasNext)			settings.lengthFeet = LengthInFeet(args.at(++i));
 		else if(a == "--width" && hasNext)			settings.widthFeet = LengthInFeet(args.at(++i));
 		else if(a == "--decks" && hasNext)			settings.decks = args.at(++i).toInt();
+		else if(a == "--size" && hasNext)			size = args.at(++i);
 		else if(a == "--towers" && hasNext)			settings.towers = args.at(++i).toInt();
 		else if(a == "--wings" && hasNext)			settings.wings = args.at(++i).toInt();
 		else if(a == "--look" && hasNext)			settings.look = args.at(++i);
@@ -1697,10 +1784,20 @@ int cmdGeneratePlan(const QStringList& args)
 		else if(a == "--launchers")					settings.launchers = true;
 		else if(a == "--no-transporter")			settings.transporter = false;
 		else if(a == "--no-sick-bay")				settings.sickBay = false;
-		else if(a == "--no-weapons")				settings.weapons = false;
+		else if(a == "--no-weapons")				settings.weapons = settings.turrets = false;
+		else if(a == "--no-turrets")				settings.turrets = false;
+		else if(a == "--weapon-bays" && hasNext)	settings.weaponBays = args.at(++i).toInt();
+		else if(a == "--hangar")					settings.hangar = 1;
+		else if(a == "--no-hangar")					settings.hangar = 0;
+		else if(a == "--bridge" && hasNext)			settings.bridge = args.at(++i) == "rows" ? QString() : args.at(i);
+		else if(a == "--bridge-tall")				settings.bridgeTall = true;
+		else if(a == "--ftl-drives" && hasNext)		settings.ftlDrives = args.at(++i).toInt();
+		else if(a == "--ftl" && hasNext)			settings.ftlDrive = args.at(++i);
 		else if(a == "--no-shields")				settings.shields = false;
+		else if(a == "--screens" && hasNext)		settings.screens = args.at(++i);
 		else if(a == "--no-signs")					settings.signs = false;
 		else if(a == "--no-scale")					settings.scaleParts = false;
+		else if(a == "--sketch" && hasNext)			sketchFile = args.at(++i);
 		else if(a == "--tries" && hasNext)			settings.tries = args.at(++i).toInt();
 		else if(a == "--builds" && hasNext)			settings.builds = args.at(++i).toInt();
 		else if(!a.startsWith("--") && outFile.isEmpty())	outFile = a;
@@ -1725,14 +1822,36 @@ int cmdGeneratePlan(const QStringList& args)
 		}
 		return 0;
 	}
+	if(!size.isEmpty() && !PlanGenSetSize(settings, size))
+	{
+		err() << "generate-plan: --size is planet, medium or biggest, for a ship\n";
+		return 2;
+	}
+	if(!sketchFile.isEmpty() && outFile.isEmpty())
+	{
+		// Only the picture of the seed's shape and colours: no rooms are laid out.
+		settings.shapeOnly = true;
+		settings.tries = 1;
+		settings.builds = 0;
+		const PlanGenResult shape = GeneratePlan(settings);
+		if(!shape.ok)
+		{
+			err() << shape.error << "\n";
+			return 1;
+		}
+		return SaveSketch(shape.plan, sketchFile, 40, 25, QSize(640, 420));
+	}
 	if(outFile.isEmpty())
 	{
 		err() << "usage: shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>]\n"
 				 "         [--seed <n>] [--length <ft or 70m>] [--width <ft or 30m>] [--decks <n>] [--towers <n>] [--wings <n>]\n"
 				 "         [--look <style guide look>] [--console <bridge style>] [--tries <n>] [--builds <n>]\n"
 				 "         [--bays none|ground|fighters|both] [--launchers] [--no-transporter] [--no-sick-bay]\n"
-				 "         [--no-weapons] [--no-shields] [--no-scale] [--no-signs]\n"
-				 "       or: shipgen generate-plan --list\n";
+				 "         [--no-weapons] [--no-turrets] [--weapon-bays <n>] [--hangar|--no-hangar] [--bridge rows|round|platform|walkway|oval|throne|tiers|lookout] [--bridge-tall] [--ftl-drives 0|1|2] [--ftl <drive>]\n"
+				 "         [--size planet|medium|biggest] (a ship that can be built on a planet, of 200 m, or as big as the game takes)\n"
+				 "         [--no-shields] [--no-scale] [--no-signs]\n"
+				 "       or: shipgen generate-plan --list\n"
+				 "       or: shipgen generate-plan --sketch <picture.png> [the same settings]: a simplified picture only\n";
 		return 2;
 	}
 	const PlanGenResult res = GeneratePlan(settings, [](int step, int steps, const QString& what) {
@@ -2808,6 +2927,43 @@ int cmdPathCheck(const QStringList& args)
 	return 0;
 }
 
+// The displays a hook in the game's client may draw on (livedisplay.h).
+int cmdDisplays(const QStringList& args)
+{
+	if(args.isEmpty())
+	{
+		err() << "usage: shipgen displays <design.SoH>\n";
+		return 2;
+	}
+	AuDesign* design = LoadForTool(args[0]);
+	if(!design)
+	{
+		err() << "could not load: " << args[0] << "\n";
+		return 1;
+	}
+	const QList<LiveDisplay> displays = FindLiveDisplays(*design);
+	auto point = [](const AuPoint& p) {
+		return QString("(%1 %2 %3)").arg(p.x, 0, 'f', 2).arg(p.y, 0, 'f', 2).arg(p.z, 0, 'f', 2);
+	};
+	int bad = 0;
+	out() << "Live displays: " << displays.size() << "\n";
+	for(const LiveDisplay& d : displays)
+	{
+		out() << QString("part %1  %2  v%3  %4 x %5 ft  ").arg(d.part).arg(d.kind, -8).arg(d.version)
+				.arg(d.width, 0, 'f', 2).arg(d.height, 0, 'f', 2)
+			  << "ll " << point(d.ll) << "  lr " << point(d.lr) << "  ur " << point(d.ur) << "  ul " << point(d.ul)
+			  << "  facing " << point(d.normal) << (d.lift > 0 ? QString("  floating %1 ft up").arg(d.lift, 0, 'f', 1) : QString())
+			  << "  [" << d.name << "]\n";
+		if(!d.problem.isEmpty())
+		{
+			out() << "  not usable: " << d.problem << "\n";
+			++bad;
+		}
+	}
+	delete design;
+	return bad ? 1 : 0;
+}
+
 // Which way the hull triangles face, by the game's own rule: AuScTri's
 // normal is (V2 - V0) x (V1 - V0), so a triangle is seen from the side its
 // corners go round clockwise. For each triangle a ray goes out from its
@@ -3778,6 +3934,7 @@ void usage()
 	out() << "  shipgen tris     <design.SoH> <part> [state] [--uv]  every triangle of one part (a door: closed, or the state given); --uv: faces with texture slots and coordinates\n"
 		"  shipgen facing-check <design.SoH> [--where]  which way the hull triangles face, by the game's clockwise rule;\n"
 		"                    and signs, displays, strips and decals seen from the back\n";
+	out() << "  shipgen displays  <design.SoH>  the bridge displays a client hook can draw live data on: kind, size, corners\n";
 	out() << "  shipgen parts     <design.SoH> [<type>]  every part: type, group, door tie, module, bounds\n";
 	out() << "  shipgen kit       list | <key> | all  [--out <dir>]  the Aether kit: high-tech and magic blueprints\n";
 	out() << "  shipgen faces     <design.SoH> [<part>] [--where] [--save <dir>]  how the faces look: texture slot, paint, opacity, glow,\n"
@@ -3837,12 +3994,14 @@ void usage()
 	out() << "                     [--keep-axes]  do not turn a hull that is longer along X (the game's fore is +Y)\n";
 	out() << "                     [--station]  a space station: built in space, no FTL drive (experimental)\n";
 	out() << "  shipgen generate-building --brief <file.json> [--out <dir>] [--name <name>]\n";
+	out() << "  shipgen plan-sketch <plan.json> <picture.png> [--yaw <degrees>] [--pitch <degrees>] [--size 640x420]\n";
 	out() << "  shipgen generate-plan <plan.json> [--kind building|ship] [--style <key>] [--purpose <template>] [--seed <n>]\n"
 			 "                    [--length <ft>] [--width <ft>] [--decks <n>] [--towers <n>] [--wings <n>] [--look <look>]\n"
 			 "                    [--console <bridge style>] [--tries <n>] [--builds <n>]  a plan from a seed, a style and a\n"
 			 "                    purpose; --list: the styles. Ships: [--bays none|ground|fighters|both] vehicle bays\n"
 			 "                    (else the style's), [--launchers] fighter launchers and a recovery runway,\n"
-			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-shields] without them; [--no-signs]\n"
+			 "                    [--screens none|few|many] media screens on a building (else the style's),\n"
+			 "                    [--no-transporter] [--no-sick-bay] [--no-weapons] [--no-turrets] [--no-shields] without them; [--no-signs]\n"
 			 "                    without direction signs and deck plans;\n"
 			 "                    --no-scale: a length or width set stretches the hull, the style's parts keep their size\n";
 	out() << "                     [--layout grid|corridor|auto] [--model <file>] [--fit <feet>]\n";
@@ -4168,6 +4327,7 @@ int main(int argc, char* argv[])
 	if(command == "model-hull-volume")	return cmdModelHullVolume(rest);
 	if(command == "hull-volume-check")	return cmdHullVolumeCheck(rest);
 	if(command == "audit")				return cmdAudit(rest);
+	if(command == "displays")			return cmdDisplays(rest);
 	if(command == "facing-check")		return cmdFacingCheck(rest);
 	if(command == "path-check")			return cmdPathCheck(rest);
 	if(command == "tris")				return cmdTris(rest);
@@ -4201,6 +4361,7 @@ int main(int argc, char* argv[])
 	if(command == "generate")			return cmdGenerate(rest);
 	if(command == "generate-building")	return cmdGenerateBuilding(rest);
 	if(command == "generate-plan")		return cmdGeneratePlan(rest);
+	if(command == "plan-sketch")		return cmdPlanSketch(rest);
 	if(command == "generate-set")		return cmdGenerateSet(rest);
 	if(command == "reduce")			return cmdReduce(rest);
 	if(command == "mesh-info")		return cmdMeshInfo(rest);

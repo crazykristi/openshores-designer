@@ -23,6 +23,7 @@ class QPainter;
 #include <QHash>
 #include "auscface.h"
 #include "triplan.h"
+#include "planbuild.h"
 
 class PlanView : public QWidget
 {
@@ -56,7 +57,7 @@ public:
 	enum Mode { HullMode, RoomMode, DoorMode, LadderMode, PaintMode, WindowMode, GroundParkingMode, SpaceParkingMode, SpacecraftParkingMode, StairMode,
 			ContrailMode, WeaponMode, SkylightMode, MarkingMode,
 			// The Crew step: stations, berths, transporter pads and walk paths placed by hand.
-			StationMode, BerthMode, PadMode, PathMode,
+			StationMode, BerthMode, PadMode, HoloMode, PathMode,
 			// Building mode: more parking, ground areas and props.
 			RocketParkingMode, WaterParkingMode, AreaMode, PropMode,
 			// Building pieces (#24): domes, spires, columns, arches, roofs and the like.
@@ -84,6 +85,10 @@ public:
 	void	SetMirror(bool mirror) { m_mirror = mirror; update(); }
 	// The decks just below and above this one, drawn over it see-through
 	// (the user, 2026-11-30), so rooms can be placed over or under others.
+	// Where the working turrets can fire (TurretFields): a disc round each on
+	// this deck, and round one about to be placed.
+	void	SetShowFields(bool show) { m_showFields = show; update(); }
+	const QList<TurretField>&	Fields();
 	void	SetShowNeighbourDecks(bool below, bool above) { m_showBelow = below; m_showAbove = above; update(); }
 	void	SetRoom(int room) { m_room = room; }
 	void	SetPaintIndex(int paint) { m_paintIndex = paint; }
@@ -102,6 +107,14 @@ public:
 		update();
 	}
 	void	SetBerthKind(const QString& kind) { m_berthKind = kind; }
+	// What the hologram tool puts down: its deck and place are the click's.
+	void	SetHoloChoice(const QString& kind, const QString& place, double size)
+	{
+		m_holo.kind = kind;
+		m_holo.place = place;
+		m_holo.size = size;
+		update();
+	}
 	// Building mode: the kind of ground area (PlanArea::kind) and of prop
 	// (PlanProp::kind) the tools put in from now on.
 	void	SetAreaKind(const QString& kind) { m_areaKind = kind; update(); }
@@ -119,6 +132,15 @@ public:
 		m_pieceDrag = false;
 		update();
 	}
+	void	SetPiecePart(int trim, double lift, double lean, const QString& base)
+	{
+		m_pieceTrim = trim;
+		m_pieceLift = lift;
+		m_pieceLean = lean;
+		m_pieceBase = base;
+	}
+	// A turret's weapon (PlanPiece::weapon), "" for the shape alone.
+	void	SetPieceWeapon(const QString& weapon) { m_pieceWeapon = weapon; }
 	// Whether an arch snaps to the door it is put by (SnapArchToDoor): on, a click
 	// near a door fits the arch to that doorway; off, or with no door near, the
 	// arch is dragged out from one end to the other.
@@ -191,6 +213,10 @@ private:
 	QString		m_propKind = "tree";
 	QString		m_pieceKind = "dome", m_pieceShape, m_pieceStyle;
 	int			m_piecePaint = 0, m_pieceTint = -1;
+	int			m_pieceTrim = -1;		// The parts' (pieceparts.h): second paint, feet up, degrees,
+	double		m_pieceLift = 0, m_pieceLean = 0;
+	QString		m_pieceWeapon;
+	QString		m_pieceBase;			// what they stand on.
 	bool		m_pieceDrag = false;
 	bool		m_snapArches = true;
 	QPointF		m_pieceA, m_pieceB;		// In cells.
@@ -203,6 +229,14 @@ private:
 	Mode		m_mode = HullMode;
 	Brush		m_brush = CellBrush;
 	bool		m_mirror = true;
+	bool		m_showFields = false;
+	QList<TurretField>	m_fields;
+	QString		m_fieldsOf;				// The pieces and the hull they were found for.
+	int			m_hullCount = 0;		// Counts the hulls given (SetHullTris).
+	TurretField	m_hoverField;
+	QString		m_hoverFieldOf;
+	void		PaintField(QPainter& p, const TurretField& f, const QPointF& at);
+	void		PaintFields(QPainter& p);
 	bool		m_showBelow = false;
 	bool		m_showAbove = false;
 	int			m_room = 0;
@@ -219,19 +253,21 @@ private:
 	// The Crew step. Items are kept in cell units from the grid's corner 0,0.
 	QString		m_stationType = "helm";
 	QString		m_stationSeat;
+	PlanHolo	m_holo;						// The next hologram: kind, place, size.
 	int			m_stationModule = 0;
 	QString		m_berthKind = "crew";
 	double		m_itemYaw = 0;				// Degrees from fore, towards port; R turns it 45 degrees.
 	bool		m_pathDrag = false;
 	TriRef		m_pathStart;
 	QPointF		m_pathEnd;					// Plan point the dragged path ends at, for drawing it.
-	bool	CrewMode() const { return m_mode == StationMode || m_mode == BerthMode || m_mode == PadMode || m_mode == PathMode; }
+	bool	CrewMode() const { return m_mode == StationMode || m_mode == BerthMode || m_mode == PadMode || m_mode == HoloMode || m_mode == PathMode; }
 	QPointF	ToCells(const QPointF& world) const;
 	// The outline of an item on the floor, in plan feet: kind 0 a station
 	// (with 'seat' "desk" or a chair), 1 a berth, 2 a pad.
 	QPolygonF	ItemOutline(int kind, const QPointF& world, double yawDegrees, const QString& seat) const;
 	// The room the whole outline is in, -1 if it is not in one room.
 	int		OutlineRoom(int deck, const QPolygonF& outline) const;
+	double	HoloMost(const QPointF& world) const;	// The largest hologram there, feet.
 	// The hand-placed item of the mode under a plan point, index in its list or -1.
 	int		CrewItemAt(const QPointF& world) const;
 	int		PathAt(const QPointF& world) const;

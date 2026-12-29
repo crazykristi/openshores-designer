@@ -550,7 +550,7 @@ bool ArrangeBridge(TriPlan& plan, int room, const QString& layout, QList<PlanSta
 	const QPointF middle = QRectF(cells).center();
 	const double clear = plan.TallFeet(deck, middle.x(), middle.y());
 	const double high = layout == "throne" ? 1.8 : layout == "tiers" ? qBound(1.8, clear - 6.4, 3.4)
-			: layout == "oval" || round ? 0 : qBound(1.5, clear - 6.4, TriPlan::kPlatformFeet);
+			: layout == "oval" || round ? 0 : qBound(1.5, clear - 6.4, double(TriPlan::kPlatformFeet));
 	Layout l = Find(plan, room, deck, layout, crew.size(), captainAt >= 0 || !round, high);
 	if(layout == "throne" && (!l.ok || l.crew.size() < crew.size()))
 	{

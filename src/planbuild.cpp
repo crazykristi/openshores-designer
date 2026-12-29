@@ -11254,7 +11254,7 @@ static void AddPlanWayfinding(AuDesign& design, const TriPlan& plan, const AuScT
 		const AuPoint& shift, PlanBuildReport& report)
 {
 	if(!plan.directionSigns && !plan.deckPlans && plan.holoDisplays != "few" && plan.holoDisplays != "many"
-			&& plan.holoMap == "none" && plan.holos.isEmpty() && plan.labels.isEmpty())
+			&& plan.holoMap == "none" && plan.holos.isEmpty() && plan.displays.isEmpty() && plan.labels.isEmpty())
 		return;
 	QList<int> spare = FreeTextureSlots(design, plan);
 	// The decals, which come after, need a slot for each image.
@@ -11328,6 +11328,7 @@ static AuDesign* FinishPlanBuilding(AuScDesign* design, const TriPlan& plan, con
 		*zShift = shift.z;		// For the facade wrap's storeys.
 	if(fullShift)
 		*fullShift = shift;
+	report.moved = shift;
 
 	QList<PlacedRoom> rooms;
 	for(const DeckRoom& dr : deckRooms)
@@ -14855,6 +14856,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 	}
 	// Then onto the best place on the game's volume grid, if the plan asks;
 	// everything still in plan space gets this move too.
+	report.moved = originShift;
 	if(plan.volumeGrid)
 	{
 		quint32 before = 0, after = 0;
@@ -14862,6 +14864,7 @@ AuDesign* BuildPlanDesign(const TriPlan& drawn, const PlanBuildOptions& given, P
 		if(fit.y != 0 || fit.z != 0)
 		{
 			originShift = originShift + fit;
+			report.moved = originShift;
 			report.volumeShiftY = fit.y;
 			report.volumeShiftZ = fit.z;
 			report.notes << QString("Volume grid: the design was moved %1 ft fore and aft and %2 ft up and down, where "

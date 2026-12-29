@@ -108,11 +108,12 @@ public:
 	}
 	void	SetBerthKind(const QString& kind) { m_berthKind = kind; }
 	// What the hologram tool puts down: its deck and place are the click's.
-	void	SetHoloChoice(const QString& kind, const QString& place, double size)
+	void	SetHoloChoice(const QString& kind, const QString& place, double size, double height)
 	{
 		m_holo.kind = kind;
 		m_holo.place = place;
 		m_holo.size = size;
+		m_holo.height = place == "floating" ? height : 0;
 		update();
 	}
 	// Building mode: the kind of ground area (PlanArea::kind) and of prop

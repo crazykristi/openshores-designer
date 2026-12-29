@@ -74,6 +74,13 @@ public:
 	void	ShapeSoon();
 	// Builds the blueprint and shows it. Returns whether the engine accepted it.
 	bool	BuildNow();
+	// For scripts: the view from a point in the ship ("x,y,z,yaw,pitch,fov"), its
+	// picture, and what stands in the design while flying.
+	void		ScriptEye(const QStringList& eye);
+	QImage		ViewPicture();
+	void		ScriptDisplay(const QString& kind, double width, const QPoint& pixel);
+	bool		ScriptSavePlan(const QString& file) const;
+	QStringList	FlightPropList();
 	void	ShowStatsTab();		// The Expected stats tab of the Build page.
 	// With 'ask', a blueprint the engine does not accept is only saved if the user says so.
 	bool	SaveBlueprint(const QString& fileName, bool ask = true);
@@ -311,6 +318,8 @@ private:
 	QCheckBox*		m_showFields = 0;		// Where the turrets can fire.
 	bool			m_fieldsIn3D = false;	// The 3D view has patches for it.
 	void			ShowFieldsIn3D();
+	void			ShowPropsIn3D();
+	class QAction*	m_showProps = 0;
 
 	// The hull page.
 	QDoubleSpinBox*	m_skin = 0;
@@ -518,6 +527,8 @@ private:
 	QComboBox*		m_holoKind = 0;
 	QComboBox*		m_holoPlace = 0;
 	QDoubleSpinBox*	m_holoSize = 0;
+	QDoubleSpinBox*	m_holoHeight = 0;
+	double			m_holoHeightFeet = 0;		// 0: halfway up.
 	double			m_holoFeet = 4;				// The size it shows, in feet.
 	QWidget*		m_stationRow = 0;
 	QComboBox*		m_stationType = 0;
@@ -574,6 +585,17 @@ private:
 	QPushButton*	m_decalPlace = 0;
 	QLabel*			m_decalStatus = 0;
 	void			RefreshDecals();
+	// The holographic displays placed by hand, clicked on in the 3D view.
+	QWidget*		MakeDisplayBox();
+	void			RefreshDisplays();
+	void			DisplaysChanged();
+	void			OnDisplayPicked(const QVector3D& point, const QVector3D& normal);
+	class QListWidget*	m_displayList = 0;
+	QPushButton*	m_displayPlace = 0;
+	QComboBox*		m_displayKind = 0;
+	QDoubleSpinBox*	m_displayWidth = 0;
+	QLabel*			m_displayStatus = 0;
+	double			m_displayFeet = 4;		// The width of a new one.
 	void			DecalFormToPlan();
 	void			OnDecalPicked(const QVector3D& point, const QVector3D& normal, const QVector3D& toward);
 	// Puts the plan's decals on the built blueprint again. With 'ask', a

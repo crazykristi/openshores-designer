@@ -91,7 +91,10 @@ int main(int argc, char* argv[])
 	QCommandLineOption toolOption(QStringList() << "tool", "", "key");
 	QCommandLineOption glassOption(QStringList() << "glass", "", "style");
 	QCommandLineOption hoverOption(QStringList() << "hover-at", "", "x,y");
-	for(QCommandLineOption* o : { &toolOption, &glassOption, &hoverOption })
+	QCommandLineOption eyeOption(QStringList() << "eye", "", "x,y,z,yaw,pitch,fov");
+	QCommandLineOption displayOption(QStringList() << "display-ahead", "", "kind,feet,plan");
+	QCommandLineOption propsOption(QStringList() << "flight-props", "");
+	for(QCommandLineOption* o : { &toolOption, &glassOption, &hoverOption, &eyeOption, &propsOption, &displayOption })
 	{
 		o->setFlags(QCommandLineOption::HiddenFromHelp);
 		parser.addOption(*o);
@@ -206,7 +209,8 @@ int main(int argc, char* argv[])
 		window.ScriptRoomTool(parser.value(toolOption), parser.value(glassOption),
 				at.size() == 2 ? QPoint(at[0].toInt(), at[1].toInt()) : QPoint(-1, -1));
 	}
-	if(parser.isSet(buildOption))
+	const bool fromInside = parser.isSet(shotOption) && parser.isSet(eyeOption);
+	if(parser.isSet(buildOption) && !fromInside)
 	{
 		const bool stats = parser.isSet(statsOption);
 		QTimer::singleShot(100, &window, [&window, stats]() {
@@ -217,6 +221,47 @@ int main(int argc, char* argv[])
 		});
 	}
 
+	if(parser.isSet(propsOption))
+	{
+		// What stands in the design while flying; with --build in the blueprint.
+		if(parser.isSet(buildOption))
+			window.BuildNow();
+		if(parser.isSet(eyeOption))
+			window.ScriptEye(parser.value(eyeOption).split(','));
+		// A display put where the view looks, as with a click, and the plan with it.
+		const QStringList display = parser.value(displayOption).split(',');
+		if(display.size() == 3)
+		{
+			window.ScriptDisplay(display[0], display[1].toDouble(), QPoint());
+			if(!window.ScriptSavePlan(display[2]))
+				return 1;
+		}
+		for(const QString& line : window.FlightPropList())
+			std::printf("%s\n", qPrintable(line));
+		return 0;
+	}
+	if(fromInside)
+	{
+		const QString file = parser.value(shotOption);
+		const QStringList eye = parser.value(eyeOption).split(',');
+		const bool build = parser.isSet(buildOption);
+		const QStringList display = parser.value(displayOption).split(',');
+		QTimer::singleShot(1500, [&window, file, eye, build, display]() {
+			if(build)
+				window.BuildNow();
+			window.ScriptEye(eye);
+			if(display.size() == 3)
+			{
+				window.ScriptDisplay(display[0], display[1].toDouble(), QPoint());
+				window.ScriptSavePlan(display[2]);
+			}
+			QTimer::singleShot(500, [&window, file]() {
+				window.ViewPicture().save(file);
+				QApplication::quit();
+			});
+		});
+		return app.exec();
+	}
 	if(parser.isSet(shotOption))
 	{
 		const QString file = parser.value(shotOption);

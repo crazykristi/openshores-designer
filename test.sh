@@ -4024,7 +4024,110 @@ PY
 		echo "  FAIL  holograms placed by hand"
 		cat "$HH.tools.txt" | grep -i holo; grep 'Errors\|Hologram' "$HH.txt"; head -8 "$HH.displays.txt"
 	fi
-	# Turrets that work in the game (Part_Turret): the shape becomes the game's
+	# A floating hologram as high over its pad as asked for (the user, 2026-12-29):
+	# up through a room open to the deck below, held under the ceiling.
+	HI="$WORK/way/high-holo"
+	hiok=1
+	"$SHIPGEN" generate-plan "$HI.json" --kind ship --style corvette --seed 4 --bridge oval --tries 1 --builds 0 > "$HI.gen" 2>&1 || hiok=0
+	"$SHIPGEN" plan-tool "$HI.json" remove_items '{"what":"holograms"}' > /dev/null 2>&1
+	python3 - "$HI.json" "$SHIPGEN" > "$HI.tools.txt" 2>&1 <<'PY' || hiok=0
+import json, subprocess, sys
+f, tool = sys.argv[1:]
+d = json.load(open(f)); W = d['width']
+def cells(s):
+    out = []
+    for t in s.split(','):
+        n, _, v = t.rpartition('*'); out += [int(v)] * (int(n) if n else 1)
+    return out
+R = [cells(l['room']) for l in d['layers']]; n = len(R[0]) // (W * d['depth'])
+kind = lambda k, x, y: d['rooms'][R[k][(y * W + x) * n]]['type'] if R[k][(y * W + x) * n] >= 0 else ''
+at = [(k, x, y) for k in range(len(R) - 1) for y in range(1, d['depth'] - 1) for x in range(1, W - 1)
+      if all(kind(k, x + a, y + b) == 'Bridge' and kind(k + 1, x + a, y + b) == 'Open to Deck Below' for a in (-1, 0, 1) for b in (-1, 0, 1))]
+k, x, y = at[len(at) // 2]
+def add(kind, height, place='floating'):
+    r = subprocess.run([tool, 'plan-tool', f, 'add_hologram', json.dumps({'deck': k + 1, 'x': x + .5, 'y': y + .5, 'kind': kind, 'place': place, 'size': 3, 'height': height})],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(r.stdout.decode())
+add('nav', 13); add('sensors', 90); add('damage', 5, 'floor')
+h = json.load(open(f))['holograms']
+assert [a.get('height') for a in h] == [13, 90], h
+PY
+	grep -q 'its middle 13.0 ft over its pad' "$HI.tools.txt" && grep -q 'height is for a floating hologram' "$HI.tools.txt" || hiok=0
+	"$SHIPGEN" build-plan "$HI.json" --out "$HI.SoH" > "$HI.txt" 2>&1
+	"$SHIPGEN" displays "$HI.SoH" > "$HI.displays.txt" 2>&1
+	grep -q 'Errors (0)' "$HI.txt" && grep -q 'ft over its pad instead of 90.0' "$HI.txt" && grep -q 'navmap.*13' "$HI.displays.txt" || hiok=0
+	# What stands in it while flying through (F6): a vehicle on each parking spot
+	# and the holograms where they float, in the draft as in the blueprint.
+	for b in "" --build; do
+		QT_QPA_PLATFORM=offscreen timeout 100 "$SHIPGEN_DESIGNER" --open "$HI.json" --flight-props $b > "$HI.props$b.txt" 2>/dev/null || hiok=0
+	done
+	python3 - "$HI.props.txt" "$HI.props--build.txt" "$HI.displays.txt" "$HI.json" <<'PY' > "$HI.props-check.txt" 2>&1 || hiok=0
+import json, re, sys
+def props(f):
+    out = {}
+    for l in open(f):
+        m = re.match(r'(vehicle|shape|hologram) (\S+): (\d+) triangles, x (\S+)\.\.(\S+) y (\S+)\.\.(\S+) z ([^. ]+\.\d)\.\.([^, ]+)', l.replace(', pictured', '').strip())
+        if m:
+            v = [float(x) for x in m.groups()[3:]]
+            out.setdefault((m.group(1) == 'hologram', m.group(2)), []).append(v)
+    return out
+draft, built = props(sys.argv[1]), props(sys.argv[2])
+spots = [p for p in json.load(open(sys.argv[4]))['parking'] if not p.get('skip')]
+for p in (draft, built):
+    assert sum(len(v) for k, v in p.items() if not k[0]) == len(spots) > 0, p.keys()
+    assert (True, 'navmap') in p and (True, 'sensmap') in p, p.keys()
+top = max(v[5] for v in built[(True, 'navmap')])
+m = re.search(r'navmap.*ll \((\S+) (\S+) (\S+)\).*floating (\S+) ft', open(sys.argv[3]).read())
+assert abs(top - (float(m.group(3)) + float(m.group(4)) + 1.5)) < .3, (top, m.groups())
+PY
+	if [ $hiok = 1 ]; then
+		pass=$((pass+1))
+		echo "  ok    a hologram floats as high over its pad as asked for, up through an open deck"
+	else
+		fail=$((fail+1))
+		echo "  FAIL  a hologram's height over its pad"
+		cat "$HI.tools.txt"; grep 'Errors\|Hologram' "$HI.txt"; head -8 "$HI.displays.txt"
+	fi
+	# Holographic displays put on any wall or floor by a click in the 3D view: the
+# build has them where the view showed them, and none when left out.
+HD="$WORK/way/hand-display"
+hdok=1
+QT_QPA_PLATFORM=offscreen timeout 100 "$SHIPGEN_DESIGNER" --open "$HI.json" --step 6 --build --eye "2.5,-34,28,140,3,75" --flight-props \
+	--display-ahead "damage,5,$HD-wall.json" > "$HD-wall.txt" 2>/dev/null || hdok=0
+QT_QPA_PLATFORM=offscreen timeout 100 "$SHIPGEN_DESIGNER" --open "$HD-wall.json" --step 6 --build --eye "14,-55,8,160,30,75" --flight-props \
+	--display-ahead "nav,6,$HD.json" > "$HD-floor.txt" 2>/dev/null || hdok=0
+"$SHIPGEN" build-plan "$HD.json" --out "$HD.SoH" > "$HD-build.txt" 2>&1 || hdok=0
+"$SHIPGEN" displays "$HD.SoH" > "$HD-displays.txt" 2>&1 || hdok=0
+python3 - "$HD.json" "$HD-wall.txt" "$HD-floor.txt" "$HD-displays.txt" <<'PY' > "$HD-check.txt" 2>&1 || hdok=0
+import json, re, sys
+plan = json.load(open(sys.argv[1]))
+assert [d['kind'] for d in plan['displays']] == ['damage', 'nav'], plan['displays']
+assert plan['displays'][1]['facing'][2] == 1 and plan['displays'][0]['facing'][2] == 0
+built = open(sys.argv[4]).read()
+for kind, f, width in (('damage', sys.argv[2], 5), ('nav', sys.argv[3], 6)):
+    shown = [l for l in open(f) if l.startswith('display %s:' % kind)][-1]
+    box = [tuple(float(v) for v in m) for m in re.findall(r'[xyz] (-?[\d.]+?)\.\.(-?[\d.]+)', shown)]
+    m = re.search(r'%s +v1 +(\S+) x.*?ll \((.*?)\).*?ur \((.*?)\)' % kind, built)
+    assert abs(float(m.group(1)) - width) < .02, m.groups()
+    ll, ur = ([float(v) for v in m.group(i).split()] for i in (2, 3))
+    for k in range(3):
+        assert abs(min(ll[k], ur[k]) - box[k][0]) < .1 and abs(max(ll[k], ur[k]) - box[k][1]) < .1, (kind, k, ll, ur, box)
+PY
+qgrep -q 'Errors (0)' "$HD-build.txt" || hdok=0
+python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["buildLeaveOut"] = ["displays"]; json.dump(d, open(sys.argv[2], "w"))' "$HD.json" "$HD-out.json" || hdok=0
+"$SHIPGEN" build-plan "$HD-out.json" --out "$HD-out.SoH" > "$HD-out.txt" 2>&1 || hdok=0
+qgrep -q 'displays placed by hand' "$HD-out.txt" && hdok=0
+if [ $hdok = 1 ]; then
+	echo "  ok    holographic displays go where they are clicked in the 3D view, on a wall and on a floor"
+	pass=$((pass + 1))
+else
+	echo "  FAIL  holographic displays go where they are clicked in the 3D view, on a wall and on a floor"
+	cat "$HD-check.txt"
+	fail=$((fail + 1))
+fi
+
+# Turrets that work in the game (Part_Turret): the shape becomes the game's
 	# own turret at rest looking fore, with a gunner's seat and screen in a room
 	# and a troop berth; without a crew it is a plain shape again.
 	TU="$WORK/way/turret"

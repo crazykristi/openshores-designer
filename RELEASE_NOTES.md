@@ -50,7 +50,23 @@ plan file (`.json`) and what you expected help most.
 * **Hologram tables and pads can be placed by hand**, on the Crew page
   ("Place hologram tables and pads"): star map, sensors or damage control, on a
   table, on the floor or floating, in any room and as big as the ceiling allows.
-  The plan tool is `add_hologram`.
+  A floating one can have its own height over its pad, up through a room open to
+  the deck below: the pad on the lower floor, the hologram level with the deck
+  above. The plan tool is `add_hologram`.
+* **Vehicles and holograms while flying through the 3D view** (F6): a vehicle on
+  each parking spot, facing the way it parks, and a hologram with made-up data
+  over each pad. The vehicles are the game's own models when OpenShores is
+  installed; the ones it has no model of are plain shapes. A spot for any vehicle
+  of a kind shows an example of one. They are only for the eye, never in the
+  blueprint. *View > Parked vehicles and holograms while flying* turns them off.
+* **Holographic displays wherever you want them**: on the Build page, build, fly
+  inside (F6), press *Add* under "Holographic displays on any wall, floor or
+  ceiling" and click where one should go: on a room's wall, floor or ceiling, a
+  wall panel or a console. Star chart, the ship, sensors, systems status, FTL or
+  damage control, in any size. It shows there at once; the next build puts it in
+  the blueprint.
+* The holographic displays are lit up with example data while flying through the
+  built blueprint, where they are in the game.
 * **A damage control display**: the sixth holographic display on a bridge with
   many, and a hologram of the ship itself. The hook in the game's client can
   draw the ship's real damage on both; without it they show a still picture.

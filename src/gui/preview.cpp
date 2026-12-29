@@ -400,6 +400,8 @@ DesignPreview::~DesignPreview()
 {
 	makeCurrent();
 	ReleaseTextures();
+	qDeleteAll(m_propTextures);
+	delete m_propWhite;
 	delete m_effectFrames;
 	m_effectFrames = 0;
 	delete m_post;
@@ -1248,6 +1250,136 @@ void DesignPreview::focusOutEvent(QFocusEvent* event)
 	QOpenGLWidget::focusOutEvent(event);
 }
 
+void DesignPreview::BindAttributes(QOpenGLBuffer& buffer)
+{
+	buffer.bind();
+	const int stride = sizeof(Vertex);
+	m_program->setAttributeBuffer(0, GL_FLOAT, 0, 3, stride);
+	m_program->setAttributeBuffer(1, GL_FLOAT, int(sizeof(float) * 3), 3, stride);
+	m_program->setAttributeBuffer(2, GL_FLOAT, int(sizeof(float) * 6), 3, stride);
+	m_program->setAttributeBuffer(3, GL_FLOAT, int(sizeof(float) * 9), 1, stride);
+	m_program->setAttributeBuffer(4, GL_FLOAT, int(sizeof(float) * 10), 2, stride);
+	m_program->setAttributeBuffer(5, GL_FLOAT, int(sizeof(float) * 12), 1, stride);
+	m_program->setAttributeBuffer(6, GL_FLOAT, int(sizeof(float) * 13), 4, stride);
+	m_program->setAttributeBuffer(7, GL_FLOAT, int(sizeof(float) * 17), 4, stride);
+	m_program->setAttributeBuffer(8, GL_FLOAT, int(sizeof(float) * 21), 4, stride);
+	m_program->enableAttributeArray(7);
+	m_program->enableAttributeArray(8);
+	m_program->enableAttributeArray(0);
+	m_program->enableAttributeArray(1);
+	m_program->enableAttributeArray(2);
+	m_program->enableAttributeArray(3);
+	m_program->enableAttributeArray(4);
+	m_program->enableAttributeArray(5);
+	m_program->enableAttributeArray(6);
+}
+
+void DesignPreview::SetProps(const QList<PreviewProp>& props)
+{
+	if(props.isEmpty() && m_props.isEmpty())
+		return;
+	m_props = props;
+	m_propsNew = true;
+	update();
+}
+
+void DesignPreview::UploadProps()
+{
+	m_propsNew = false;
+	for(QOpenGLTexture* t : m_propTextures)
+		delete t;
+	m_propTextures.clear();
+	m_propRuns.clear();
+	QVector<Vertex> list;
+	for(const PreviewProp& prop : m_props)
+	{
+		const bool pictured = !prop.picture.isNull() && prop.uv.size() == prop.at.size();
+		m_propRuns << qMakePair(list.size(), prop.at.size() / 3 * 3);
+		for(int i = 0; i + 2 < prop.at.size(); i += 3)
+		{
+			QVector3D n = prop.glow ? QVector3D(0.4f, 0.3f, 0.9f)		// Straight at the light: evenly bright.
+					: QVector3D::crossProduct(prop.at.at(i + 1) - prop.at.at(i), prop.at.at(i + 2) - prop.at.at(i));
+			n.normalize();
+			const QVector3D flat = n;
+			for(int k = 0; k < 3; ++k)
+			{
+				if(prop.normal.size() == prop.at.size())
+					n = prop.normal.at(i + k).lengthSquared() > .01f ? prop.normal.at(i + k).normalized() : flat;
+				Vertex v = Vertex();
+				const QVector3D& p = prop.at.at(i + k);
+				v.x = p.x(); v.y = p.y(); v.z = p.z();
+				v.nx = n.x(); v.ny = n.y(); v.nz = n.z();
+				v.r = float(prop.colour.redF()); v.g = float(prop.colour.greenF()); v.b = float(prop.colour.blueF());
+				v.a = prop.glow ? float(prop.colour.alphaF()) : 1.f;
+				if(pictured)
+				{
+					v.u = prop.uv.at(i + k).x();
+					v.v = prop.uv.at(i + k).y();
+				}
+				v.tex = pictured ? 0.f : -1.f;
+				v.eff = -1.f;
+				v.self = prop.glow ? 1.f : 0.f;
+				v.paint = pictured ? 0.f : 1.f;
+				v.inside = 1.f;
+				list << v;
+			}
+		}
+		QOpenGLTexture* texture = 0;
+		if(pictured)
+		{
+			texture = new QOpenGLTexture(prop.picture.mirrored());
+			texture->setMinificationFilter(QOpenGLTexture::LinearMipMapLinear);
+			texture->setMagnificationFilter(QOpenGLTexture::Linear);
+			texture->setWrapMode(QOpenGLTexture::Repeat);
+		}
+		m_propTextures << texture;
+	}
+	if(!m_propWhite)
+	{
+		QImage white(1, 1, QImage::Format_ARGB32);
+		white.fill(Qt::white);
+		m_propWhite = new QOpenGLTexture(white);
+	}
+	if(!m_propVbo.isCreated())
+		m_propVbo.create();
+	m_propVbo.bind();
+	m_propVbo.allocate(list.constData(), list.size() * int(sizeof(Vertex)));
+	m_propVbo.release();
+}
+
+// The props that glow, or those that do not. Seen from both sides.
+void DesignPreview::DrawProps(bool glow)
+{
+	if(m_props.isEmpty())
+		return;
+	QOpenGLFunctions* functions = context()->functions();
+	BindAttributes(m_propVbo);
+	functions->glDisable(GL_CULL_FACE);
+	if(glow)
+	{
+		functions->glEnable(GL_BLEND);
+		functions->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		functions->glDepthMask(false);
+	}
+	for(int i = 0; i < m_props.size() && i < m_propRuns.size(); ++i)
+	{
+		if(m_props.at(i).glow != glow)
+			continue;
+		QOpenGLTexture* texture = m_propTextures.at(i) ? m_propTextures.at(i) : m_propWhite;
+		texture->bind(0);
+		functions->glDrawArrays(GL_TRIANGLES, m_propRuns.at(i).first, m_propRuns.at(i).second);
+		texture->release();
+	}
+	if(glow)
+	{
+		functions->glDepthMask(true);
+		functions->glDisable(GL_BLEND);
+	}
+	if(m_look != LookWorking)
+		functions->glEnable(GL_CULL_FACE);
+	BindAttributes(m_vbo);
+}
+
 void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 {
 	QOpenGLFunctions* functions = context()->functions();
@@ -1270,26 +1402,7 @@ void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 	m_program->setUniformValue("uEye", eye);
 
 	m_vao.bind();
-	m_vbo.bind();
-	const int stride = sizeof(Vertex);
-	m_program->setAttributeBuffer(0, GL_FLOAT, 0, 3, stride);
-	m_program->setAttributeBuffer(1, GL_FLOAT, int(sizeof(float) * 3), 3, stride);
-	m_program->setAttributeBuffer(2, GL_FLOAT, int(sizeof(float) * 6), 3, stride);
-	m_program->setAttributeBuffer(3, GL_FLOAT, int(sizeof(float) * 9), 1, stride);
-	m_program->setAttributeBuffer(4, GL_FLOAT, int(sizeof(float) * 10), 2, stride);
-	m_program->setAttributeBuffer(5, GL_FLOAT, int(sizeof(float) * 12), 1, stride);
-	m_program->setAttributeBuffer(6, GL_FLOAT, int(sizeof(float) * 13), 4, stride);
-	m_program->setAttributeBuffer(7, GL_FLOAT, int(sizeof(float) * 17), 4, stride);
-	m_program->setAttributeBuffer(8, GL_FLOAT, int(sizeof(float) * 21), 4, stride);
-	m_program->enableAttributeArray(7);
-	m_program->enableAttributeArray(8);
-	m_program->enableAttributeArray(0);
-	m_program->enableAttributeArray(1);
-	m_program->enableAttributeArray(2);
-	m_program->enableAttributeArray(3);
-	m_program->enableAttributeArray(4);
-	m_program->enableAttributeArray(5);
-	m_program->enableAttributeArray(6);
+	BindAttributes(m_vbo);
 
 	// The surface effects: which frame each shows now.
 	GLint layers[32];
@@ -1320,6 +1433,9 @@ void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 	if(m_effectFrames)
 		m_effectFrames->bind(1);
 
+	if(m_fly && m_propsNew)
+		UploadProps();
+	DrawProps(false);
 	// Each run of vertices shares one texture. The solid parts come first
 	// and then the see-through ones, which is the order they are in.
 	bool hullDepth = false;
@@ -1361,6 +1477,7 @@ void DesignPreview::DrawScene(const QMatrix4x4& mvp, float glowLock)
 		if(texture)
 			texture->release();
 	}
+	DrawProps(true);
 	functions->glDepthFunc(GL_LESS);
 	if(m_effectFrames)
 		m_effectFrames->release(1);
@@ -1466,7 +1583,8 @@ void DesignPreview::paintGL()
 		painter.setPen(QColor(230, 230, 230));
 		painter.drawText(rect().adjusted(10, 8, -10, -8), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
 				tr("Free flight: W A S D move, Q E down and up, Shift faster, drag to look round, "
-				   "wheel: speed (%1 ft/s), Esc leaves.").arg(m_flySpeed, 0, 'f', 0));
+				   "wheel: speed (%1 ft/s), Esc leaves.").arg(m_flySpeed, 0, 'f', 0)
+				+ (m_props.isEmpty() ? QString() : "\n" + tr("The parked vehicles and holograms are examples (View menu).")));
 	}
 }
 
@@ -1508,8 +1626,13 @@ void DesignPreview::mouseReleaseEvent(QMouseEvent* event)
 	m_dragging = false;
 	if(!m_picking || (event->pos() - m_pressMouse).manhattanLength() > 4)
 		return;
+	ClickAt(event->pos());
+}
+
+void DesignPreview::ClickAt(const QPoint& pixel)
+{
 	QVector3D point, normal, toward;
-	if(PickHull(event->pos(), point, normal, toward))
+	if(PickHull(pixel, point, normal, toward))
 		emit HullPicked(point, normal, toward);
 }
 
@@ -1539,19 +1662,32 @@ bool DesignPreview::PickHull(const QPoint& pixel, QVector3D& point, QVector3D& n
 	{
 		m_pickTris.clear();
 		m_pickTriInside.clear();
+		m_pickTriMesh.clear();
 		for(AuScParts::const_iterator it = m_design->Parts().constBegin(); it != m_design->Parts().constEnd(); ++it)
 		{
 			const AuScPart* part = it.value();
-			if(!part || !(part->IsHullMesh() || part->IsRoomMesh()) || part->IsOmitted())
+			const bool mesh = part && part->Type() == AuScPart::Part_Mesh;
+			if(!part || !(part->IsHullMesh() || part->IsRoomMesh() || mesh) || part->IsOmitted())
 				continue;
 			AuScFaceList faces;
-			part->Faces(faces);
+			if(mesh)
+			{
+				// Not what is see-through, such as a holographic display.
+				AuScFaceList all;
+				part->Faces(all);
+				for(const AuScFace* f : all)
+					if(f->Opacity() > .9f)
+						faces.AddFace(*f);
+			}
+			else
+				part->Faces(faces);
 			AuScTriList tris;
 			faces.Triangles(tris);
 			for(const AuScTri& t : tris)
 			{
 				m_pickTris.append(t);
-				m_pickTriInside.append(part->IsRoomMesh());
+				m_pickTriInside.append(part->IsRoomMesh() || mesh);
+				m_pickTriMesh.append(mesh);
 			}
 		}
 		m_pickValid = true;
@@ -1561,7 +1697,7 @@ bool DesignPreview::PickHull(const QPoint& pixel, QVector3D& point, QVector3D& n
 	{
 		for(int ti = 0; ti < m_pickTris.size(); ++ti)
 		{
-			if(m_pickTriInside.at(ti) && !m_pickRooms)
+			if(m_pickTriMesh.at(ti) ? !m_pickMeshes : m_pickTriInside.at(ti) && !m_pickRooms)
 				continue;
 			const AuScTri& t = m_pickTris.at(ti);
 			// Moller-Trumbore, both sides.

@@ -705,10 +705,28 @@ struct PlanHolo
 	QString	kind = "nav";		// "nav" (the star map), "sensors" or "damage".
 	QString	place = "table";	// "floor", "table" (the pad is its top) or "floating".
 	double	size = 4;			// Feet, the pad's side; the hologram is as wide.
+	double	height = 0;			// Floating: its middle over the pad, feet; 0: halfway up to the ceiling.
 	bool	skip = false;
 
 	int		Kind() const { return kind == "sensors" ? 1 : kind == "damage" ? 2 : 0; }	// Of LiveHologramKinds.
 	const char*	Shows() const { return kind == "sensors" ? "sensors" : kind == "damage" ? "damage control" : "star map"; }
+};
+
+// A holographic display placed by hand on a wall, floor or ceiling, in any
+// room: a see-through plane a little off the surface, over an emitter bar on it,
+// where a hook in the game's client draws the ship's real state (livedisplay.h).
+struct PlanDisplay
+{
+	int		deck = 0;
+	double	x = 0, y = 0;		// The point on the surface behind its middle, in cells as a PlanPad's.
+	double	z = 5;				// And in feet over the deck's floor.
+	double	nx = 1, ny = 0, nz = 0;	// Out of the surface, into the room; along the plan's axes, z up.
+	QString	kind = "nav";		// One of LiveDisplayKinds.
+	double	width = 4;			// Feet; it is two thirds as high.
+	bool	skip = false;
+
+	static double	Aspect() { return 2 / 3.0; }
+	static double	OffFeet() { return .45; }		// The plane from the surface.
 };
 
 // A walk path drawn by hand: straight from the middle of one triangle to the
@@ -906,10 +924,14 @@ public:
 	QList<PlanStation>	stations;
 	QList<PlanBerth>	berths;
 	QList<PlanPad>		pads;
+	QList<PlanDisplay>	displays;
 	QList<PlanHolo>		holos;
 	// The biggest pad whose hologram stays under the ceiling, in feet.
 	// At a place in the plan (cells): higher where the room is open upwards.
 	double	HoloMostFeet(int deck, const QString& place, double x = -1, double y = -1) const;
+	// A floating hologram's middle over its pad, in feet: its height as asked for,
+	// kept clear of the pad and the ceiling (of the decks open above it too).
+	double	HoloLiftFeet(const PlanHolo& h, double size) const;
 	// How high the room is at a place: up through the "Open to Deck Below"
 	// rooms over it.
 	double	TallFeet(int deck, double x, double y) const;
@@ -994,6 +1016,9 @@ public:
 	// The room at a point (in cells from the corner) of a deck; -1 if none.
 	int		RoomAtPoint(int deck, double x, double y) const;
 	QPointF	CellPointToWorld(double x, double y) const { return Corner(0, 0) + QPointF(x, y) * cellFeet; }
+
+	// The room a display placed by hand is in; -1: none.
+	int		DisplayRoom(const PlanDisplay& d) const;
 
 	int		Width() const { return m_width; }		// Cells along x.
 	int		Depth() const { return m_depth; }		// Cells along y.

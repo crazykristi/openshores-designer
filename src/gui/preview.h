@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QSet>
+#include <QVector2D>
 #include <QVector3D>
 #include <QMatrix4x4>
 #include <QOpenGLBuffer>
@@ -47,6 +48,19 @@ bool WarnAboutPrerequisites(const QString& problem);
 
 // A simple shaded 3D view of a design. The parts are drawn with the engine's
 // own triangle data, so what you see is what the game would show.
+// Something shown in the design only while flying through it (the designer's
+// parked vehicles and example holograms).
+struct PreviewProp
+{
+	QString				name;
+	QVector<QVector3D>	at;			// Three a triangle, in the blueprint's feet.
+	QVector<QVector2D>	uv;			// As many, or none.
+	QVector<QVector3D>	normal;		// As many, or none: flat.
+	QImage				picture;	// With uv: its texture.
+	QColor				colour;		// Over the picture; its alpha counts for what glows.
+	bool				glow = false;	// Light: see-through, and unlit.
+};
+
 class DesignPreview : public QOpenGLWidget
 {
 	Q_OBJECT
@@ -98,11 +112,14 @@ public:
 	// While on, a click (without dragging) on the hull sends HullPicked
 	// instead of only turning the view. The cursor becomes a cross.
 	void	SetPicking(bool on);
+	void	ClickAt(const QPoint& pixel);		// As a click there while picking.
 	bool	Picking() const { return m_picking; }
 	// Picking also meets the rooms' walls, floors and ceilings (for decals
 	// inside); LastPickInside says whether the last pick met one of those
 	// before the hull.
 	void	SetPickRooms(bool on) { m_pickRooms = on; }
+	// And the solid faces of what stands in the rooms (consoles, wall panels).
+	void	SetPickMeshes(bool on) { m_pickMeshes = on; }
 	bool	LastPickInside() const { return m_lastPickInside; }
 	// Free flight through the model: W A S D (or the arrow keys) move, Q and
 	// E go down and up, Shift goes faster, a drag looks round, the wheel sets
@@ -110,6 +127,8 @@ public:
 	// stands, and leaving orbits round the point straight ahead.
 	void	SetFreeFly(bool on);
 	bool	FreeFly() const { return m_fly; }
+	// Drawn while flying only, after the design.
+	void	SetProps(const QList<PreviewProp>& props);
 	// The paint brush: while on, a left drag over the hull paints (BrushStamp
 	// for each point the brush passes, between BrushBegan and BrushEnded),
 	// the right button turns the view, and the brush's outline follows the
@@ -187,6 +206,9 @@ private:
 
 	void	RebuildGeometry();
 	void	UploadGeometry();
+	void	BindAttributes(QOpenGLBuffer& buffer);
+	void	UploadProps();
+	void	DrawProps(bool glow);
 	void	BuildCameraMatrix(QMatrix4x4& projection, QMatrix4x4& view) const;
 
 	// Loads the design's texture palette into OpenGL. Returns the texture to
@@ -215,6 +237,12 @@ private:
 	QOpenGLBuffer			m_vbo;
 	QOpenGLVertexArrayObject	m_vao;
 	QVector<Vertex>			m_vertices;
+	QList<PreviewProp>		m_props;
+	QOpenGLBuffer			m_propVbo;
+	QVector<QPair<int, int> >	m_propRuns;		// Each prop's vertices: first and how many.
+	QList<QOpenGLTexture*>	m_propTextures;		// One a prop, 0 for none.
+	QOpenGLTexture*			m_propWhite = 0;
+	bool					m_propsNew = false;
 	QVector<DrawRange>		m_ranges;
 	QVector<QImage>			m_paletteImages;
 	QList<QOpenGLTexture*>	m_textures;		// One per palette slot.
@@ -248,6 +276,8 @@ private:
 	// The hull's triangles for picking, made when first needed.
 	mutable AuScTriList	m_pickTris;
 	mutable QVector<bool>	m_pickTriInside;	// Per m_pickTris: a room's, not the hull's.
+	mutable QVector<bool>	m_pickTriMesh;		// Of an interior mesh: consoles, wall panels.
+	bool	m_pickMeshes = false;
 	mutable bool		m_pickValid = false;
 	bool				m_pickRooms = false;
 	mutable bool		m_lastPickInside = false;

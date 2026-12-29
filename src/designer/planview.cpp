@@ -3308,7 +3308,9 @@ void PlanView::PaintCrew(QPainter& p, double cellPixels)
 		p.drawEllipse(r.adjusted(pen, pen, -pen, -pen));
 		if(words && cellPixels > 18)
 			p.drawText(QRectF(r.center().x() - 80, r.bottom() + 2, 160, 18), Qt::AlignHCenter | Qt::AlignTop | Qt::TextDontClip,
-					h.Shows());
+					h.place != "floating" ? QString(h.Shows())
+					: QString("%1, %2 ft (%3 m) up").arg(h.Shows()).arg(m_plan->HoloLiftFeet(h, h.size), 0, 'f', 1)
+							.arg(m_plan->HoloLiftFeet(h, h.size) * .3048, 0, 'f', 1));
 	};
 	for(const PlanHolo& h : m_plan->holos)
 		if(h.deck == m_deck)

@@ -680,6 +680,8 @@ QJsonArray PlanToolDefinitions()
 		p["kind"] = Choice({ "nav", "sensors", "damage" }, "What it shows: the star map (nav, if left out), the sensors or the own ship's damage.");
 		p["place"] = Choice({ "table", "floor", "floating" }, "On a table (if left out), on the floor, or floating in the air over its pad.");
 		p["size"] = Prop("number", "Feet across, 2 to 30 (4 if left out). The hologram is a ball as wide, so the ceiling limits it.");
+		p["height"] = Prop("number", "Floating: feet from the pad to the hologram's middle (halfway up to the ceiling if left out). Under a room "
+							 "\"Open to Deck Below\" it can go up into the decks above; the pad goes on the lowest deck.");
 		tools << Tool("add_hologram", "Places a hologram table or pad. The build's own pads (holoMap) of the same kind are left "
 					  "out then. remove_items 'holograms' takes them away.", p, {});
 	}
@@ -2618,6 +2620,9 @@ PlanToolResult AddHologram(TriPlan& plan, const QJsonObject& args)
 		throw Fail{ "kind is nav (the star map), sensors or damage." };
 	if(h.place != "table" && h.place != "floor" && h.place != "floating")
 		throw Fail{ "place is table, floor or floating." };
+	h.height = Has(args, "height") ? args.value("height").toDouble() : 0.0;
+	if(h.height < 0 || h.height > 95 || (h.height > 0 && h.place != "floating"))
+		throw Fail{ "height is for a floating hologram: its middle over the pad, up to 95 feet." };
 	if(h.size < TriPlan::kHoloLeastFeet || h.size > 30)
 		throw Fail{ "size is 2 to 30 feet." };
 	auto square = [&](const QPointF& c, double grow) {
@@ -2693,7 +2698,7 @@ PlanToolResult AddHologram(TriPlan& plan, const QJsonObject& args)
 	res.changed = true;
 	res.deck = h.deck;
 	res.text = QString("Placed a %1 hologram, %2 ft, %3, in %4 (deck %5) at %6,%7.").arg(h.Shows()).arg(h.size)
-			.arg(h.place == "table" ? "on a table" : h.place == "floating" ? "floating over its pad" : "on the floor")
+			.arg(h.place == "table" ? QString("on a table") : h.place == "floating" ? QString("floating, its middle %1 ft over its pad").arg(plan.HoloLiftFeet(h, h.size), 0, 'f', 1) : QString("on the floor"))
 			.arg(RoomName(plan, room)).arg(h.deck + 1).arg(h.x, 0, 'f', 2).arg(h.y, 0, 'f', 2);
 	return res;
 }

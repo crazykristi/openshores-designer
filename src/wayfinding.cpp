@@ -1288,6 +1288,8 @@ struct Panel
 	double	planHalf = 1;
 	QPointF	marker;				// Where the reader stands, in plan space.
 	bool	holoPlane = false;	// A holographic display (#28): see-through, over an emitter on the wall.
+	bool	free = false;		// Placed by hand, on a surface of any slope: 'bottom' is from 'middle', in the design's own axes.
+	AuPoint	middle, along, above, out;
 	bool	post = false;		// Outdoors: a hull part on a post, 'bottom' over the ground at 'groundZ' (plan space).
 	double	groundZ = 0;
 	int		picture = -1;		// Its picture.
@@ -1353,14 +1355,20 @@ bool IsHallType(const QString& type)
 
 }	// namespace
 
+QImage LiveDisplayPicture(const TriPlan& plan, int kind)
+{
+	return HoloPicture(LookFor(plan), plan, kind, kind);
+}
+
 WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
 		const QList<int>& slotsFree, int side,
 		const std::function<double(int, double, double)>& standAt)
 {
 	WayfindingResult result;
 	const bool holo = plan.holoDisplays == "few" || plan.holoDisplays == "many";
+	const bool own = !plan.displays.isEmpty();		// Placed by hand.
 	const bool pads = plan.holoMap != "none" || !plan.holos.isEmpty();
-	if(!plan.directionSigns && !plan.deckPlans && !holo && !pads && plan.labels.isEmpty())
+	if(!plan.directionSigns && !plan.deckPlans && !holo && !pads && !own && plan.labels.isEmpty())
 		return result;
 	const SignLook look = LookFor(plan);
 	auto toDesign = [&](int deck, const QPointF& w, double up) {
@@ -1369,7 +1377,47 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 	auto dirToDesign = [&](const QPointF& d) { return turn.Project(AuPoint(d.x(), d.y(), 0)) - turn.Project(AuPoint(0, 0, 0)); };
 	// Clear of what is on the walls already: the box from the wall out past
 	// the panel's face must not run into another part.
-	const QList<QPair<AuPoint, AuPoint> > partBoxes = PartBoxes(design);
+	QList<QPair<AuPoint, AuPoint> > partBoxes = PartBoxes(design);
+	// The displays placed by hand, where they were put: the rest keeps clear of them.
+	QList<Panel> ownDisplays;
+	for(const PlanDisplay& d : plan.displays)
+	{
+		const int kind = LiveDisplayKinds().indexOf(d.kind);
+		if(d.skip || kind < 0)
+			continue;
+		if(plan.DisplayRoom(d) < 0)
+		{
+			result.notes << QString("Holographic display on deck %1: there is no room where it was placed any more, so it was left out.").arg(d.deck + 1);
+			continue;
+		}
+		Panel panel;
+		panel.spot.deck = d.deck;
+		panel.spot.width = d.width;
+		panel.holoPlane = true;
+		panel.free = true;
+		panel.off = PlanDisplay::OffFeet();
+		panel.height = d.width * PlanDisplay::Aspect();
+		panel.bottom = -panel.height / 2;
+		panel.live = kind;
+		panel.middle = toDesign(d.deck, plan.CellPointToWorld(d.x, d.y), d.z);
+		panel.out = turn.ProjectVector(AuPoint(d.nx, d.ny, d.nz));
+		// Its up as a client takes it (livedisplay.h): the design's, of a level one the fore.
+		const AuPoint z = std::fabs(panel.out.z) > .99 ? AuPoint(0, 1, 0) : AuPoint(0, 0, 1);
+		panel.above = z - panel.out * z.Dot(panel.out);
+		panel.above = panel.above * (1 / std::sqrt(panel.above.Dot(panel.above)));
+		panel.along = panel.above.Cross(panel.out);
+		AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
+		for(double x : { -d.width / 2, d.width / 2 })
+			for(double y : { panel.bottom - .35, panel.height / 2 })
+				for(double o : { .02, panel.off + .05 })
+				{
+					const AuPoint p = panel.middle + panel.along * x + panel.above * y + panel.out * o;
+					mn = mn.Min(p);
+					mx = mx.Max(p);
+				}
+		partBoxes << qMakePair(mn, mx);
+		ownDisplays << panel;
+	}
 	auto blocked = [&](const Spot& s, double bottom, double height, double out) {
 		const QPointF along(-s.inward.y(), s.inward.x());
 		AuPoint mn(1e30, 1e30, 1e30), mx(-1e30, -1e30, -1e30);
@@ -1886,6 +1934,13 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		}
 	}
 	result.signs += hanging;
+	for(Panel panel : ownDisplays)
+	{
+		const int kind = panel.live;
+		panel.picture = atlas.Add(QString("holo:%1").arg(kind), [&] { return HoloPicture(look, plan, kind, kind); });
+		panels << panel;
+		++result.ownDisplays;
+	}
 
 	// Signs with words of the plan's own (TriPlan::labels): a heading row for
 	// each line, on the free wall of the room nearest the cell's middle.
@@ -2003,7 +2058,10 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 			result.notes << QString("Hologram on deck %1: made %2 ft instead of %3, to stay under the ceiling.").arg(h.deck + 1)
 					.arg(size, 0, 'f', 1).arg(h.size, 0, 'f', 1);
 		HoloPad pad{ h.deck, plan.CellPointToWorld(h.x, h.y), size, kind, -1, h.place == "table" ? kTableHigh : 0,
-				h.place == "floating" ? (plan.TallFeet(h.deck, h.x, h.y) - kPadHigh) / 2 : 0 };
+				plan.HoloLiftFeet(h, size) };
+		if(h.place == "floating" && h.height > 0 && fabs(pad.lift - h.height) > .1)
+			result.notes << QString("Hologram on deck %1: its middle is %2 ft over its pad instead of %3, to stay clear of the pad and the ceiling.")
+					.arg(h.deck + 1).arg(pad.lift, 0, 'f', 1).arg(h.height, 0, 'f', 1);
 		pad.picture = atlas.Add(QString("pad:%1").arg(kind), [&] { return PadPicture(look, kind); });
 		holoPads << pad;
 	}
@@ -2142,8 +2200,11 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 		const QPointF facing = -s.inward, right(facing.y(), -facing.x());
 		const double off = panel.off, depth = panel.holoPlane ? .03 : .08, hw = s.width / 2;
 		const bool seeThrough = look.holo || panel.holoPlane;
-		const AuPoint n = dirToDesign(s.inward), r3 = dirToDesign(right), up(0, 0, 1);
+		const AuPoint n = panel.free ? panel.out : dirToDesign(s.inward), r3 = panel.free ? panel.along : dirToDesign(right);
+		const AuPoint up = panel.free ? panel.above : AuPoint(0, 0, 1);
 		auto corner = [&](double x, double z, double out) {
+			if(panel.free)
+				return panel.middle + r3 * x + up * z + n * out;
 			if(panel.post)
 				return turn.Project(AuPoint(s.mid.x() + right.x() * x + s.inward.x() * out,
 						s.mid.y() + right.y() * x + s.inward.y() * out, panel.groundZ + z)) + shift;
@@ -2386,6 +2447,8 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 	}
 	if(result.holoPlanes)
 		result.notes << QString("Holographic displays: %1 on the bridge.").arg(result.holoPlanes);
+	if(result.ownDisplays)
+		result.notes << QString("Holographic displays placed by hand: %1.").arg(result.ownDisplays);
 	if(hanging)
 		result.notes << QString("Wayfinding: %1 hanging sign(s) where halls branch.").arg(hanging);
 	if(built < panels.size())

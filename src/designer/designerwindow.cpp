@@ -10,6 +10,8 @@
 #include "interiorstyle.h"
 #include "effects.h"
 #include "folders.h"
+#include "livedisplay.h"
+#include "standins.h"
 #include "texturepreview.h"
 #include "windowhelp.h"
 #include <QMouseEvent>
@@ -270,6 +272,13 @@ QWidget* Scrolled(QWidget* page)
 	return area;
 }
 
+// What a holographic display shows (LiveDisplayKinds), for people.
+QString DisplayTitle(const QString& kind)
+{
+	return kind == "nav" ? "Star chart" : kind == "ship" ? "The ship" : kind == "tactical" ? "Sensor plot" : kind == "status" ? "Systems status"
+			: kind == "ftl" ? "FTL" : kind == "damage" ? "Damage control" : kind;
+}
+
 // The 'index'th item of a Build page kind (TriPlan::BuildKinds): its skip
 // flag, and its deck and a line about it. 0 past the end, or for a kind
 // that has no single items.
@@ -400,6 +409,13 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 			if(n++ == index)
 				return found(h.skip, h.deck, QString("%1, %2 ft, deck %3").arg(h.Shows())
 						.arg(h.size).arg(h.deck + 1));
+		return 0;
+	}
+	if(key == "displays")
+	{
+		for(PlanDisplay& d : plan.displays)
+			if(n++ == index)
+				return found(d.skip, d.deck, QString("%1, %2 ft, deck %3").arg(DisplayTitle(d.kind)).arg(d.width).arg(d.deck + 1));
 		return 0;
 	}
 	if(key == "paths")
@@ -668,6 +684,17 @@ DesignerWindow::DesignerWindow(QWidget* parent) : QMainWindow(parent)
 					"drag to look round, the wheel sets the speed, Esc leaves.");
 	connect(fly, &QAction::toggled, m_preview, &DesignPreview::SetFreeFly);
 	connect(m_preview, &DesignPreview::FreeFlyChanged, fly, &QAction::setChecked);
+	m_showProps = view->addAction("Parked &vehicles and holograms while flying");
+	m_showProps->setCheckable(true);
+	m_showProps->setChecked(QSettings().value("designer/flightProps", true).toBool());
+	m_showProps->setToolTip("While flying through the 3D view: a vehicle on each parking spot, facing the way it parks, and a hologram with "
+							"made-up data over each pad. The vehicles are the game's own models where it is installed (plain shapes "
+							"for those it has no model of). They are only shown here, never put in the design.");
+	connect(m_showProps, &QAction::toggled, this, [this](bool on) {
+		QSettings().setValue("designer/flightProps", on);
+		ShowPropsIn3D();
+	});
+	connect(m_preview, &DesignPreview::FreeFlyChanged, this, [this](bool) { ShowPropsIn3D(); });
 	{
 		// How the 3D view draws: the working view, or as the game does.
 		DesignPreview::LibraryPicture = [](int id) {
@@ -2303,6 +2330,14 @@ QWidget* DesignerWindow::MakeCrewPage()
 		m_holoSize->setToolTip("How wide the table or pad is. The hologram is a ball of the same width, so the ceiling of the "
 							   "deck limits it. To change one already placed, take it away with a click and place it anew.");
 		form->addRow("Size", m_holoSize);
+		m_holoHeight = new QDoubleSpinBox;
+		m_holoHeight->setObjectName("holoHeight");
+		m_holoHeight->setDecimals(1);
+		m_holoHeight->setSpecialValueText("Halfway up");
+		m_holoHeight->setToolTip("Floating holograms: how high the hologram's middle is over its pad. Under a room of the type \"Open to Deck "
+								 "Below\" it can go up into the decks above: put the pad on the lowest deck, where the floor is. The build keeps "
+								 "it under the ceiling.");
+		form->addRow("Height", m_holoHeight);
 	}
 	m_holoRow->setVisible(false);
 	layout->addWidget(m_holoRow);
@@ -2365,6 +2400,12 @@ QWidget* DesignerWindow::MakeCrewPage()
 		m_holoFeet = v / Shown(1);
 		ApplyCrewChoice();
 	});
+	connect(m_holoHeight, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		if(m_updating)
+			return;
+		m_holoHeightFeet = v / Shown(1);
+		ApplyCrewChoice();
+	});
 	ApplyCrewChoice();
 	return page;
 }
@@ -2377,11 +2418,13 @@ void DesignerWindow::ApplyCrewChoice()
 	m_view->SetStationChoice(type, m_stationSeat->currentData().toString(),
 			type == "engineer" ? m_stationDrive->currentData().toInt() : m_stationModule->currentData().toInt());
 	m_view->SetBerthKind(m_berthKind->currentData().toString());
-	m_view->SetHoloChoice(m_holoKind->currentData().toString(), m_holoPlace->currentData().toString(), m_holoFeet);
+	m_view->SetHoloChoice(m_holoKind->currentData().toString(), m_holoPlace->currentData().toString(), m_holoFeet, m_holoHeightFeet);
+	m_holoHeight->setEnabled(m_holoPlace->currentData().toString() == "floating");
 }
 
 void DesignerWindow::RefreshCrew()
 {
+	RefreshDisplays();		// (The units may have changed.)
 	if(!m_crewCounts)
 		return;
 	const bool was = m_updating;
@@ -2394,6 +2437,10 @@ void DesignerWindow::RefreshCrew()
 	m_holoSize->setSingleStep(m_metric ? .1 : .5);
 	m_holoSize->setRange(Shown(TriPlan::kHoloLeastFeet), Shown(30));
 	m_holoSize->setValue(Shown(m_holoFeet));
+	m_holoHeight->setSuffix(m_metric ? " m" : " ft");
+	m_holoHeight->setSingleStep(m_metric ? .1 : .5);
+	m_holoHeight->setRange(0, Shown(95));
+	m_holoHeight->setValue(Shown(m_holoHeightFeet));
 	m_updating = was;
 	m_crewCounts->setText(QString("Placed by hand: %1 stations, %2 berths, %3 transporter pads, %4 hologram tables and pads, %5 walk paths.")
 			.arg(m_plan.stations.size()).arg(m_plan.berths.size()).arg(m_plan.pads.size()).arg(m_plan.holos.size()).arg(m_plan.paths.size()));
@@ -3804,6 +3851,7 @@ QWidget* DesignerWindow::MakeBuildPage()
 		});
 	}
 	layout->addWidget(MakeDecalBox());
+	layout->addWidget(MakeDisplayBox());
 	QHBoxLayout* buttons = new QHBoxLayout;
 	QPushButton* build = new QPushButton("Build the blueprint");
 	build->setToolTip("Makes the blueprint and asks the game's own engine whether it would take it. The report "
@@ -3943,6 +3991,194 @@ static const struct { const char* label; double x, y, z; } kDecalSides[] = {
 	{ "Starboard (+x)", 1, 0, 0 }, { "Port (-x)", -1, 0, 0 }, { "Top", 0, 0, 1 }, { "Bottom", 0, 0, -1 },
 	{ "Bow (+y)", 0, 1, 0 }, { "Stern (-y)", 0, -1, 0 } };
 static const int kDecalSideCount = 6;	// The last entry of the combo box is "Square to the surface".
+
+// The holographic displays placed by hand: picked off the built blueprint's walls
+// as a decal is, shown at once, in the blueprint from the next build on.
+QWidget* DesignerWindow::MakeDisplayBox()
+{
+	QGroupBox* box = new QGroupBox("Holographic displays on any wall, floor or ceiling");
+	QVBoxLayout* layout = new QVBoxLayout(box);
+	QLabel* help = new QLabel("See-through displays like those on the bridge, in any room. Build first, fly inside (F6), press "
+			"Add and click where one should go. It shows there at once; build again to put it in the blueprint. In the game "
+			"it is a still picture, and shows the ship's real state with the OpenShores Linux hook.");
+	help->setWordWrap(true);
+	layout->addWidget(help);
+	m_displayList = new QListWidget;
+	m_displayList->setMaximumHeight(80);
+	m_displayList->setToolTip("The displays placed by hand. Pick one to change or move it.");
+	layout->addWidget(m_displayList);
+	QHBoxLayout* row = new QHBoxLayout;
+	m_displayKind = new QComboBox;
+	for(const QString& kind : LiveDisplayKinds())
+		m_displayKind->addItem(DisplayTitle(kind), kind);
+	m_displayKind->setToolTip("What it shows.");
+	row->addWidget(m_displayKind, 1);
+	m_displayWidth = new QDoubleSpinBox;
+	m_displayWidth->setDecimals(1);
+	m_displayWidth->setSingleStep(.5);
+	m_displayWidth->setToolTip("How wide it is; it is two thirds as high.");
+	row->addWidget(m_displayWidth);
+	layout->addLayout(row);
+	QHBoxLayout* buttons = new QHBoxLayout;
+	QPushButton* add = new QPushButton("Add: click the 3D view");
+	add->setToolTip("The next click on a wall, floor or ceiling of a room puts a new display there. On a floor or ceiling its top is to the fore.");
+	m_displayPlace = new QPushButton("Move");
+	m_displayPlace->setCheckable(true);
+	m_displayPlace->setToolTip("While this is down, a click in the 3D view puts the display picked in the list there. Dragging still turns the view.");
+	QPushButton* remove = new QPushButton("Remove");
+	buttons->addWidget(add);
+	buttons->addWidget(m_displayPlace);
+	buttons->addWidget(remove);
+	layout->addLayout(buttons);
+	m_displayStatus = new QLabel;
+	m_displayStatus->setWordWrap(true);
+	layout->addWidget(m_displayStatus);
+
+	connect(m_displayList, &QListWidget::currentRowChanged, this, [this](int) {
+		if(!m_updating)
+			RefreshDisplays();
+	});
+	connect(add, &QPushButton::clicked, this, [this]() {
+		// No row picked: the click makes a new one.
+		m_displayList->setCurrentRow(-1);
+		m_displayPlace->setChecked(true);
+	});
+	connect(m_displayPlace, &QPushButton::toggled, this, [this](bool on) {
+		if(on && !m_designIsBlueprint)
+		{
+			m_displayPlace->setChecked(false);
+			m_displayStatus->setText("Build the blueprint first: a display is placed on the built rooms' walls.");
+			return;
+		}
+		if(on && m_decalPlace)
+			m_decalPlace->setChecked(false);
+		m_preview->SetPicking(on);
+		m_preview->SetPickRooms(on);
+		m_preview->SetPickMeshes(on);
+		if(on)
+			m_displayStatus->setText(m_preview->FreeFly() ? QString("Click a wall, floor or ceiling.")
+					: QString("Press F6 to fly into the ship, then click a wall, floor or ceiling."));
+	});
+	connect(remove, &QPushButton::clicked, this, [this]() {
+		const int i = m_displayList->currentRow();
+		if(i < 0 || i >= m_plan.displays.size())
+			return;
+		OnAboutToChange();
+		m_plan.displays.removeAt(i);
+		DisplaysChanged();
+	});
+	auto changed = [this]() {
+		const int i = m_displayList->currentRow();
+		if(m_updating)
+			return;
+		m_displayFeet = Feet(m_displayWidth->value());
+		if(i < 0 || i >= m_plan.displays.size())
+			return;
+		OnAboutToChange();
+		m_plan.displays[i].kind = m_displayKind->currentData().toString();
+		m_plan.displays[i].width = m_displayFeet;
+		DisplaysChanged();
+	};
+	connect(m_displayKind, QOverload<int>::of(&QComboBox::currentIndexChanged), this, changed);
+	connect(m_displayWidth, &QDoubleSpinBox::editingFinished, this, changed);
+	connect(m_preview, &DesignPreview::HullPicked, this, [this](const QVector3D& point, const QVector3D& normal, const QVector3D&) {
+		OnDisplayPicked(point, normal);
+	});
+	RefreshDisplays();
+	return box;
+}
+
+void DesignerWindow::RefreshDisplays()
+{
+	if(!m_displayList)
+		return;
+	const bool was = m_updating;
+	m_updating = true;
+	const int row = qMin(m_displayList->currentRow(), m_plan.displays.size() - 1);
+	m_displayList->clear();
+	for(const PlanDisplay& d : m_plan.displays)
+		m_displayList->addItem(QString("%1, %2 wide, deck %3").arg(DisplayTitle(d.kind)).arg(QString::number(Shown(d.width), 'f', 1) + (m_metric ? " m" : " ft")).arg(d.deck + 1));
+	m_displayList->setCurrentRow(row);
+	const double width = row >= 0 ? m_plan.displays.at(row).width : m_displayFeet;
+	m_displayWidth->setSuffix(m_metric ? " m" : " ft");
+	m_displayWidth->setRange(Shown(1), Shown(40));
+	m_displayWidth->setValue(Shown(width));
+	if(row >= 0)
+		m_displayKind->setCurrentIndex(qMax(0, m_displayKind->findData(m_plan.displays.at(row).kind)));
+	m_displayStatus->clear();
+	m_updating = was;
+}
+
+void DesignerWindow::DisplaysChanged()
+{
+	m_dirty = true;
+	RefreshTitle();
+	RefreshDisplays();
+	RefreshBuildList();
+	ShowPropsIn3D();
+	if(m_designIsBlueprint)
+		m_displayStatus->setText("Shown in the 3D view. Build the blueprint again to put this in it.");
+}
+
+void DesignerWindow::OnDisplayPicked(const QVector3D& point, const QVector3D& normal)
+{
+	if(!m_displayPlace || !m_displayPlace->isChecked() || !m_designIsBlueprint)
+		return;
+	if(!m_preview->LastPickInside())
+	{
+		m_displayStatus->setText("That is the outside of the hull: displays go inside. Press F6 to fly into the ship.");
+		return;
+	}
+	// Back from the blueprint to the plan.
+	AuMatrix4x4 turn;
+	turn.LoadIdentity();
+	if(!m_plan.IsBuilding())
+		turn = QuarterTurnToFore();
+	const AuPoint p = turn.UnProject(AuPoint(point.x(), point.y(), point.z()) - m_report.moved);
+	AuPoint n = turn.UnProjectVector(AuPoint(normal.x(), normal.y(), normal.z()));
+	// Upright on a wall and level on a floor, whatever the mesh's last digits say.
+	if(std::fabs(n.z) < .02)
+		n.z = 0;
+	if(std::fabs(n.z) > .999)
+		n = AuPoint(0, 0, n.z > 0 ? 1 : -1);
+	n = n * (1 / std::sqrt(n.Dot(n)));
+	PlanDisplay d;
+	const int row = m_displayList->currentRow();
+	if(row >= 0 && row < m_plan.displays.size())
+		d = m_plan.displays.at(row);
+	else
+	{
+		d.kind = m_displayKind->currentData().toString();
+		d.width = m_displayFeet;
+	}
+	const double floor = m_plan.floorFeet / 2;
+	d.deck = qBound(0, int(std::floor((p.z - floor + .3) / m_plan.deckFeet)), m_plan.Decks() - 1);
+	const QPointF cell = (QPointF(p.x, p.y) - m_plan.CellPointToWorld(0, 0)) / m_plan.cellFeet;
+	d.x = cell.x();
+	d.y = cell.y();
+	d.z = p.z - m_plan.DeckFloor(d.deck) - floor;
+	d.nx = n.x;
+	d.ny = n.y;
+	d.nz = n.z;
+	if(m_plan.DisplayRoom(d) < 0)
+	{
+		m_displayStatus->setText("There is no room of the plan there: click another spot.");
+		return;
+	}
+	OnAboutToChange();
+	if(row >= 0 && row < m_plan.displays.size())
+		m_plan.displays[row] = d;
+	else
+	{
+		m_plan.displays << d;
+		RefreshDisplays();
+		const bool was = m_updating;
+		m_updating = true;
+		m_displayList->setCurrentRow(m_plan.displays.size() - 1);
+		m_updating = was;
+	}
+	DisplaysChanged();
+}
 
 QWidget* DesignerWindow::MakeDecalBox()
 {
@@ -4088,6 +4324,8 @@ QWidget* DesignerWindow::MakeDecalBox()
 			m_decalStatus->setText("Build the blueprint first: the decal is placed on the built hull.");
 			return;
 		}
+		if(on && m_displayPlace)
+			m_displayPlace->setChecked(false);
 		m_preview->SetPicking(on);
 		// Inside the design (flying through it), a click meets the rooms'
 		// walls before the hull: the decal goes on the wall clicked.
@@ -4559,6 +4797,8 @@ void DesignerWindow::RefreshAll()
 	RefreshCrew();
 	RefreshBuildList();
 	RefreshVolumeBox();
+	RefreshDisplays();
+	ShowPropsIn3D();
 	RefreshDecals();
 	ApplyDrawMode();
 	RefreshTitle();
@@ -7381,6 +7621,63 @@ void DesignerWindow::RefreshBrushInfo()
 			: QString("%1 stroke(s) brushed (%2 dabs). Undo takes back the last.").arg(m_plan.strokes.size()).arg(stamps));
 }
 
+// The parked vehicles and example holograms, while flying through the 3D view.
+void DesignerWindow::ShowPropsIn3D()
+{
+	m_preview->SetProps(DisplayProps(m_plan, m_design, m_designIsBlueprint, m_report.moved)
+			+ (m_showProps && m_showProps->isChecked() && m_preview->FreeFly()
+			? FlightProps(m_plan, m_design, m_designIsBlueprint, m_report.moved, m_hull.tris) : QList<PreviewProp>()));
+}
+
+QStringList DesignerWindow::FlightPropList()
+{
+	QStringList lines;
+	for(const PreviewProp& p : FlightProps(m_plan, m_design, m_designIsBlueprint, m_report.moved, m_hull.tris)
+			+ DisplayProps(m_plan, m_design, m_designIsBlueprint, m_report.moved))
+	{
+		QVector3D mn(1e9f, 1e9f, 1e9f), mx = -mn;
+		for(const QVector3D& v : p.at)
+			for(int k = 0; k < 3; ++k)
+			{
+				mn[k] = qMin(mn[k], v[k]);
+				mx[k] = qMax(mx[k], v[k]);
+			}
+		lines << QString("%1: %2 triangles, x %3..%4 y %5..%6 z %7..%8%9").arg(p.name).arg(p.at.size() / 3).arg(mn.x(), 0, 'f', 1)
+				.arg(mx.x(), 0, 'f', 1).arg(mn.y(), 0, 'f', 1).arg(mx.y(), 0, 'f', 1).arg(mn.z(), 0, 'f', 1).arg(mx.z(), 0, 'f', 1)
+				.arg(p.picture.isNull() ? "" : ", pictured");
+	}
+	return lines;
+}
+
+void DesignerWindow::ScriptEye(const QStringList& eye)
+{
+	if(eye.size() >= 5)
+		m_preview->SetEye(QVector3D(eye[0].toFloat(), eye[1].toFloat(), eye[2].toFloat()), eye[3].toFloat(), eye[4].toFloat(),
+				eye.size() > 5 ? eye[5].toFloat() : 60.f);
+	ShowPropsIn3D();
+}
+
+void DesignerWindow::ScriptDisplay(const QString& kind, double width, const QPoint& pixel)
+{
+	m_displayList->setCurrentRow(-1);
+	m_displayKind->setCurrentIndex(qMax(0, m_displayKind->findData(kind)));
+	m_displayFeet = width;
+	m_displayPlace->setChecked(true);
+	m_preview->ClickAt(pixel.isNull() ? m_preview->rect().center() : pixel);
+	m_displayPlace->setChecked(false);
+}
+
+bool DesignerWindow::ScriptSavePlan(const QString& file) const
+{
+	QFile f(file);
+	return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(m_plan.ToJson()).toJson()) > 0;
+}
+
+QImage DesignerWindow::ViewPicture()
+{
+	return m_preview->grabFramebuffer();
+}
+
 // The ways the turrets cannot fire, as red patches of a ball round each in
 // the 3D view.
 void DesignerWindow::ShowFieldsIn3D()
@@ -7459,6 +7756,7 @@ void DesignerWindow::ApplyShapeJob(ShapeJob& job)
 			delete job.design;		// The blueprint is shown on the build step.
 		job.design = 0;
 		ShowFieldsIn3D();
+		ShowPropsIn3D();
 	}
 	m_shapeStale = false;
 	if(!qgetenv("SHIPGEN_DEBUG").isEmpty() && g_editClock.isValid())
@@ -7662,6 +7960,8 @@ bool DesignerWindow::BuildNow()
 		m_preview->SetDesign(m_design, false);
 	}
 	ShowFieldsIn3D();
+	ShowPropsIn3D();
+	RefreshDisplays();
 	EndTask(QString("Built the blueprint in %1 s.").arg(m_taskClock.elapsed() / 1000.0, 0, 'f', 1));
 	QApplication::restoreOverrideCursor();
 

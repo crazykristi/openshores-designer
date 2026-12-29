@@ -39,6 +39,7 @@ struct WayfindingResult
 	int			plans = 0;			// Deck plans placed.
 	int			pictures = 0;		// Distinct deck plan pictures.
 	int			holoPlanes = 0;		// Holographic displays on the bridges (#28).
+	int			ownDisplays = 0;	// Those placed by hand (TriPlan::displays).
 	int			holoPads = 0;		// Hologram pads on the bridges' floors (TriPlan::holoMap).
 	int			labels = 0;			// Signs with words of the plan's own (TriPlan::labels).
 	QList<QImage> pages;			// The pictures, one page a slot, in the slots' order; none when nothing was placed.
@@ -55,6 +56,9 @@ struct WayfindingResult
 // without it the deck's floor is taken.
 WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMatrix4x4& turn, const AuPoint& shift,
 		const QList<int>& slotsFree, int side, const std::function<double(int, double, double)>& standAt = nullptr);
+
+// The static picture of a holographic display of a kind (of LiveDisplayKinds).
+QImage LiveDisplayPicture(const TriPlan& plan, int kind);
 
 // The atlas name in the palette.
 const char* WayfindingImageName();		// "wayfinding-1.png".

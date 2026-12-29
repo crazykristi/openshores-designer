@@ -178,6 +178,7 @@ struct PlanBuildReport
 	double			hullVolumeM3 = 0;
 	// How far the volume grid fit (TriPlan::volumeGrid) moved the design, in
 	// feet; decal aims are kept as if it had not, and get it added.
+	AuPoint			moved = AuPoint(0, 0, 0);	// All the moves after the turn to the game's axes.
 	double			volumeShiftX = 0, volumeShiftY = 0, volumeShiftZ = 0;
 	int				rooms = 0;
 	int				panelLineFaces = 0;		// TriPlan::panelLines.

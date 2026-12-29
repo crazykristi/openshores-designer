@@ -20,8 +20,17 @@ const QStringList& LiveHologramKinds()
 	return kinds;
 }
 
+QStringList PlacedDisplayKinds()
+{
+	QStringList kinds = LiveDisplayKinds();
+	kinds << LiveViewKind;
+	return kinds;
+}
+
 QString LiveDisplayMark(const QString& kind, const TriPlan& plan, double lift)
 {
+	if(kind == LiveViewKind)
+		return QString(" #osd1-%1").arg(kind);
 	const QString key = plan.StationStyle();
 	const int look = IsDeskBridgeStyle(key) ? FindConsoleStyle(key).picture : -1;
 	return QString(" #osd1-%1").arg(kind) + (look < 0 ? QString() : QString("-%1%2").arg(look).arg(plan.consoleHolo ? "h" : ""))
@@ -125,7 +134,7 @@ QList<LiveDisplay> FindLiveDisplays(const AuDesign& design)
 			if(!dynamic_cast<const AuBdDesign*>(&design))
 				d.problem = "a media screen is for buildings";
 		}
-		else if(d.problem.isEmpty() && !LiveDisplayKinds().contains(d.kind))
+		else if(d.problem.isEmpty() && d.kind != LiveViewKind && !LiveDisplayKinds().contains(d.kind))
 			d.problem = "not a kind this version knows";
 		found << d;
 	}

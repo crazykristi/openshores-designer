@@ -60,7 +60,13 @@ volume and the game's limits.
 * **Building pieces** to stand on a design: domes, spires, crystals, columns,
   arches, roofs, glass vaults and strips of light, and parts such as engines,
   turrets, wings, masts, cooling towers and wall detail.
-* **A generator** that makes a whole ship or building from a style and a seed.
+* **A generator** that makes a whole ship or building from a style and a seed,
+  with one roomy bridge, working turrets, and city buildings from a corner shop
+  to a skyscraper.
+* **Screens that can come alive**: viewscreens on whole walls, holographic
+  displays, holograms and media screens. They are still pictures in the plain
+  game; a hook in the game's client can show the view outside, the ship's real
+  state or your own pictures on them.
 * A **3D view** that can look as the game does, normal or experimental.
 * **Buildings**, space stations and fighters (experimental) as well as ships.
 * **AI assistants** (experimental): `shipgen-designer --mcp` lets an AI app

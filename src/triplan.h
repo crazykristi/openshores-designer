@@ -721,12 +721,23 @@ struct PlanDisplay
 	double	x = 0, y = 0;		// The point on the surface behind its middle, in cells as a PlanPad's.
 	double	z = 5;				// And in feet over the deck's floor.
 	double	nx = 1, ny = 0, nz = 0;	// Out of the surface, into the room; along the plan's axes, z up.
-	QString	kind = "nav";		// One of LiveDisplayKinds.
-	double	width = 4;			// Feet; it is two thirds as high.
+	QString	kind = "nav";		// One of PlacedDisplayKinds.
+	double	width = 4;			// Feet; it is two thirds as high. A viewscreen: 0 for the whole wall.
 	bool	skip = false;
 
 	static double	Aspect() { return 2 / 3.0; }
 	static double	OffFeet() { return .45; }		// The plane from the surface.
+};
+
+// Where such a display's plane is (TriPlan::PlaneOf).
+struct DisplayPlane
+{
+	int		deck = 0;			// Its lowest.
+	int		decks = 1;
+	double	x = 0, y = 0, z = 0;	// Behind its middle, as a PlanDisplay's; z over the floor of 'deck'.
+	double	width = 0, height = 0;	// Feet.
+	double	off = 0;			// Feet from the surface.
+	bool	whole = false;		// A viewscreen on a whole wall.
 };
 
 // A walk path drawn by hand: straight from the middle of one triangle to the
@@ -1019,6 +1030,11 @@ public:
 
 	// The room a display placed by hand is in; -1: none.
 	int		DisplayRoom(const PlanDisplay& d) const;
+	// A viewscreen as wide as the wall it is on: the straight stretch of its
+	// room's wall between corners and doors, from floor to ceiling, and on through
+	// the decks above and below that are open to it ("Open to Deck Below") where the
+	// wall runs as far. On anything but an upright wall it is 8 ft wide.
+	DisplayPlane	PlaneOf(const PlanDisplay& d) const;
 
 	int		Width() const { return m_width; }		// Cells along x.
 	int		Depth() const { return m_depth; }		// Cells along y.

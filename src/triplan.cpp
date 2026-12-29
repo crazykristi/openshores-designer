@@ -1911,6 +1911,103 @@ int TriPlan::DisplayRoom(const PlanDisplay& d) const
 	return RoomAtPoint(d.deck, d.x + d.nx * .6 / cellFeet, d.y + d.ny * .6 / cellFeet);
 }
 
+DisplayPlane TriPlan::PlaneOf(const PlanDisplay& d) const
+{
+	DisplayPlane p;
+	p.deck = d.deck;
+	p.x = d.x;
+	p.y = d.y;
+	p.z = d.z;
+	const bool view = d.kind == LiveViewKind;
+	p.off = view ? .06 : PlanDisplay::OffFeet();
+	p.width = d.width > 0 ? d.width : 8;
+	p.height = p.width * PlanDisplay::Aspect();
+	if(!view || d.width > 0 || std::fabs(d.nz) > .02)
+		return p;
+	const QPointF at = CellPointToWorld(d.x, d.y), out(d.nx, d.ny), along(-d.ny, d.nx);
+	auto roomAt = [&](int deck, const QPointF& w) {
+		TriRef t;
+		return deck >= 0 && deck < m_decks && TriAt(deck, w, t) ? Room(t) : -1;
+	};
+	const int room = DisplayRoom(d);
+	if(room < 0)
+		return p;
+	// The room's edge behind the surface: a panel or a round wall may stand before it.
+	double back = -.6;
+	while(back < 3 && roomAt(d.deck, at - out * back) == room)
+		back += .05;
+	if(back >= 3)
+		return p;
+	const QPointF edge = at - out * back;
+	const double step = .1;
+	// How far that wall runs to both sides, on a deck: from and to along it.
+	auto run = [&](int deck, int inside, double& from, double& to) {
+		QList<QPair<QPointF, QPointF> > gaps;
+		for(const PlanDoor& door : doors)
+			if(door.deck == deck)
+			{
+				QPointF a, b;
+				EdgeEnds(TriRef(door.deck, door.cx, door.cy, door.side), 0, a, b);
+				if(std::fabs(QPointF::dotProduct(a - edge, out)) < .3 && std::fabs(QPointF::dotProduct(b - edge, out)) < .3)
+					gaps << qMakePair(a, b);
+			}
+		auto wall = [&](double s) {
+			const QPointF w = edge + along * s;
+			if(roomAt(deck, w + out * .15) != inside || roomAt(deck, w - out * .15) == inside)
+				return false;
+			for(const auto& g : gaps)
+			{
+				const double a = QPointF::dotProduct(g.first - edge, along), b = QPointF::dotProduct(g.second - edge, along);
+				if(s > qMin(a, b) - .05 && s < qMax(a, b) + .05)
+					return false;
+			}
+			return true;
+		};
+		from = to = 0;
+		if(!wall(0))
+			return false;
+		while(from > -300 && wall(from - step))
+			from -= step;
+		while(to < 300 && wall(to + step))
+			to += step;
+		return true;
+	};
+	double from, to;
+	if(!run(d.deck, room, from, to) || to - from < 1)
+		return p;
+	auto open = [&](int r) { return r >= 0 && IsOpenToDeckBelowType(rooms.at(r).type); };
+	const QPointF before = edge + along * ((from + to) / 2) + out * .15;
+	auto same = [&](int deck, int inside) {
+		double a, b;
+		return run(deck, inside, a, b) && std::fabs(a - from) < .25 && std::fabs(b - to) < .25;
+	};
+	int low = d.deck, high = d.deck;
+	for(int r = room; open(r) && low > 0; --low)
+	{
+		r = roomAt(low - 1, before);
+		if(r < 0 || !same(low - 1, r))
+			break;
+	}
+	for(; high + 1 < m_decks; ++high)
+	{
+		const int r = roomAt(high + 1, before);
+		if(!open(r) || !same(high + 1, r))
+			break;
+	}
+	const double inset = .1, top = (high - low) * deckFeet + ClearFeet(high);
+	const QPointF middle = at + along * ((from + to) / 2);
+	const QPointF cell = (middle - CellPointToWorld(0, 0)) / cellFeet;
+	p.x = cell.x();
+	p.y = cell.y();
+	p.deck = low;
+	p.decks = high - low + 1;
+	p.width = to - from - 2 * inset;
+	p.height = top - 2 * inset;
+	p.z = top / 2;
+	p.whole = true;
+	return p;
+}
+
 int TriPlan::RoomAtPoint(int deck, double x, double y) const
 {
 	TriRef t;
@@ -3760,9 +3857,11 @@ bool TriPlan::Load(const QString& fileName, QString& error)
 			d.nz = nz / length;
 		}
 		d.kind = o["kind"].toString("nav");
-		if(!LiveDisplayKinds().contains(d.kind))
+		if(!PlacedDisplayKinds().contains(d.kind))
 			d.kind = "nav";
 		d.width = qBound(1.0, o["width"].toDouble(4), 40.0);
+		if(d.kind == LiveViewKind && o["width"].toDouble(0) <= 0)
+			d.width = 0;		// The whole wall.
 		d.skip = o["skip"].toBool();
 		plan.displays << d;
 	}

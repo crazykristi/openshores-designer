@@ -62,6 +62,12 @@ const double		HoloPadGap = .25;		// Feet.
 // and videos, "Screen 3 #osd1-media". In a room a mesh part; outdoors a hull
 // part, as the game takes no mesh outside the hull. No look or lift after it.
 const char* const	LiveMediaKind = "media";
+// "view" (29 Dec 2026): a viewscreen, a wall that shows what is outside behind it
+// as if the ship were not there. An upright plane, often a whole wall, over all
+// the decks it is open to: "Holo 3 #osd1-view". No look or lift after it.
+const char* const	LiveViewKind = "view";
+// What can be placed by hand on a wall (TriPlan::displays): the displays and the viewscreen.
+QStringList			PlacedDisplayKinds();
 // What to add to a part's group name for a kind, with the plan's console style.
 // 'lift': a floating hologram's middle over its pad, in feet (0: it stands on it).
 QString				LiveDisplayMark(const QString& kind, const TriPlan& plan, double lift = 0);

@@ -276,7 +276,7 @@ QWidget* Scrolled(QWidget* page)
 QString DisplayTitle(const QString& kind)
 {
 	return kind == "nav" ? "Star chart" : kind == "ship" ? "The ship" : kind == "tactical" ? "Sensor plot" : kind == "status" ? "Systems status"
-			: kind == "ftl" ? "FTL" : kind == "damage" ? "Damage control" : kind;
+			: kind == "ftl" ? "FTL" : kind == "damage" ? "Damage control" : kind == LiveViewKind ? "Viewscreen: the view outside" : kind;
 }
 
 // The 'index'th item of a Build page kind (TriPlan::BuildKinds): its skip
@@ -415,7 +415,8 @@ bool* BuildItemSkip(TriPlan& plan, const QString& key, int index, int* deck, QSt
 	{
 		for(PlanDisplay& d : plan.displays)
 			if(n++ == index)
-				return found(d.skip, d.deck, QString("%1, %2 ft, deck %3").arg(DisplayTitle(d.kind)).arg(d.width).arg(d.deck + 1));
+				return found(d.skip, d.deck, (d.kind == LiveViewKind && d.width <= 0 ? QString("%1, whole wall, deck %2").arg(DisplayTitle(d.kind))
+						: QString("%1, %2 ft, deck %3").arg(DisplayTitle(d.kind)).arg(d.width)).arg(d.deck + 1));
 		return 0;
 	}
 	if(key == "paths")
@@ -4000,7 +4001,9 @@ QWidget* DesignerWindow::MakeDisplayBox()
 	QVBoxLayout* layout = new QVBoxLayout(box);
 	QLabel* help = new QLabel("See-through displays like those on the bridge, in any room. Build first, fly inside (F6), press "
 			"Add and click where one should go. It shows there at once; build again to put it in the blueprint. In the game "
-			"it is a still picture, and shows the ship's real state with the OpenShores Linux hook.");
+			"it is a still picture, and shows the ship's real state with the OpenShores Linux hook.\n"
+			"A viewscreen makes the wall you click a window: with the hook it shows what is outside behind it, as if the hull "
+			"were not there. Without a width it takes the whole wall, also over the decks above and below that are open to it.");
 	help->setWordWrap(true);
 	layout->addWidget(help);
 	m_displayList = new QListWidget;
@@ -4009,7 +4012,7 @@ QWidget* DesignerWindow::MakeDisplayBox()
 	layout->addWidget(m_displayList);
 	QHBoxLayout* row = new QHBoxLayout;
 	m_displayKind = new QComboBox;
-	for(const QString& kind : LiveDisplayKinds())
+	for(const QString& kind : PlacedDisplayKinds())
 		m_displayKind->addItem(DisplayTitle(kind), kind);
 	m_displayKind->setToolTip("What it shows.");
 	row->addWidget(m_displayKind, 1);
@@ -4071,6 +4074,16 @@ QWidget* DesignerWindow::MakeDisplayBox()
 		const int i = m_displayList->currentRow();
 		if(m_updating)
 			return;
+		const bool view = m_displayKind->currentData().toString() == LiveViewKind;
+		if(view != (m_displayWidth->minimum() <= 0))
+		{
+			// Between a display and a viewscreen: that one's usual width.
+			m_updating = true;
+			m_displayWidth->setRange(view ? 0 : Shown(1), Shown(40));
+			m_displayWidth->setValue(view ? 0 : Shown(4));
+			m_displayWidth->setSpecialValueText(view ? "Whole wall" : "");
+			m_updating = false;
+		}
 		m_displayFeet = Feet(m_displayWidth->value());
 		if(i < 0 || i >= m_plan.displays.size())
 			return;
@@ -4097,14 +4110,22 @@ void DesignerWindow::RefreshDisplays()
 	const int row = qMin(m_displayList->currentRow(), m_plan.displays.size() - 1);
 	m_displayList->clear();
 	for(const PlanDisplay& d : m_plan.displays)
-		m_displayList->addItem(QString("%1, %2 wide, deck %3").arg(DisplayTitle(d.kind)).arg(QString::number(Shown(d.width), 'f', 1) + (m_metric ? " m" : " ft")).arg(d.deck + 1));
+	{
+		auto feet = [this](double v) { return QString::number(Shown(v), 'f', 1) + (m_metric ? " m" : " ft"); };
+		const DisplayPlane plane = m_plan.PlaneOf(d);
+		const QString decks = plane.decks > 1 ? QString("decks %1 to %2").arg(plane.deck + 1).arg(plane.deck + plane.decks) : QString("deck %1").arg(plane.deck + 1);
+		m_displayList->addItem(plane.whole ? QString("Viewscreen, whole wall, %1 x %2, %3").arg(feet(plane.width), feet(plane.height), decks)
+				: QString("%1, %2 wide, %3").arg(DisplayTitle(d.kind), feet(plane.width), decks));
+	}
 	m_displayList->setCurrentRow(row);
 	const double width = row >= 0 ? m_plan.displays.at(row).width : m_displayFeet;
 	m_displayWidth->setSuffix(m_metric ? " m" : " ft");
-	m_displayWidth->setRange(Shown(1), Shown(40));
-	m_displayWidth->setValue(Shown(width));
 	if(row >= 0)
 		m_displayKind->setCurrentIndex(qMax(0, m_displayKind->findData(m_plan.displays.at(row).kind)));
+	const bool view = m_displayKind->currentData().toString() == LiveViewKind;
+	m_displayWidth->setSpecialValueText(view ? "Whole wall" : "");
+	m_displayWidth->setRange(view ? 0 : Shown(1), Shown(40));
+	m_displayWidth->setValue(Shown(width));
 	m_displayStatus->clear();
 	m_updating = was;
 }
@@ -7661,7 +7682,7 @@ void DesignerWindow::ScriptDisplay(const QString& kind, double width, const QPoi
 {
 	m_displayList->setCurrentRow(-1);
 	m_displayKind->setCurrentIndex(qMax(0, m_displayKind->findData(kind)));
-	m_displayFeet = width;
+	m_displayFeet = width;		// (Of a viewscreen 0: the whole wall.)
 	m_displayPlace->setChecked(true);
 	m_preview->ClickAt(pixel.isNull() ? m_preview->rect().center() : pixel);
 	m_displayPlace->setChecked(false);

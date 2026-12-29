@@ -59,6 +59,8 @@ WayfindingResult AddWayfinding(AuDesign& design, const TriPlan& plan, const AuMa
 
 // The static picture of a holographic display of a kind (of LiveDisplayKinds).
 QImage LiveDisplayPicture(const TriPlan& plan, int kind);
+// The still picture of a viewscreen, 'aspect' times as high as wide: stars.
+QImage ViewscreenPicture(double aspect);
 
 // The atlas name in the palette.
 const char* WayfindingImageName();		// "wayfinding-1.png".

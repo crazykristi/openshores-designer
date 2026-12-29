@@ -4126,6 +4126,49 @@ else
 	cat "$HD-check.txt"
 	fail=$((fail + 1))
 fi
+# A viewscreen without a width takes its whole wall, through the open deck above as one plane, from either deck; one with a width stays that wide.
+VS="$WORK/way/viewscreen"
+vsok=1
+python3 - "$HI.json" "$VS.json" <<'PY' > "$VS.py.txt" 2>&1 || vsok=0
+import json, sys
+d = json.load(open(sys.argv[1])); W = d['width']
+def cells(s):
+    out = []
+    for t in s.split(','):
+        n, _, v = t.rpartition('*'); out += [int(v)] * (int(n) if n else 1)
+    return out
+R = [cells(l['room']) for l in d['layers']]; n = len(R[0]) // (W * d['depth'])
+kind = lambda k, x, y: d['rooms'][R[k][(y * W + x) * n]]['type'] if R[k][(y * W + x) * n] >= 0 else ''
+at = [(k, x, y) for k in range(len(R) - 1) for y in range(d['depth']) for x in range(W) if kind(k, x, y) == 'Bridge' and kind(k + 1, x, y) == 'Open to Deck Below']
+k = at[0][0]; xs = [a[1] for a in at]; y = max(a[2] for a in at) + 1; x = (min(xs) + max(xs)) // 2 + .3
+for r in d['rooms']:
+    for key in ('bridgeLayout', 'bridgeAcross', 'bridgeFore'):
+        r.pop(key, None)
+d['holograms'] = []
+d['displays'] = [dict(deck=k + up, x=x + up, y=y - .05, z=4, facing=[0, -1, 0], kind='view', width=w) for up, w in ((0, 0), (1, 0), (0, 9))]
+json.dump(d, open(sys.argv[2], 'w'))
+print((max(xs) - min(xs) + 1) * d['cellFeet'] - .2, 2 * d['deckFeet'] - d['floorFeet'] - .2)
+PY
+"$SHIPGEN" build-plan "$VS.json" --out "$VS.SoH" > "$VS.txt" 2>&1
+"$SHIPGEN" displays "$VS.SoH" > "$VS.displays.txt" 2>&1 || vsok=0
+python3 - "$VS.py.txt" "$VS.displays.txt" <<'PY' > "$VS.check.txt" 2>&1 || vsok=0
+import re, sys
+want = [float(v) for v in open(sys.argv[1]).read().split()]
+got = [[float(v) for v in m] for m in re.findall(r'view +v1 +(\S+) x (\S+) ft', open(sys.argv[2]).read())]
+print(want, got)
+assert len(got) == 3 and 'problem' not in open(sys.argv[2]).read()
+for g in got[:2]:
+    assert abs(g[0] - want[0]) < .5 and abs(g[1] - want[1]) < .1
+assert got[0] == got[1] and got[2] == [9, 6]
+PY
+qgrep -q 'Errors (0)' "$VS.txt" || vsok=0
+if [ $vsok = 1 ]; then
+	echo "  ok    a viewscreen takes its whole wall, over both decks of an open room as one"
+	pass=$((pass + 1))
+else
+	echo "  FAIL  viewscreens on whole walls"; cat "$VS.py.txt" "$VS.check.txt" "$VS.displays.txt" | head -20
+	fail=$((fail + 1))
+fi
 
 # Turrets that work in the game (Part_Turret): the shape becomes the game's
 	# own turret at rest looking fore, with a gunner's seat and screen in a room

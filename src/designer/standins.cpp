@@ -488,18 +488,20 @@ QList<PreviewProp> DisplayProps(const TriPlan& plan, const AuDesign* design, boo
 	for(const PlanDisplay& d : plan.displays)
 	{
 		const int kind = LiveDisplayKinds().indexOf(d.kind);
-		if(d.skip || kind < 0)
+		const bool view = d.kind == LiveViewKind;
+		if(d.skip || (kind < 0 && !view))
 			continue;
-		const QPointF w = plan.CellPointToWorld(d.x, d.y);
+		const DisplayPlane plane = plan.PlaneOf(d);
+		const QPointF w = plan.CellPointToWorld(plane.x, plane.y);
 		const AuPoint n = turn.ProjectVector(AuPoint(d.nx, d.ny, d.nz));
-		AuPoint c = turn.Project(AuPoint(w.x(), w.y(), plan.DeckFloor(d.deck) + plan.floorFeet / 2 + d.z)) + n * PlanDisplay::OffFeet();
+		AuPoint c = turn.Project(AuPoint(w.x(), w.y(), plan.DeckFloor(plane.deck) + plan.floorFeet / 2 + plane.z)) + n * plane.off;
 		if(blueprint)
 			c = c + moved;
 		bool there = false;
 		for(const LiveDisplay& b : built)
 		{
 			const AuPoint away = (b.ll + b.ur) * .5 - c;
-			there = there || (b.kind == d.kind && std::fabs(b.width - d.width) < .05 && away.Dot(away) < .04 && b.normal.Dot(n) > .99);
+			there = there || (b.kind == d.kind && std::fabs(b.width - plane.width) < .05 && away.Dot(away) < .04 && b.normal.Dot(n) > .99);
 		}
 		if(there)
 			continue;
@@ -508,11 +510,19 @@ QList<PreviewProp> DisplayProps(const TriPlan& plan, const AuDesign* design, boo
 		AuPoint up = z - n * z.Dot(n);
 		up = up * (1 / std::sqrt(up.Dot(up)));
 		const AuPoint right = up.Cross(n);
-		const double hw = d.width / 2, hh = hw * PlanDisplay::Aspect();
+		const double hw = plane.width / 2, hh = plane.height / 2;
 		auto at = [&](double x, double y, double out) {
 			const AuPoint p = c + right * x + up * y + n * out;
 			return QVector3D(float(p.x), float(p.y), float(p.z));
 		};
+		if(view)
+		{
+			PreviewProp prop = Lit(plan, 0, at(-hw, -hh, .05), at(hw, -hh, .05), at(hw, hh, .05), at(-hw, hh, .05));
+			prop.name = "display view";
+			prop.picture = ViewscreenPicture(hh / hw);
+			props << prop;
+			continue;
+		}
 		props << Lit(plan, kind, at(-hw, -hh, 0), at(hw, -hh, 0), at(hw, hh, 0), at(-hw, hh, 0));
 		PreviewProp bar;
 		bar.name = "emitter";

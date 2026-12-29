@@ -1,16 +1,15 @@
-# Shipgen Designer 0.4.1
+# Shipgen Designer 0.4.2
 
 The triangle designer for Shores of Hazeron and OpenShores: draw a ship deck
 by deck with triangles, draw its rooms, doors and windows on the same
 triangles, paint it, and build a blueprint the game loads.
 
-0.4.1 is about **big ships** and **interiors**. A ship 1.6 km long builds
-about twelve times faster than in 0.4.0, and models made for printing keep
-their own sharp faces as the hull. Inside there are interior styles,
-wayfinding signs with deck plans, ceiling lights, openings, shields and
-screen windows; outside, domes, spires, columns, arches and other building
-pieces. Texture images can be compressed to fit the game's size limit,
-fighters get a proper cockpit, and the 3D view can look as the game does.
+0.4.2 is about the **generator** and **screens that come alive**. Every
+generated ship and building was drawn again with a real silhouette and detail,
+with one roomy bridge in one of eight layouts, working turrets, city buildings
+and a preview of what you will get. Walls can be viewscreens, holograms and
+displays go where you want them, and a hook in the game's client can show the
+view outside, the ship's real state and your own pictures on them.
 The documentation is on the
 [wiki](https://github.com/crazykristi/openshores-designer/wiki).
 
@@ -19,26 +18,14 @@ The documentation is on the
 <https://github.com/crazykristi/openshores-designer/issues>. A screenshot, the
 plan file (`.json`) and what you expected help most.
 
-## Big ships build many times faster
+## New in 0.4.2
 
-* **A 1.6 km Battlecrab with 118 decks builds in 120 s** instead of 1,451 s,
-  in 6 GB instead of 13 GB. The blueprint is the same, byte for byte.
-* **The hull volume is counted in 0.22 s** on that ship instead of 119.5 s,
-  with the same volume to the cubic meter. The count is the game's own
-  (`AuScParts::HullVolume`), done by whole rows of cubes at a time, and it is
-  kept while nothing it depends on changes. How it works, and how OpenShores
-  could take it over: the wiki page
-  [The hull volume](https://github.com/crazykristi/openshores-designer/wiki/Hull-volume-calculation).
-* **Painting no longer shapes the hull again.** A new colour, finish,
-  texture, brush stroke or decal only paints the faces again. A livery cut or
-  a change of which cell has which colour still shapes the hull, as the
-  merging of flat areas follows the colour edges.
-* **Placing a hull door** no longer counts the whole hull volume again.
-* **A model of more than a million faces** goes to the grid at once, instead
-  of spending minutes and gigabytes trying it as the hull first.
-
-## Experimental, after 0.4.1 (in development)
-
+* **Viewscreens.** On the Build page, under "Holographic displays on any wall,
+  floor or ceiling", choose *Viewscreen: the view outside* and click a wall: the
+  whole wall becomes a screen, from corner to corner or up to a door, and over
+  the decks above and below that are open to it as one. Or give it a width. With
+  a hook in the game's client it shows what is outside behind the wall, as if the
+  hull were not there; without one it is a picture of stars.
 * **Generated ships have one roomy bridge.** Every station is on it: helm,
   navigator, sensors, shields, fire control for each weapon bay, an engineer
   for each FTL drive, and the captain behind them. Only the transporter (in
@@ -59,14 +46,6 @@ plan file (`.json`) and what you expected help most.
   installed; the ones it has no model of are plain shapes. A spot for any vehicle
   of a kind shows an example of one. They are only for the eye, never in the
   blueprint. *View > Parked vehicles and holograms while flying* turns them off.
-* **Holographic displays wherever you want them**: on the Build page, build, fly
-  inside (F6), press *Add* under "Holographic displays on any wall, floor or
-  ceiling" and click where one should go: on a room's wall, floor or ceiling, a
-  wall panel or a console. Star chart, the ship, sensors, systems status, FTL or
-  damage control, in any size. It shows there at once; the next build puts it in
-  the blueprint.
-* The holographic displays are lit up with example data while flying through the
-  built blueprint, where they are in the game.
 * **A damage control display**: the sixth holographic display on a bridge with
   many, and a hologram of the ship itself. The hook in the game's client can
   draw the ship's real damage on both; without it they show a still picture.
@@ -144,16 +123,6 @@ plan file (`.json`) and what you expected help most.
   and *Generate this one* makes just the one shown. Windows, textures and
   sloped sides come with the build. `shipgen generate-plan --sketch` and
   `shipgen plan-sketch` save such a picture.
-* **Signs, deck plans, holographic displays and console controls are sharp.** The
-  game's client makes any picture over 256 pixels smaller when it loads a
-  design, and these shared pictures of up to 1,024 pixels, so they came out
-  blurred. They are now spread over several pictures of 256 pixels, each in a
-  texture slot of its own. A plan that leaves few slots free (many textured
-  colours or decals, five displays) has them drawn somewhat smaller; the
-  build's notes say so. Build a design again to get them.
-* **Small ships with many windows**: their rooms no longer count as outside the
-  hull, so the false warnings are gone and more status displays and
-  maintenance consoles find a wall.
 * **Ships of every size**: the Generate window has a *Size* list: one that can be
   built on a planet, one of about 200 m, and the biggest the game takes. A
   bigger ship gets more decks, bigger parts, more guns and detail, not the
@@ -163,12 +132,6 @@ plan file (`.json`) and what you expected help most.
   together one deck down on the same hall, and the ladders and turbolift from
   there to the engine room and the vehicle bays. Every hall and bay is joined
   to them at any size.
-* **Decks of 10 ft at every size**: big generated ships got fewer, higher decks
-  (up to 24 ft), with signs and displays far overhead. They now get more decks.
-  In ships over 1,000 ft tall, where the decks are further apart, the rooms
-  have a 9 ft ceiling. Signs and displays hang at reading height in high decks.
-* **The ladder goes straight up**: one ladder on the same spot of every deck, with
-  its landing beside it. It used to change sides on each deck.
 * **Lift stops with names**: a generated ship's turbolift stops only on decks with
   something to visit, and each stop is called after the room its door leads to.
   The halls are named for what is on their deck, such as *Bridge Deck* or *Crew
@@ -178,8 +141,6 @@ plan file (`.json`) and what you expected help most.
   behind you, and double chevrons with a number mean another deck, up or down.
   Signs also carry the deck's name and list other decks under their own
   heading, the bridge and engineering always among them.
-* **No turret looks back at its own bridge**: those before it aim ahead, those
-  behind it and in line with it aim astern.
 * **A hangar for whole ships**: a generated ship of about 550 ft or more gets a
   vehicle bay several decks high with a door to match, where its hull has
   room (*Hangar for ships*; `--hangar`, `--no-hangar`).
@@ -188,12 +149,6 @@ plan file (`.json`) and what you expected help most.
   sky; none, one or two FTL drives, each with an engineer of its own. The game
   takes one wormhole drive and one warp drive, so the second is of the other
   kind.
-* **Berths go in the quarters**: they went to the biggest room of a plan, even a
-  vehicle bay. Now each kind goes to its own cabins first.
-* **Parts on a roof stop above the rooms**: a turret's base or the foot of a
-  superstructure block hung through the ceiling of the hall below it.
-* **Fewer false "reaches out of the hull" warnings** on ships with engines,
-  turrets, broad windows or a great bay door.
 * **Displays ready for live data**: every holographic display on a bridge
   carries a mark in its part's name (`Holo 3 #osd1-status`), one each for
   navigation, the ship, tactical, status and FTL. A hook in the game's client
@@ -215,13 +170,6 @@ plan file (`.json`) and what you expected help most.
   They come with media screens on their walls, a roof and in the hall: none, a
   few or many, for any building style (`--screens`). The look sets their colours
   and details, and every paint can be changed on the Paint page.
-* **More purposes for a building**: shop, grocery, cantina, bank and hotel.
-* **Hull type**: Unstreamlined, Atmospheric, Sea Surface or Submersible, on the
-  Ship page (`hullType`).
-* **A type for each FTL drive and weapon bay**: the Crew page lists those whose
-  station is placed by hand, each with its own type to change (plan tool
-  `edit_station`). Opening a blueprint keeps its hull type, FTL drive and weapon
-  bay type.
 * **Parts among the building pieces**: engine, turret, fin or wing, upright
   fin, superstructure, mast or dish, surface detail, stack or tower, wind
   turbine, mirror or solar panel, pipe, barrel or truss, ring, wall detail and
@@ -229,6 +177,69 @@ plan file (`.json`) and what you expected help most.
   page, "Place building pieces") and with the plan tool `add_piece`, which
   takes `trim` (a second paint), `lift` (feet up), `lean` (degrees) and `base`
   (what it stands on: `stand`, `roof` or `deck`).
+
+## Experimental in 0.4.2
+
+* **Holographic displays wherever you want them**: on the Build page, build, fly
+  inside (F6), press *Add* under "Holographic displays on any wall, floor or
+  ceiling" and click where one should go: on a room's wall, floor or ceiling, a
+  wall panel or a console. Star chart, the ship, sensors, systems status, FTL or
+  damage control, in any size. It shows there at once; the next build puts it in
+  the blueprint.
+* The holographic displays are lit up with example data while flying through the
+  built blueprint, where they are in the game.
+* **More purposes for a building**: shop, grocery, cantina, bank and hotel.
+* **Hull type**: Unstreamlined, Atmospheric, Sea Surface or Submersible, on the
+  Ship page (`hullType`).
+* **A type for each FTL drive and weapon bay**: the Crew page lists those whose
+  station is placed by hand, each with its own type to change (plan tool
+  `edit_station`). Opening a blueprint keeps its hull type, FTL drive and weapon
+  bay type.
+
+## Changes and fixes in 0.4.2
+
+* **Signs, deck plans, holographic displays and console controls are sharp.** The
+  game's client makes any picture over 256 pixels smaller when it loads a
+  design, and these shared pictures of up to 1,024 pixels, so they came out
+  blurred. They are now spread over several pictures of 256 pixels, each in a
+  texture slot of its own. A plan that leaves few slots free (many textured
+  colours or decals, five displays) has them drawn somewhat smaller; the
+  build's notes say so. Build a design again to get them.
+* **Small ships with many windows**: their rooms no longer count as outside the
+  hull, so the false warnings are gone and more status displays and
+  maintenance consoles find a wall.
+* **Decks of 10 ft at every size**: big generated ships got fewer, higher decks
+  (up to 24 ft), with signs and displays far overhead. They now get more decks.
+  In ships over 1,000 ft tall, where the decks are further apart, the rooms
+  have a 9 ft ceiling. Signs and displays hang at reading height in high decks.
+* **The ladder goes straight up**: one ladder on the same spot of every deck, with
+  its landing beside it. It used to change sides on each deck.
+* **No turret looks back at its own bridge**: those before it aim ahead, those
+  behind it and in line with it aim astern.
+* **Berths go in the quarters**: they went to the biggest room of a plan, even a
+  vehicle bay. Now each kind goes to its own cabins first.
+* **Parts on a roof stop above the rooms**: a turret's base or the foot of a
+  superstructure block hung through the ceiling of the hall below it.
+* **Fewer false "reaches out of the hull" warnings** on ships with engines,
+  turrets, broad windows or a great bay door.
+
+## Big ships build many times faster, since 0.4.1
+
+* **A 1.6 km Battlecrab with 118 decks builds in 120 s** instead of 1,451 s,
+  in 6 GB instead of 13 GB. The blueprint is the same, byte for byte.
+* **The hull volume is counted in 0.22 s** on that ship instead of 119.5 s,
+  with the same volume to the cubic meter. The count is the game's own
+  (`AuScParts::HullVolume`), done by whole rows of cubes at a time, and it is
+  kept while nothing it depends on changes. How it works, and how OpenShores
+  could take it over: the wiki page
+  [The hull volume](https://github.com/crazykristi/openshores-designer/wiki/Hull-volume-calculation).
+* **Painting no longer shapes the hull again.** A new colour, finish,
+  texture, brush stroke or decal only paints the faces again. A livery cut or
+  a change of which cell has which colour still shapes the hull, as the
+  merging of flat areas follows the colour edges.
+* **Placing a hull door** no longer counts the whole hull volume again.
+* **A model of more than a million faces** goes to the grid at once, instead
+  of spending minutes and gigabytes trying it as the hull first.
 
 ## New in 0.4.1
 
